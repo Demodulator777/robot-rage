@@ -247,7 +247,7 @@ export function lobbyBotCard(bot: LobbyBot): LPropList {
 export function ensureLobbyBotUsers(users: LList, room?: string) {
   for (const bot of LOBBY_BOTS) {
     if (bot.inMatch) continue;
-    if (room && bot.room !== room) continue;
+    if (!room || bot.room !== room) continue;
     let present = false;
     for (const u of users) if (lingoEquals(u instanceof LPropList ? u.getaProp(sym('name')) : undefined, bot.nick)) present = true;
     if (present) continue;
