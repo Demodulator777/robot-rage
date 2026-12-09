@@ -87,6 +87,7 @@ export class MainFramescript {
   freeSpriteList: LList = undefined as unknown as LList;
   removeSpriteList: LList = undefined as unknown as LList;
   overlaySize: number = undefined as unknown as number;
+  overlayCentered = false;
   lastMap2: LValue = undefined;
   pnetId: number | undefined = undefined;
   pPong: LValue = undefined;
@@ -415,12 +416,13 @@ export class MainFramescript {
     this.pt = point(sign.width, sign.height);
     t1.quality = s('high');
     t1.renderFormat = s('rgba8888');
-    const countdown = ['3', '2', '1', 'rage'].includes(txt);
+    const centered = ['3', '2', '1', 'rage', 'vic', 'def', 'tie', 'wo'].includes(txt);
     const center = point(374, 200);
-    const loc = countdown ? center : sub(center, div(this.pt, 2)) as LPoint;
+    const loc = centered ? center : sub(center, div(this.pt, 2)) as LPoint;
     camera1().addOverlay(t1, loc, 0);
     const signOverlay = overlay('Rough');
-    if (countdown) signOverlay.regPoint = point(sign.width / 2, sign.height / 2);
+    if (centered) signOverlay.regPoint = point(sign.width / 2, sign.height / 2);
+    this.overlayCentered = centered;
     signOverlay.blend = 100;
     signOverlay.scale = 0.001;
     return undefined;
@@ -694,7 +696,8 @@ export class MainFramescript {
       }
       overlay('rough').blend = this.pCounter2 * 5;
       overlay('rough').rotation = this.pCounter2 * 18;
-      overlay('rough').loc = sub(point(374, 200), mul(div(this.pt, 2), this.overlaySize)) as LPoint;
+      if (this.overlayCentered) overlay('rough').loc = point(374, 200);
+      else overlay('rough').loc = sub(point(374, 200), mul(div(this.pt, 2), this.overlaySize)) as LPoint;
       overlay('rough').scale = this.overlaySize;
     } else if (st === s('doneScale')) {
       this.pstartTime = the.milliSeconds;
