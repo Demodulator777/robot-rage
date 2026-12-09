@@ -38,6 +38,24 @@ import { createClientErrors } from "./clienterrors.mjs";
 import { resolveIn, sendFile } from "./static.mjs";
 
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
+
+// Load a simple .env file from the project root (gitignored) so secrets such as
+// ADMIN_TOKEN can live there instead of in the service environment. Existing
+// environment variables always win.
+function loadDotEnv(path) {
+  if (!existsSync(path)) return;
+  for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const at = trimmed.indexOf("=");
+    if (at < 0) continue;
+    const key = trimmed.slice(0, at).trim();
+    let value = trimmed.slice(at + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+    if (key && process.env[key] === undefined) process.env[key] = value;
+  }
+}
+loadDotEnv(join(ROOT, ".env"));
 const PORT = Number(process.env.PORT || 8080);
 const PUBLIC_DIR = resolve(process.env.PUBLIC_DIR || join(ROOT, "public"));
 const DATA_DIR = resolve(process.env.DATA_DIR || join(ROOT, "data"));
