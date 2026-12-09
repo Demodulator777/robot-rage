@@ -715,7 +715,9 @@ function buildImageLayers(group: THREE.Group, map: GameMap) {
       mesh.rotation.y = rotation;
     }
     mesh.name = `image-layer-${index + 1}`;
-    mesh.renderOrder = 20 + index;
+    // Floor textures sit under the paint, decals and hazard bars, and must not draw
+    // over particles such as the flame thrower's flames; draw them before particles (10).
+    mesh.renderOrder = (layer.mode === 'floor' ? 5 : 20) + index;
     group.add(mesh);
   });
 }
