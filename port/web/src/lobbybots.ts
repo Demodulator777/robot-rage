@@ -338,8 +338,9 @@ export function beginLobbyBotMatch(data: LValue): LobbyBot | undefined {
   G.gBotId = bot.id;
   G.gBotName = bot.name;
   G.gHouseRobot = 0;
-  bot.inMatch = true;
+    bot.inMatch = true;
   (G as any).gHumanBot = bot.human ? 1 : 0;
+  try { (G as any).gRoom.pRefreshTime = the.milliSeconds - 1; } catch { /* ignore */ }
   const playerScore = Number(dot(G.gUserData, 'score')) || 0;
   const botScore = bot?.score ?? 0;
   const sameClass = rankingIndex(playerScore) === rankingIndex(botScore);
@@ -350,8 +351,9 @@ export function beginLobbyBotMatch(data: LValue): LobbyBot | undefined {
 export function endLobbyBotMatch() {
   const key = (G as any).gBotKey;
   const bot = LOBBY_BOTS.find((b) => b.key === key);
-  if (bot) bot.inMatch = false;
+    if (bot) bot.inMatch = false;
   (G as any).gHumanBot = 0;
+  try { (G as any).gRoom.pRefreshTime = the.milliSeconds - 1; } catch { /* ignore */ }
   G.gBotMatch = 0;
   G.gBotKey = undefined;
   G.gBotId = undefined;
