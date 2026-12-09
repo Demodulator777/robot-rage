@@ -406,16 +406,22 @@ export class MainFramescript {
     void f1;
     void f2;
     const w = world();
+    const sign = member('skylt' + txt);
     let t1 = w.texture('Rough');
     if (t1 === undefined) {
-      t1 = w.newTexture('Rough', s('fromCastMember'), member('skylt' + txt));
+      t1 = w.newTexture('Rough', s('fromCastMember'), sign);
     }
-    this.pt = point(member('skylt' + txt).width, member('skylt' + txt).height);
+    this.pt = point(sign.width, sign.height);
     t1.quality = s('high');
     t1.renderFormat = s('rgba8888');
-    camera1().addOverlay(t1, sub(point(374, 200), div(this.pt, 2)) as LPoint, 0);
-    overlay('Rough').blend = 100;
-    overlay('Rough').scale = 0.001;
+    const countdown = ['3', '2', '1', 'rage'].includes(txt);
+    const center = point(374, 200);
+    const loc = countdown ? center : sub(center, div(this.pt, 2)) as LPoint;
+    camera1().addOverlay(t1, loc, 0);
+    const signOverlay = overlay('Rough');
+    if (countdown) signOverlay.regPoint = point(sign.width / 2, sign.height / 2);
+    signOverlay.blend = 100;
+    signOverlay.scale = 0.001;
     return undefined;
   }
 
@@ -481,7 +487,6 @@ export class MainFramescript {
   private growOverlay(t: number) {
     overlay('rough').blend = t / 10.0;
     overlay('rough').rotation = t * 0.36;
-    overlay('rough').loc = sub(point(374, 200), div(mul(div(this.pt, 2), t), 1000.0)) as LPoint;
     overlay('rough').scale = t / 1000.0;
   }
 
