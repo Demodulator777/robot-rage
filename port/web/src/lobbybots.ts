@@ -59,7 +59,7 @@ function makeBot(
   key: string,
   name: string,
   description: string,
-  chassis: { ram: string; torn?: string[]; hjul: string; motor: string; batteri: string; vapen: string[]; wpnPos: string[]; pansar: number; score: number; wins: number; losses: number; draws: number },
+  chassis: { ram: string; torn?: string[]; hjul: string; motor: string; batteri: string; vapen: string[]; wpnPos: string[]; pansar: number; score: number; wins: number; losses: number; draws: number; money?: number },
   human = false,
 ): LobbyBot {
   const rank = rankingIndex(chassis.score);
@@ -74,11 +74,12 @@ function makeBot(
     sym('pansar'), chassis.pansar,
         sym('info1'), 1112,
   );
+  const money = human ? (chassis.money ?? 50) : 0;
   if (human) {
-    pl.setaProp(sym('money'), 50);
-    pl.setaProp(sym('info1'), 1062);
+    pl.setaProp(sym('money'), money);
+    pl.setaProp(sym('info1'), 1112 - money);
   }
-  return {
+  return {
     id,
     key,
     name,
@@ -96,7 +97,7 @@ function makeBot(
     human,
     room: human ? `rw${String(1 + Math.floor(Math.random() * 14)).padStart(2, '0')}${['e', 'w', 'n', 's', '1', '2', '3'][Math.floor(Math.random() * 7)]}` : 'rw01e',
     inMatch: false,
-    propertyList: pl,
+    propertyList: pl,
     map: '',
   };
 }
@@ -141,25 +142,25 @@ export const LOBBY_BOTS: readonly LobbyBot[] = [
     ram: 'r3', torn: ['t3'], hjul: 'h4', motor: 'mb2', batteri: 'b3', vapen: ['v1', 'v17', 'v6'], wpnPos: ['f', 't', 'b'], pansar: 175,
     score: 0, wins: 0, losses: 0, draws: 0,
   }),
-  // Human-like players: start as brand-new robots (0 points, 50 credits, minimal parts)
-  // and progress as they earn credits from battles.
-  makeBot(-110, 'ghost', 'Ghost', 'A fresh robot learning the arena.', {
-    ram: 'r1', hjul: 'h2', motor: 'ma1', batteri: 'b1', vapen: [], wpnPos: [], pansar: 50,
-    score: 0, wins: 0, losses: 0, draws: 0,
+  // Human-like players: start as fresh robots (0 points, 50 credits, minimal parts)
+  // with one cheap weapon each, so they can fight and buy more later.
+  makeBot(-110, 'ghost', 'Ghost', 'A light striker armed with a dagger.', {
+    ram: 'r1', hjul: 'h2', motor: 'ma1', batteri: 'b1', vapen: ['v7'], wpnPos: ['f'], pansar: 50,
+    score: 0, wins: 0, losses: 0, draws: 0, money: 40,
   }, true),
-  makeBot(-111, 'nova', 'Nova', 'A fresh robot learning the arena.', {
-    ram: 'r1', hjul: 'h2', motor: 'ma1', batteri: 'b1', vapen: [], wpnPos: [], pansar: 50,
-    score: 0, wins: 0, losses: 0, draws: 0,
+  makeBot(-111, 'nova', 'Nova', 'A brawler with a plow.', {
+    ram: 'r1', hjul: 'h2', motor: 'ma1', batteri: 'b1', vapen: ['v6'], wpnPos: ['f'], pansar: 50,
+    score: 0, wins: 0, losses: 0, draws: 0, money: 25,
   }, true),
-  makeBot(-112, 'echo', 'Echo', 'A fresh robot learning the arena.', {
-    ram: 'r1', hjul: 'h2', motor: 'ma1', batteri: 'b1', vapen: [], wpnPos: [], pansar: 50,
-    score: 0, wins: 0, losses: 0, draws: 0,
+  makeBot(-112, 'echo', 'Echo', 'A trapper with a nail spreader.', {
+    ram: 'r1', hjul: 'h2', motor: 'ma1', batteri: 'b1', vapen: ['v13'], wpnPos: ['b'], pansar: 50,
+    score: 0, wins: 0, losses: 0, draws: 0, money: 0,
   }, true),
-  makeBot(-113, 'flux', 'Flux', 'A fresh robot learning the arena.', {
-    ram: 'r1', hjul: 'h2', motor: 'ma1', batteri: 'b1', vapen: [], wpnPos: [], pansar: 50,
-    score: 0, wins: 0, losses: 0, draws: 0,
+  makeBot(-113, 'flux', 'Flux', 'A skirmisher with a saw.', {
+    ram: 'r1', hjul: 'h2', motor: 'ma1', batteri: 'b1', vapen: ['v11'], wpnPos: ['f'], pansar: 50,
+    score: 0, wins: 0, losses: 0, draws: 0, money: 0,
   }, true),
-];
+];
 
 const botByNick = new Map(LOBBY_BOTS.map((b) => [b.nick.toLowerCase(), b]));
 const botByName = new Map(LOBBY_BOTS.map((b) => [b.name.toLowerCase(), b]));
@@ -245,7 +246,7 @@ export function lobbyBotCard(bot: LobbyBot): LPropList {
     sym('datadone'), 1,
     sym('bot'), bot.human ? 0 : 1,
     sym('human'), bot.human ? 1 : 0,
-  );
+  );
 }
 
 /** Add the bots to the room's pUserList (once), before buildUserList renders it. */
@@ -258,7 +259,7 @@ export function ensureLobbyBotUsers(users: LList, room?: string) {
     if (present) continue;
     users.add(propList(sym('id'), bot.id, sym('name'), bot.nick, sym('displayName'), bot.name, sym('status'), 3, sym('bot'), bot.human ? 0 : 1, sym('human'), bot.human ? 1 : 0));
   }
-}
+}
 
 /** A synthetic incoming challenge for the bot, in the shape the IRC Challenge makes. */
 export function lobbyBotChallenge(bot: LobbyBot, start: number): LPropList {
@@ -338,7 +339,7 @@ export function maybeMoveLobbyBots() {
 export function beginLobbyBotMatch(data: LValue): LobbyBot | undefined {
   const bot = lobbyBotFromOpponent(data);
   if (!bot) return undefined;
-  G.gBotMatch = 1;
+  G.gBotMatch = 1;
   G.gBotKey = bot.key;
   G.gBotId = bot.id;
   G.gBotName = bot.name;
@@ -359,7 +360,7 @@ export function endLobbyBotMatch() {
     if (bot) bot.inMatch = false;
   (G as any).gHumanBot = 0;
   try { (G as any).gRoom.pRefreshTime = the.milliSeconds - 1; } catch { /* ignore */ }
-  G.gBotMatch = 0;
+  G.gBotMatch = 0;
   G.gBotKey = undefined;
   G.gBotId = undefined;
   G.gBotName = undefined;
