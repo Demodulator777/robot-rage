@@ -252,7 +252,7 @@ export class RoomObject {
     // Bots only belong to a room: don't add them (or keep them) on the country screen
     // or before a country and room have been chosen.
     // Bots live only in the United Kingdom, East room: rw1 + 'e'.
-    const inBotRoom = lingoString(this.pRoom) === 'rw1e';
+    const inBotRoom = lingoString(this.pRoom) === 'rw01e';
     if (!inBotRoom) {
       for (let i = this.pUserList.count; i >= 1; i--) {
         const u = this.pUserList.getAt(i) as LPropList;
