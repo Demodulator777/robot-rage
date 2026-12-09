@@ -448,6 +448,19 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
       return { err: 0, robotid: robot.robotid, amount: value };
     },
 
+    // Claim a one-time 10,000 free credits for the selected robot. Queued like other
+    // grants: paid into the robot's money when it is next loaded or saved.
+    claimfreecredits(p, member) {
+      const robot = ownRobot(p, member);
+      if (!robot) return { err: -1 };
+      if (robot.freeCreditsClaimed) return { err: 0, amount: 0, claimed: 1 };
+      const value = queueCredit(robot, 10000, "free credits");
+      robot.freeCreditsClaimed = true;
+      store.save();
+      log(`economy: free credits of ${value} to ${robot.robotname}`);
+      return { err: 0, amount: value };
+    },
+
     // Moderation (scripts/moderate.mjs), only with ADMIN_TOKEN from this machine.
     // `who`: a login, a robot's name or id, or "ip:<address>".
     adminkick(p) {

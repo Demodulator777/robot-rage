@@ -12,6 +12,7 @@
 import type { Player } from './director';
 import { onTouchMode, touchMode } from './mobile';
 import { anySettingChanged, changeSetting, resetSettings, savedSetting, setByAddress, setting, type SettingKey } from './settings';
+import { sym } from './lingo/values';
 
 interface Row {
   key: SettingKey;
@@ -234,6 +235,66 @@ export function installSettings(player: Player) {
       cols.append(section);
     }
     dialog.replaceChildren(header, note, cols);
+
+    // Free credits: queue 10,000 credits for the robot that is selected or loaded.
+    const credits = document.createElement('section');
+    credits.style.paddingTop = '10px';
+    const creditsHeading = document.createElement('h3');
+    creditsHeading.textContent = 'Credits';
+    creditsHeading.style.cssText = 'margin: 0 0 2px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8a8a8a;';
+    const claimBtn = document.createElement('button');
+    claimBtn.type = 'button';
+    claimBtn.className = 'done';
+    claimBtn.textContent = 'Claim 10,000 free credits';
+    claimBtn.style.marginTop = '4px';
+    claimBtn.addEventListener('click', async () => {
+      claimBtn.disabled = true;
+      try {
+        const g = player.globals as any;
+        let sid = '';
+        try { sid = String(g?.gLobby?.getaProp?.(sym('session')) ?? ''); } catch { sid = ''; }
+        let robotid = 0;
+        try {
+          const gg = g?.gGameGlobals;
+          if (gg) robotid = Number(gg.getaProp?.(sym('userID')) ?? 0);
+        } catch { robotid = 0; }
+        if (!robotid) {
+          try {
+            const selectedId = Number(g?.gLobby?.getaProp?.(sym('selectedid')) ?? 0);
+            const list = g?.myList;
+            if (selectedId > 0 && list?.getAt) {
+              const entry = list.getAt(selectedId);
+              if (entry) robotid = Number(entry.getaProp?.(sym('robotid')) ?? 0);
+            }
+          } catch { robotid = 0; }
+        }
+        if (!sid || !robotid) {
+          alert('No robot is selected. Open the robot list or a robot first.');
+          return;
+        }
+        const body = new URLSearchParams({ action: 'claimfreecredits', sessionid: sid, robotid: String(robotid) });
+        const res = await fetch('/api/main.asp', { method: 'POST', body });
+        const text = await res.text();
+        const err = Number((text.match(/#err:\s*(-?\d+)/) || [])[1] ?? NaN);
+        const amount = Number((text.match(/#amount:\s*(-?\d+)/) || [])[1] ?? 0);
+        const already = /#claimed:\s*1/.test(text);
+        if (err !== 0) alert('Could not claim credits.');
+        else if (already || amount === 0) alert('Free credits already claimed for this robot.');
+        else alert('Claimed 10,000 credits. They appear when the robot is loaded.');
+      } catch (e) {
+        alert('Could not claim credits: ' + (e as Error).message);
+      } finally {
+        claimBtn.disabled = false;
+      }
+    });
+    const claimHint = document.createElement('span');
+    claimHint.className = 'hint';
+    claimHint.textContent = 'Adds 10,000 credits to the selected robot, once.';
+    const claimLabel = document.createElement('label');
+    claimLabel.append(claimBtn, claimHint);
+    credits.append(creditsHeading, claimLabel);
+    dialog.append(credits);
+
     if (touchMode()) {
       const foot = document.createElement('p');
       foot.className = 'foot';
