@@ -15,7 +15,6 @@ export class RobotNameField extends Behavior {
   }
 
   keyDown() {
-    const myCharacters = 'abcdefghijklmnopqrstuvwxyz_ 0123456789';
     const m = sprite(this.sp).member;
     if (m.text.length > 20) m.text = m.text.slice(0, 20);
     switch (the.key) {
@@ -23,15 +22,17 @@ export class RobotNameField extends Behavior {
       case TAB:
         if (m.text !== EMPTY) the.keyboardFocusSprite = this.sp + 4;
         break;
-      case '_':
       case QUOTE:
+      case '[':
+      case ']':
+        beep();
+        dontPassEvent();
         break;
       default:
-        if (offset(the.key, myCharacters) > 0 || the.keyCode === 51) pass();
-        else {
-          beep();
-          dontPassEvent();
-        }
+        // Allow any character (including special characters and unicode) so users
+        // can paste cool-looking names. Only quotes and brackets are rejected
+        // because they break the Lingo protocol.
+        pass();
     }
   }
 

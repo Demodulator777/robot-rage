@@ -107,6 +107,24 @@ function writeMapsStore(store) {
   writeFileSync(MAPS_FILE, JSON.stringify(store, null, 1), "utf8");
 }
 
+const PROPS_FILE = join(DATA_DIR, "props.json");
+
+/** Read the prop store. */
+function readPropsStore() {
+  try {
+    const raw = JSON.parse(readFileSync(PROPS_FILE, "utf8"));
+    if (raw && typeof raw === "object" && raw.props && typeof raw.props === "object") return raw;
+    return { props: {} };
+  } catch {
+    return { props: {} };
+  }
+}
+
+function writePropsStore(store) {
+  mkdirSync(DATA_DIR, { recursive: true });
+  writeFileSync(PROPS_FILE, JSON.stringify(store, null, 1), "utf8");
+}
+
 function mapMember(sid) {
   return sid ? store.memberForSession(String(sid)) : undefined;
 }
@@ -279,7 +297,10 @@ async function serveApp(req, res, pathname) {
     return GAME_FILES.has(name) ? route(GAME_DIR, name, "no-cache") : send(res, 404, "not found");
   }
   if (pathname.startsWith("/app/")) return route(APP_DIR, pathname, "public, max-age=31536000, immutable");
-  return route(APP_DIR, pathname === "/" ? "/game.html" : pathname, "no-cache");
+  let rel = pathname === "/" ? "/game.html" : pathname;
+  // Clean URLs: /platform, /index, ... serve the matching .html page.
+  if (!rel.includes(".") && existsSync(resolve(APP_DIR, rel.slice(1) + ".html"))) rel = rel + ".html";
+  return route(APP_DIR, rel, "no-cache");
 }
 
 const server = createServer(async (req, res) => {
@@ -396,10 +417,23 @@ const server = createServer(async (req, res) => {
         const existing = ms.maps[key];
         if (existing && !canEditMap(existing, postMember, postAdmin)) return send(res, 403, "forbidden");
         const now = Date.now();
+        // Resolve the display name: either the account's email local part or one of
+        // the member's robot names (validated against the store).
+        const defaultName = postMember ? String(postMember.name).split("@")[0] : "admin";
+        let chosenName = defaultName;
+        const requested = String(data.displayName || data.ownerName || "").trim();
+        if (requested && postMember) {
+          const robots = Object.values(store.db.robots).filter((r) => r.memberId === postMember.id);
+          if (requested.toLowerCase() === defaultName.toLowerCase()) chosenName = defaultName;
+          else {
+            const match = robots.find((r) => String(r.robotname).toLowerCase() === requested.toLowerCase());
+            if (match) chosenName = match.robotname;
+          }
+        }
         const rec = existing || {
           name: map.name,
           ownerId: postMember ? postMember.id : null,
-          ownerName: postMember ? String(postMember.name).split("@")[0] : "admin",
+          ownerName: chosenName,
           public: false,
           publicEdit: false,
           editors: [],
@@ -410,7 +444,10 @@ const server = createServer(async (req, res) => {
         rec.updatedAt = now;
         if (!existing) {
           rec.ownerId = postMember ? postMember.id : null;
-          rec.ownerName = postMember ? String(postMember.name).split("@")[0] : "admin";
+          rec.ownerName = chosenName;
+        } else if (postMember && rec.ownerId === postMember.id) {
+          // Allow the owner to change the display name on re-save.
+          rec.ownerName = chosenName;
         }
         ms.maps[key] = rec;
         writeMapsStore(ms);
@@ -501,6 +538,128 @@ const server = createServer(async (req, res) => {
 
       return send(res, 404, "not found");
     }
+
+    const propPaths = new Set(["/props", "/props/list", "/props/get", "/props/save", "/props/star", "/props/share", "/props/delete"]);
+    if (propPaths.has(pathname)) {
+      const ps = readPropsStore();
+      const sid = url.searchParams.get("sessionid") || req.headers["x-session-id"];
+      const member = mapMember(sid);
+      const admin = adminOkToken(req.headers["x-admin-token"] || url.searchParams.get("token"));
+
+      if (pathname === "/props" && req.method === "GET") {
+        const out = {};
+        for (const [name, rec] of Object.entries(ps.props)) {
+          if (admin || rec.public || (member && rec.ownerId === member.id)) out[name] = rec.prop;
+        }
+        return send(res, 200, JSON.stringify(out), { "Content-Type": "application/json" });
+      }
+
+      if (pathname === "/props/list" && req.method === "GET") {
+        const q = (url.searchParams.get("q") || "").toLowerCase();
+        const list = Object.values(ps.props)
+          .filter((rec) => admin || rec.public || (member && rec.ownerId === member.id))
+          .filter((rec) => !q || rec.name.toLowerCase().includes(q) || String(rec.ownerName || "").toLowerCase().includes(q))
+          .map((rec) => ({
+            name: rec.name,
+            ownerName: rec.ownerName || "",
+            public: !!rec.public,
+            publicEdit: !!rec.publicEdit,
+            stars: (rec.stars || []).length,
+            starred: member ? (rec.stars || []).includes(member.id) : false,
+            canEdit: admin || (member && rec.ownerId === member.id),
+            isOwner: member ? rec.ownerId === member.id : false,
+            updatedAt: rec.updatedAt || 0,
+          }))
+          .sort((a, b) => (b.stars - a.stars) || (b.updatedAt - a.updatedAt));
+        return send(res, 200, JSON.stringify(list), { "Content-Type": "application/json" });
+      }
+
+      if (pathname === "/props/get" && req.method === "GET") {
+        const name = String(url.searchParams.get("name") || "").trim();
+        const rec = ps.props[name.toLowerCase()];
+        if (!rec) return send(res, 404, "not found");
+        if (!(admin || rec.public || (member && rec.ownerId === member.id))) return send(res, 403, "forbidden");
+        return send(res, 200, JSON.stringify(rec.prop), { "Content-Type": "application/json" });
+      }
+
+      if (req.method !== "POST") return send(res, 405, "method not allowed");
+      let body = "";
+      try { body = await readBody(req, 10 * 1024 * 1024); } catch (err) {
+        if (err instanceof TooLarge) { res.setHeader("Connection", "close"); return send(res, 413, "too large"); }
+        throw err;
+      }
+      let data = {};
+      try { data = body ? JSON.parse(body) : {}; } catch { return send(res, 400, "bad json"); }
+      const postMember = mapMember(data.sessionid || sid);
+      const postAdmin = admin || adminOkToken(data.adminToken || data.token);
+
+      if (pathname === "/props/save") {
+        const prop = data.prop;
+        if (!prop || typeof prop !== "object" || !prop.name) return send(res, 400, "bad prop");
+        const key = String(prop.name).trim().toLowerCase();
+        if (!key) return send(res, 400, "bad name");
+        const existing = ps.props[key];
+        if (existing && !(postAdmin || (postMember && existing.ownerId === postMember.id))) return send(res, 403, "forbidden");
+        const now = Date.now();
+        const rec = existing || {
+          name: prop.name,
+          ownerId: postMember ? postMember.id : null,
+          ownerName: postMember ? String(postMember.name).split("@")[0] : "admin",
+          public: true,
+          publicEdit: false,
+          editors: [],
+          stars: [],
+          createdAt: now,
+        };
+        rec.prop = prop;
+        rec.updatedAt = now;
+        if (!existing) {
+          rec.ownerId = postMember ? postMember.id : null;
+          rec.ownerName = postMember ? String(postMember.name).split("@")[0] : "admin";
+        }
+        ps.props[key] = rec;
+        writePropsStore(ps);
+        return send(res, 200, "ok");
+      }
+
+      if (pathname === "/props/star") {
+        const name = String(data.name || "").trim();
+        const rec = ps.props[name.toLowerCase()];
+        if (!rec) return send(res, 404, "not found");
+        if (!postMember) return send(res, 401, "login required");
+        const stars = rec.stars || (rec.stars = []);
+        const idx = stars.indexOf(postMember.id);
+        if (idx >= 0) stars.splice(idx, 1); else stars.push(postMember.id);
+        rec.updatedAt = Date.now();
+        writePropsStore(ps);
+        return send(res, 200, JSON.stringify({ stars: stars.length, starred: stars.includes(postMember.id) }), { "Content-Type": "application/json" });
+      }
+
+      if (pathname === "/props/share") {
+        const name = String(data.name || "").trim();
+        const rec = ps.props[name.toLowerCase()];
+        if (!rec) return send(res, 404, "not found");
+        if (!(postAdmin || (postMember && rec.ownerId === postMember.id))) return send(res, 403, "forbidden");
+        if (data.public !== undefined) rec.public = !!data.public;
+        if (data.publicEdit !== undefined) rec.publicEdit = !!data.publicEdit;
+        rec.updatedAt = Date.now();
+        writePropsStore(ps);
+        return send(res, 200, "ok");
+      }
+
+      if (pathname === "/props/delete") {
+        const name = String(data.name || "").trim();
+        const rec = ps.props[name.toLowerCase()];
+        if (!rec) return send(res, 404, "not found");
+        if (!(postAdmin || (postMember && rec.ownerId === postMember.id))) return send(res, 403, "forbidden");
+        delete ps.props[name.toLowerCase()];
+        writePropsStore(ps);
+        return send(res, 200, "ok");
+      }
+
+      return send(res, 404, "not found");
+    }
+
     return APP_DIR ? serveApp(req, res, pathname) : serveStatic(req, res, pathname);
   } catch (err) {
     log("http error", err);

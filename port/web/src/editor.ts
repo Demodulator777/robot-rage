@@ -23,6 +23,7 @@ import {
   mapsReady,
   saveMap,
   shareMap,
+  getMyRobotNames,
   savedMaps,
   type GameMap,
   mapExtents,
@@ -38,7 +39,8 @@ import {
 } from './mapdata';
 import { createMapPreview, type MapPreview } from './editor3d';
 import { ARENA_MODELS, ARENA_TEXTURES } from './arenaworld';
-import { BACKGROUNDS, BELOW_OPTIONS, PROP_CATALOG, PROP_CATEGORIES, isGeneratedProp, propDefaults } from './props3d';
+import { BACKGROUNDS, BELOW_OPTIONS, PROP_CATALOG, PROP_CATEGORIES, isGeneratedProp, propDefaults, registerCustomProp, persistCustomProps, customProps, type CustomPropDef } from './props3d';
+import { saveProp, refreshProps as refreshPropsFromServer } from './propdata';
 
 /** The generated props (props3d.ts), grouped by category for the model menu. */
 const GENERATED_PROPS = PROP_CATEGORIES.map((category) => ({
@@ -153,6 +155,9 @@ const CSS = `
 #mapeditor .bar { display: flex; gap: 6px; margin-top: 8px; }
 #mapeditor .bar button { flex: 1; text-align: center; }
 #mapeditor .viewnote { margin: 6px 0 0; color: #7c8794; font-size: 11px; overflow-wrap: anywhere; }
+#mapeditor .mapnav { position: sticky; top: 0; z-index: 5; display: flex; gap: 6px; margin: -14px -16px 12px; padding: 10px 16px; background: #14171b; border-bottom: 1px solid #262c34; }
+#mapeditor .mapnav a { color: #6f8aa6; text-decoration: none; font-size: 12px; padding: 4px 8px; border: 1px solid #333c47; border-radius: 4px; background: #1d222a; }
+#mapeditor .mapnav a:hover { border-color: #4b5968; color: #fff; }
 `;
 
 interface Point {
@@ -198,6 +203,8 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
 
 export async function openMapEditor() {
   await mapsReady;
+  await refreshPropsFromServer();
+  void refreshOwnerNameOptions();
   const params = new URLSearchParams(location.search);
   const wanted = params.get('map');
   const start = (wanted && findMap(wanted)) ?? null;
@@ -234,6 +241,8 @@ export async function openMapEditor() {
   canvas3d.style.display = 'none';
   canvas3d.style.cursor = 'grab';
   const nameInput = el('input', { type: 'text', value: map.name, spellcheck: false });
+  const ownerNameSelect = el('select');
+  const ownerNameField = el('label', { className: 'field' }, 'Attributed to', ownerNameSelect);
   const view2dButton = el('button', { textContent: '2D', title: 'Top-down map editing' });
   const view3dButton = el('button', { textContent: '3D', title: 'Preview the arena and place image layers' });
   const viewBar = el('div', { className: 'viewbar' }, view2dButton, view3dButton);
@@ -276,14 +285,8 @@ export async function openMapEditor() {
   const layerEditor = el('div', { className: 'layer-controls' });
   // Props: the arena's own models this map places (arena maps only).
   const propModelSelect = el('select');
-  for (const { category, props } of GENERATED_PROPS) {
-    const groupEl = el('optgroup', { label: category });
-    for (const def of props) groupEl.append(el('option', { value: def.name, textContent: def.label }));
-    propModelSelect.append(groupEl);
-  }
-  const arenaModels = el('optgroup', { label: 'Arena models' });
-  for (const n of PROP_MODELS) arenaModels.append(el('option', { value: n, textContent: n }));
-  propModelSelect.append(arenaModels);
+  // Populated by rebuildPropModelSelect (defined later) so custom props are included.
+  rebuildPropModelSelect();
   propModelSelect.value = propModel;
   propModelSelect.addEventListener('change', () => {
     propModel = propModelSelect.value;
@@ -310,6 +313,235 @@ export async function openMapEditor() {
     propEditor,
   );
   propsSection.style.display = 'none';
+
+  // Prop builder: opens a separate 3D modal.
+  const propBuilderButton = el('button', { textContent: 'Build a prop…' });
+  const propBuilderSection = el(
+    'div',
+    {},
+    el('h2', { textContent: 'Build a prop' }),
+    el('p', { className: 'viewnote', textContent: 'Open a 3D editor to create a new prop from points. Saved props are added to the model list and shared with everyone.' }),
+    el('div', { className: 'bar' }, propBuilderButton),
+  );
+  propBuilderSection.style.display = 'none';
+
+  propBuilderButton.addEventListener('click', () => {
+    openPropBuilderModal();
+  });
+
+  const __OLD_PROP_BUILDER_REMOVED__ = true;
+  // (old 2D prop builder removed; see openPropBuilderModal)
+  const _unused = __OLD_PROP_BUILDER_REMOVED__;
+  void _unused;
+  // (old 2D builder code below was removed)
+  // (removed old 2D builder inputs)
+
+  function rebuildPropModelSelect() {
+    propModelSelect.replaceChildren();
+    for (const { category, props } of PROP_CATEGORIES.map((c) => ({ category: c, props: PROP_CATALOG.filter((p) => p.category === c) }))) {
+      const groupEl = el('optgroup', { label: category });
+      for (const d of props) groupEl.append(el('option', { value: d.name, textContent: d.label }));
+      propModelSelect.append(groupEl);
+    }
+    const customGroup = el('optgroup', { label: 'Custom' });
+    for (const d of customProps()) customGroup.append(el('option', { value: d.name, textContent: d.label }));
+    if (customProps().length) propModelSelect.append(customGroup);
+    const arenaModels = el('optgroup', { label: 'Arena models' });
+    for (const n of PROP_MODELS) arenaModels.append(el('option', { value: n, textContent: n }));
+    propModelSelect.append(arenaModels);
+  }
+
+  async function openPropBuilderModal() {
+    // Build the modal DOM.
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:10000;display:flex;align-items:stretch;justify-content:stretch;';
+    const panel = document.createElement('div');
+    panel.style.cssText = 'flex:1;display:flex;flex-direction:row;gap:8px;padding:8px;box-sizing:border-box;';
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'flex:1;min-width:0;background:#0b0d10;border-radius:6px;';
+    const side = document.createElement('div');
+    side.style.cssText = 'width:420px;min-width:360px;display:flex;flex-direction:column;gap:8px;padding:8px;background:#1a1d22;color:#e6e6e6;border-radius:6px;overflow:auto;box-sizing:border-box;';
+    panel.append(canvas, side);
+    overlay.append(panel);
+    document.body.append(overlay);
+
+    // Side panel controls.
+    const title = document.createElement('h2'); title.textContent = 'Build a prop (3D)'; title.style.margin = '0';
+    const hint = document.createElement('p'); hint.textContent = 'Click the ground to add points. Drag to orbit, wheel to zoom. Need at least 3 points.'; hint.style.fontSize = '12px'; hint.style.opacity = '0.8';
+    const nameInput = document.createElement('input'); nameInput.type = 'text'; nameInput.value = 'my prop'; nameInput.placeholder = 'name';
+    const heightInput = document.createElement('input'); heightInput.type = 'number'; heightInput.value = '400'; heightInput.step = '10';
+    const colorInput = document.createElement('input'); colorInput.type = 'color'; colorInput.value = '#8899aa';
+    const textureInput = document.createElement('input'); textureInput.type = 'text'; textureInput.placeholder = 'texture URL (optional)';
+    const pointsEl = document.createElement('div'); pointsEl.style.cssText = 'font-size:12px;max-height:200px;overflow:auto;';
+    const undoBtn = document.createElement('button'); undoBtn.textContent = 'Undo point';
+    const clearBtn = document.createElement('button'); clearBtn.textContent = 'Clear';
+    const saveBtn = document.createElement('button'); saveBtn.textContent = 'Save prop';
+    const cancelBtn = document.createElement('button'); cancelBtn.textContent = 'Cancel';
+    const statusEl = document.createElement('div'); statusEl.style.cssText = 'font-size:12px;opacity:0.8;';
+    side.append(title, hint,
+      makeField('Name', nameInput), makeField('Height', heightInput), makeField('Colour', colorInput), makeField('Texture URL', textureInput),
+      pointsEl,
+      makeRow(undoBtn, clearBtn), makeRow(saveBtn, cancelBtn), statusEl);
+
+    function makeField(label: string, input: HTMLElement) {
+      const w = document.createElement('label'); w.style.cssText = 'display:flex;flex-direction:column;gap:2px;font-size:12px;';
+      input.style.width = '100%';
+      input.style.boxSizing = 'border-box';
+      const l = document.createElement('span'); l.textContent = label;
+      w.append(l, input);
+      return w;
+    }
+    function makeRow(...btns: HTMLElement[]) {
+      const w = document.createElement('div'); w.style.cssText = 'display:flex;gap:4px;';
+      btns.forEach((b) => { b.style.flex = '1'; w.append(b); });
+      return w;
+    }
+
+    // 3D setup.
+    const THREE = await import('three');
+    const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
+    const renderer = new (THREE as any).WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+    const scene = new (THREE as any).Scene();
+    scene.background = new (THREE as any).Color(0x0b0d10);
+    const camera = new (THREE as any).PerspectiveCamera(45, 1, 10, 100000);
+    const controls = new (OrbitControls as any)(camera, canvas);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    const ground = new (THREE as any).Plane(new (THREE as any).Vector3(0, 1, 0), 0);
+    const grid = new (THREE as any).GridHelper(2000, 20, 0x333333, 0x222222);
+    scene.add(grid);
+    const amb = new (THREE as any).AmbientLight(0xffffff, 0.6);
+    scene.add(amb);
+    const dir = new (THREE as any).DirectionalLight(0xffffff, 0.8);
+    dir.position.set(500, 1000, 500);
+    scene.add(dir);
+
+    const points: { x: number; z: number }[] = [];
+    const pointMeshes: any[] = [];
+    let shapeMesh: any = null;
+
+    function resize() {
+      const w = canvas.clientWidth || canvas.width;
+      const h = canvas.clientHeight || canvas.height;
+      if (w < 1 || h < 1) return;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    resize();
+    window.addEventListener('resize', resize);
+
+    camera.position.set(600, 600, 600);
+    controls.target.set(0, 0, 0);
+    controls.update();
+
+    function rebuildPointsMeshes() {
+      pointMeshes.forEach((m) => { scene.remove(m); m.geometry?.dispose(); m.material?.dispose(); });
+      pointMeshes.length = 0;
+      points.forEach((pt) => {
+        const g = new (THREE as any).SphereGeometry(8, 12, 12);
+        const m = new (THREE as any).MeshBasicMaterial({ color: 0xffd76a });
+        const mesh = new (THREE as any).Mesh(g, m);
+        mesh.position.set(pt.x, 0, pt.z);
+        scene.add(mesh);
+        pointMeshes.push(mesh);
+      });
+    }
+
+    function rebuildShape() {
+      if (shapeMesh) { scene.remove(shapeMesh); shapeMesh.geometry?.dispose(); shapeMesh.material?.dispose(); shapeMesh = null; }
+      if (points.length < 3) return;
+      const shape = new (THREE as any).Shape();
+      shape.moveTo(points[0].x, points[0].z);
+      for (let i = 1; i < points.length; i++) shape.lineTo(points[i].x, points[i].z);
+      shape.closePath();
+      const height = Number(heightInput.value) || 400;
+      const geo = new (THREE as any).ExtrudeGeometry(shape, { depth: height, bevelEnabled: false });
+      // ExtrudeGeometry extrudes along Z in 2D; rotate to stand up.
+      geo.rotateX(Math.PI / 2);
+      const color = parseInt(colorInput.value.replace('#', ''), 16) || 0x8899aa;
+      const mat = new (THREE as any).MeshStandardMaterial({ color, roughness: 0.7 });
+      shapeMesh = new (THREE as any).Mesh(geo, mat);
+      shapeMesh.position.y = 0;
+      scene.add(shapeMesh);
+    }
+
+    function refreshPointsList() {
+      pointsEl.replaceChildren();
+      if (!points.length) { pointsEl.append(Object.assign(document.createElement('p'), { textContent: 'No points yet. Click the ground.' })); return; }
+      points.forEach((pt, i) => {
+        const p = document.createElement('p'); p.textContent = `${i + 1}: ${Math.round(pt.x)}, ${Math.round(pt.z)}`; p.style.margin = '0';
+        pointsEl.append(p);
+      });
+    }
+
+    let running = true;
+    function animate() {
+      if (!running) return;
+      controls.update();
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+    animate();
+
+    // Click to add point.
+    const raycaster = new (THREE as any).Raycaster();
+    const ndc = new (THREE as any).Vector2();
+    let downX = 0, downY = 0;
+    canvas.addEventListener('pointerdown', (ev: PointerEvent) => { downX = ev.clientX; downY = ev.clientY; });
+    canvas.addEventListener('pointerup', (ev: PointerEvent) => {
+      if (Math.hypot(ev.clientX - downX, ev.clientY - downY) >= 4) return; // was a drag (orbit)
+      const rect = canvas.getBoundingClientRect();
+      ndc.set(((ev.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1, -((ev.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1);
+      raycaster.setFromCamera(ndc, camera);
+      const pt = new (THREE as any).Vector3();
+      if (raycaster.ray.intersectPlane(ground, pt)) {
+        points.push({ x: pt.x, z: pt.z });
+        rebuildPointsMeshes();
+        rebuildShape();
+        refreshPointsList();
+      }
+    });
+
+    undoBtn.addEventListener('click', () => { points.pop(); rebuildPointsMeshes(); rebuildShape(); refreshPointsList(); });
+    clearBtn.addEventListener('click', () => { points.length = 0; rebuildPointsMeshes(); rebuildShape(); refreshPointsList(); });
+    heightInput.addEventListener('change', () => rebuildShape());
+    colorInput.addEventListener('change', () => rebuildShape());
+
+    saveBtn.addEventListener('click', () => {
+      const name = nameInput.value.trim() || 'my prop';
+      if (points.length < 3) { statusEl.textContent = 'need at least 3 points'; return; }
+      const pts: [number, number][] = points.map((p) => [p.x, p.z]);
+      const def: any = {
+        name,
+        label: name,
+        category: 'Custom',
+        points: pts,
+        height: Number(heightInput.value) || 400,
+        color: parseInt(colorInput.value.replace('#', ''), 16) || 0x8899aa,
+        texture: textureInput.value.trim() || undefined,
+      };
+      saveProp(def);
+      rebuildPropModelSelect();
+      propModel = def.name;
+      propModelSelect.value = def.name;
+      refresh();
+      say(`saved prop "${def.name}"`);
+      cleanup();
+    });
+
+    cancelBtn.addEventListener('click', cleanup);
+    overlay.addEventListener('click', (ev) => { if (ev.target === overlay) cleanup(); });
+
+    function cleanup() {
+      running = false;
+      window.removeEventListener('resize', resize);
+      controls.dispose();
+      renderer.dispose();
+      overlay.remove();
+    }
+  }
 
   // The arena's assets: every texture, the models that use it, and a replacement per asset.
   // The 3D view's backdrop: the sky and distant scenery around the arena.
@@ -403,12 +635,25 @@ export async function openMapEditor() {
     { id: 'mapeditor' },
     canvas,
     canvas3d,
-    el(
+          el(
       'aside',
       {},
+      el(
+        'div',
+        { className: 'mapnav' },
+        (() => {
+          const a = el('a', { href: '/platform', textContent: '← Platform' });
+          return a;
+        })(),
+        (() => {
+          const a = el('a', { href: '/index', textContent: 'Home' });
+          return a;
+        })(),
+      ),
       el('h1', { textContent: 'Map builder' }),
       el('p', { className: 'sub', textContent: 'Pieces are placed in the arena\u2019s own map pixels. Save keeps the map in this browser.' }),
       nameInput,
+      ownerNameField,
       viewBar,
       piecesHeading,
       toolsRow,
@@ -445,6 +690,7 @@ export async function openMapEditor() {
         })(),
       ),
       propsSection,
+      propBuilderSection,
       imageSection,
       backdropSection,
       belowSection,
@@ -495,7 +741,7 @@ export async function openMapEditor() {
               p.set('parts', 'r1,h2,ma1,b1,v6');
               p.set('pos', 'f');
             }
-            location.href = `index.html?${p.toString()}`;
+            location.href = `index?${p.toString()}`;
           });
           return b;
         })(),
@@ -531,6 +777,14 @@ export async function openMapEditor() {
     say('undone');
   }
 
+  async function refreshOwnerNameOptions() {
+    ownerNameSelect.replaceChildren();
+    const defaultOpt = el('option', { value: '', textContent: 'Account name (email)' });
+    ownerNameSelect.append(defaultOpt);
+    const names = await getMyRobotNames();
+    for (const n of names) ownerNameSelect.append(el('option', { value: n, textContent: n }));
+  }
+
   function save(): boolean {
     const name = (nameInput.value || '').trim();
     if (!name) {
@@ -544,7 +798,7 @@ export async function openMapEditor() {
     }
     map.name = name;
     try {
-      saveMap(map);
+      saveMap(map, ownerNameSelect.value || undefined);
     } catch (e) {
       say(`could not save "${name}": ${e instanceof Error ? e.message : String(e)}`);
       return false;
@@ -1290,6 +1544,7 @@ export async function openMapEditor() {
       ctx.font = '12px ui-monospace, monospace';
       ctx.fillText(`${Math.round(hover.h)}, ${Math.round(hover.v)}`, w - 110, h - 12);
     }
+
   }
 
   // ------------------------------------------------------------- the editing
@@ -1844,6 +2099,7 @@ export async function openMapEditor() {
     // Props work on every map: generated props are built from the map, arena models are
     // moved where the arena provides them.
     propsSection.style.display = '';
+    propBuilderSection.style.display = '';
     propModelSelect.value = propModel;
     placeButton.classList.toggle('on', tool === 'prop');
     placeButton.textContent = tool === 'prop' ? 'Place on floor: on' : 'Place on floor: off';
@@ -1863,37 +2119,72 @@ export async function openMapEditor() {
         ? 'The local arena\u2019s own world is shown; your pieces are drawn on top. Drag to orbit, right-drag to pan, wheel to zoom. With Place on floor switched on, click (not drag) to place a prop; drag a prop to move it, Shift-drag to rotate it, Q/E turn it 15\u00b0. Switch it off to only select and orbit.'
         : 'Drag to orbit, right-drag to pan, wheel to zoom. With Place on floor switched on, click (not drag) to place a prop; drag a prop to move it, Shift-drag to rotate it, Q/E turn it 15\u00b0. Switch it off to only select and orbit. Image layers and the backdrop are saved with the map.';
     mapsList.replaceChildren();
+    const params = new URLSearchParams(location.search);
+    const clean = params.has('clean') || params.has('user');
+    const wanted = params.get('map');
+    const selectedRaw = params.get('maps') || params.get('selected');
+    const selectedSet = selectedRaw ? new Set(selectedRaw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)) : null;
     const saved = savedMaps();
     const savedByName = new Map(saved.map((m) => [m.name.toLowerCase(), m]));
-    // A built-in name is listed once: when a saved map overrides it (the test arena), its own
-    // pieces are shown on the same line, not as a second copy of the same name.
-    for (const [name, note] of BUILT_INS) {
-      const mine = savedByName.get(name);
-      const b = el(
-        'button',
-        {},
-        el('span', { textContent: name }),
-        el('span', {
-          className: 'n',
-          textContent: mine ? `your arena: ${mine.walls.length} walls · ${mine.images?.length ?? 0} images` : note,
-        }),
-      );
-      b.addEventListener('click', () => load(name));
-      mapsList.append(b);
-    }
-    for (const m of saved) {
-      if (isBuiltInMap(m.name)) continue;
-      const b = el(
-        'button',
-        {},
-        el('span', { textContent: m.name }),
-        el('span', {
-          className: 'n',
-          textContent: `${m.walls.length} walls · ${m.images?.length ?? 0} images`,
-        }),
-      );
-      b.addEventListener('click', () => load(m.name));
-      mapsList.append(b);
+    if (!clean) {
+      // Admin builder: show the built-in base maps and every saved map.
+      // A built-in name is listed once: when a saved map overrides it (the test arena), its own
+      // pieces are shown on the same line, not as a second copy of the same name.
+      for (const [name, note] of BUILT_INS) {
+        const mine = savedByName.get(name);
+        const b = el(
+          'button',
+          {},
+          el('span', { textContent: name }),
+          el('span', {
+            className: 'n',
+            textContent: mine ? `your arena: ${mine.walls.length} walls · ${mine.images?.length ?? 0} images` : note,
+          }),
+        );
+        b.addEventListener('click', () => load(name));
+        mapsList.append(b);
+      }
+      for (const m of saved) {
+        if (isBuiltInMap(m.name)) continue;
+        const b = el(
+          'button',
+          {},
+          el('span', { textContent: m.name }),
+          el('span', {
+            className: 'n',
+            textContent: `${m.walls.length} walls · ${m.images?.length ?? 0} images`,
+          }),
+        );
+        b.addEventListener('click', () => load(m.name));
+        mapsList.append(b);
+      }
+    } else {
+      // Clean builder for platform users: no base maps, only the selected shared maps.
+      let toShow = saved;
+      if (selectedSet) {
+        toShow = saved.filter((m) => selectedSet.has(m.name.toLowerCase()));
+      } else if (wanted) {
+        toShow = saved.filter((m) => m.name.toLowerCase() === wanted.toLowerCase());
+      } else {
+        toShow = [];
+      }
+      for (const m of toShow) {
+        if (isBuiltInMap(m.name)) continue;
+        const b = el(
+          'button',
+          {},
+          el('span', { textContent: m.name }),
+          el('span', {
+            className: 'n',
+            textContent: `${m.walls.length} walls · ${m.images?.length ?? 0} images`,
+          }),
+        );
+        b.addEventListener('click', () => load(m.name));
+        mapsList.append(b);
+      }
+      if (!toShow.length) {
+        mapsList.append(el('p', { className: 'empty', textContent: 'No maps selected.' }));
+      }
     }
     refreshImages();
     refreshProps();

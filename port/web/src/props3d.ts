@@ -2275,24 +2275,114 @@ export const PROP_CATEGORIES = ['Textures', 'Fences', 'Pit', 'Industrial', 'Roof
 
 const byName = new Map(PROP_CATALOG.map((p) => [p.name, p]));
 
-/** Whether a model name is one of these generated props rather than an arena model. */
-export function isGeneratedProp(name: string): boolean {
-  return byName.has(name.toLowerCase());
+
+/** Whether a generated prop is a flat floor texture, so its plate can be cut. */
+export function isGroundProp(name: string): boolean {
+  return byName.get(name.toLowerCase())?.ground === true;
 }
 
-/** Build a generated prop by name, or null when the name is not one of them. */
+// ---------------------------------------------------------------- custom props
+//
+// Props a user builds in the editor: a 2D polygon extruded to a height, with a colour (and
+// later a texture). They are stored locally (and, in time, on the server) and registered
+// here so the editor's prop menu, the 3D preview and the live arena all build them the
+// same way as the built-in generated props.
+
+export interface CustomPropDef {
+  name: string;
+  label: string;
+  category: string;
+  points: [number, number][]; // world units, x then z
+  height: number;
+  color: number;
+  texture?: string;
+  scale?: number;
+  footprint?: number;
+}
+
+const CUSTOM_PROPS = new Map<string, CustomPropDef>();
+
+export function registerCustomProp(def: CustomPropDef) {
+  if (!def || !def.name || !Array.isArray(def.points) || def.points.length < 3) return;
+  CUSTOM_PROPS.set(def.name.toLowerCase(), { ...def, category: def.category || 'Custom', scale: def.scale ?? 1, footprint: def.footprint });
+}
+
+export function unregisterCustomProp(name: string) {
+  CUSTOM_PROPS.delete(String(name).toLowerCase());
+}
+
+export function customProps(): CustomPropDef[] {
+  return [...CUSTOM_PROPS.values()];
+}
+
+export function isCustomProp(name: string): boolean {
+  return CUSTOM_PROPS.has(String(name).toLowerCase());
+}
+
+function buildCustomPropGroup(def: CustomPropDef): THREE.Group {
+  const g = group();
+  const pts = def.points;
+  if (pts.length < 3) return g;
+  const shape = new THREE.Shape();
+  shape.moveTo(pts[0][0], -pts[0][1]);
+  for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i][0], -pts[i][1]);
+  shape.closePath();
+  const material = def.texture
+    ? new THREE.MeshBasicMaterial({ map: new THREE.TextureLoader().load(def.texture) })
+    : basic(def.color ?? 0x8899aa);
+  const mesh = new THREE.Mesh(
+    new THREE.ExtrudeGeometry(shape, { depth: Math.max(1, def.height), bevelEnabled: false }),
+    material,
+  );
+  mesh.rotation.x = Math.PI / 2;
+  g.add(mesh);
+  return g;
+}
+
+export function isGeneratedProp(name: string): boolean {
+  return byName.has(name.toLowerCase()) || CUSTOM_PROPS.has(name.toLowerCase());
+}
+
 export function buildProp(name: string, holes?: GroundHole[]): THREE.Group | null {
-  const def = byName.get(name.toLowerCase());
+  const lower = name.toLowerCase();
+  const custom = CUSTOM_PROPS.get(lower);
+  if (custom) {
+    const built = buildCustomPropGroup(custom);
+    built.name = `prop-${custom.name}`;
+    return built;
+  }
+  const def = byName.get(lower);
   if (!def) return null;
   const built = def.build(holes);
   built.name = `prop-${def.name}`;
   return built;
 }
 
-/** Whether a generated prop is a flat floor texture, so its plate can be cut. */
-export function isGroundProp(name: string): boolean {
-  return byName.get(name.toLowerCase())?.ground === true;
+export function propDefaults(name: string): { scale: number; elevation: number; footprint: number } {
+  const def = byName.get(name.toLowerCase());
+  if (def) return { scale: def.scale ?? 1, elevation: def.elevation ?? 0, footprint: def.footprint ?? 0 };
+  const custom = CUSTOM_PROPS.get(name.toLowerCase());
+  if (custom) return { scale: custom.scale ?? 1, elevation: 0, footprint: custom.footprint ?? 0 };
+  return { scale: 1, elevation: 0, footprint: 0 };
 }
+
+// Storage helpers for custom props (local, until server sync is added).
+const CUSTOM_PROPS_KEY = 'robotrage.customProps';
+export function loadCustomProps() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_PROPS_KEY);
+    if (!raw) return;
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return;
+    for (const d of arr) if (d && d.name) registerCustomProp(d as CustomPropDef);
+  } catch { /* ignore */ }
+}
+
+export function persistCustomProps() {
+  try { localStorage.setItem(CUSTOM_PROPS_KEY, JSON.stringify(customProps())); } catch { /* ignore */ }
+}
+
+loadCustomProps();
 
 // ---------------------------------------------------------------- prop skins
 //
@@ -2390,15 +2480,6 @@ export function applyPropSkin(root: THREE.Object3D, src: string, tile = 400): vo
   });
 }
 
-/**
- * What a newly placed prop of this model starts at. Texture props start scaled up so they
- * cover the floor straight away, and the builder's marker uses the footprint to show how
- * much ground a flat piece covers. Arena models have no entry and use the neutral values.
- */
-export function propDefaults(name: string): { scale: number; elevation: number; footprint: number } {
-  const def = byName.get(name.toLowerCase());
-  return { scale: def?.scale ?? 1, elevation: def?.elevation ?? 0, footprint: def?.footprint ?? 0 };
-}
 
 // ---------------------------------------------------------------- backdrops
 

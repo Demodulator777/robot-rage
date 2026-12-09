@@ -2,7 +2,10 @@ import { ensureMapSession, listMaps, starMap, mapSession, setMapSession } from '
 
 const mapsEl = document.getElementById('maps') as HTMLDivElement;
 const loginBtn = document.getElementById('login') as HTMLButtonElement;
+const openSelectedBtn = document.getElementById('openSelected') as HTMLButtonElement;
 const userEl = document.getElementById('user') as HTMLSpanElement;
+
+const selected = new Set<string>();
 
 function updateUser() {
   const sid = mapSession();
@@ -14,14 +17,30 @@ async function render() {
   const maps = await listMaps();
   mapsEl.replaceChildren();
   if (!maps.length) {
-    mapsEl.textContent = 'No shared maps yet.';
+    mapsEl.replaceChildren();
+    const msg = document.createElement('p');
+    msg.textContent = 'No shared maps yet. Create one in the editor, then share it here.';
+    const link = document.createElement('a');
+    link.href = 'index?editor&clean';
+    link.textContent = 'Open the map editor';
+    link.style.color = '#6f8aa6';
+    mapsEl.append(msg, link);
     return;
   }
   for (const m of maps) {
     const card = document.createElement('div');
     card.className = 'card';
+    const titleRow = document.createElement('div');
+    titleRow.className = 'row';
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.checked = selected.has(m.name);
+    check.addEventListener('change', () => {
+      if (check.checked) selected.add(m.name); else selected.delete(m.name);
+    });
     const title = document.createElement('h3');
     title.textContent = m.name;
+    titleRow.append(check, title);
     const meta = document.createElement('div');
     meta.className = 'meta';
     meta.textContent = `by ${m.ownerName || 'unknown'} · ${m.stars} stars${m.public ? ' · public' : ''}${m.publicEdit ? ' · editable' : ''}`;
@@ -37,14 +56,23 @@ async function render() {
       }
     });
     const editLink = document.createElement('a');
-    editLink.href = `index.html?editor&map=${encodeURIComponent(m.name)}`;
+    editLink.href = `index?editor&clean&map=${encodeURIComponent(m.name)}`;
     editLink.textContent = 'Open in editor';
     editLink.style.color = '#6f8aa6';
     row.append(starBtn, editLink);
-    card.append(title, meta, row);
+    card.append(titleRow, meta, row);
     mapsEl.append(card);
   }
 }
+
+openSelectedBtn.addEventListener('click', () => {
+  if (selected.size === 0) {
+    window.location.href = 'index?editor&clean';
+    return;
+  }
+  const maps = [...selected].map(encodeURIComponent).join(',');
+  window.location.href = `index?editor&clean&maps=${maps}`;
+});
 
 loginBtn.addEventListener('click', async () => {
   const sid = await ensureMapSession();

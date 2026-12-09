@@ -501,8 +501,22 @@ export function findMap(name: string): GameMap | undefined {
   return undefined;
 }
 
+/** Fetch the logged-in member's robot names (for choosing a map's display name). */
+export async function getMyRobotNames(sessionId?: string | null): Promise<string[]> {
+  const sid = sessionId ?? mapSession();
+  if (!sid) return [];
+  try {
+    const text = await mainAsp({ action: 'getmyrobots', sessionid: sid, uniquecode: '' });
+    const names: string[] = [];
+    const re = /robotname:\s*"([^"]*)"/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) names.push(m[1]);
+    return names;
+  } catch { return []; }
+}
+
 /** Save a map under its name; the name is the key, so saving again replaces it. */
-export function saveMap(map: GameMap) {
+export function saveMap(map: GameMap, displayName?: string) {
   if (!mapsCache) mapsCache = readLocalMaps();
   mapsCache[map.name.toLowerCase()] = map;
   writeLocalMaps(mapsCache);
@@ -510,7 +524,7 @@ export function saveMap(map: GameMap) {
   fetch('/maps/save', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sessionid: sid, map }),
+    body: JSON.stringify({ sessionid: sid, map, displayName }),
   }).then((res) => { if (!res.ok) console.warn('saveMap: server rejected the save', res.status); })
     .catch(() => {});
 }

@@ -10,6 +10,15 @@ const root = join(here, '..', 'assets');
 // default; never the shared one on 8090 while developing.
 const server = process.env.RR_SERVER ?? 'http://127.0.0.1:8091';
 
+// Rewrite clean URLs (/platform, /index, ...) to their .html files in dev/preview.
+function cleanUrlsMiddleware(req: any, _res: any, next: any) {
+  const url = (req.url || '').split('?')[0];
+  if (url && !url.includes('.') && url !== '/' && existsSync(join(here, url.slice(1) + '.html'))) {
+    req.url = url + '.html' + (req.url || '').slice(url.length);
+  }
+  next();
+}
+
 // The extracted game assets (port/assets, never committed) are served as /assets.
 // public/ holds the web app manifest (its icon is a game bitmap from /assets).
 export default defineConfig({
@@ -25,8 +34,13 @@ export default defineConfig({
       '^/game/': { target: server, changeOrigin: false },
       '/ws': { target: server, ws: true, changeOrigin: false },
       '/maps': { target: server, changeOrigin: false },
+      '/props': { target: server, changeOrigin: false },
       '/admin': { target: server, changeOrigin: false },
     },
+  },
+  preview: {
+    port: 8093,
+    host: '127.0.0.1',
   },
   // The production build is the game (game.html, from the loader), served by the game
   // server (server/index.mjs, APP_DIR) as its front page, along with privacy, paintbot,
@@ -61,6 +75,15 @@ export default defineConfig({
             next();
           }
         });
+      },
+    },
+    {
+      name: 'clean-urls',
+      configureServer(server) {
+        server.middlewares.use(cleanUrlsMiddleware);
+      },
+      configurePreviewServer(server) {
+        server.middlewares.use(cleanUrlsMiddleware);
       },
     },
   ],
