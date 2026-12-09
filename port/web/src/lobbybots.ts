@@ -72,9 +72,13 @@ function makeBot(
     sym('spaceleft'), 0,
     sym('maxSpeed'), 40,
     sym('pansar'), chassis.pansar,
-    sym('info1'), 1112,
+        sym('info1'), 1112,
   );
-  return {
+  if (human) {
+    pl.setaProp(sym('money'), 50);
+    pl.setaProp(sym('info1'), 1062);
+  }
+  return {
     id,
     key,
     name,
@@ -137,21 +141,22 @@ export const LOBBY_BOTS: readonly LobbyBot[] = [
     ram: 'r3', torn: ['t3'], hjul: 'h4', motor: 'mb2', batteri: 'b3', vapen: ['v1', 'v17', 'v6'], wpnPos: ['f', 't', 'b'], pansar: 175,
     score: 0, wins: 0, losses: 0, draws: 0,
   }),
-  // Human-like players: real accounts/robots, not marked as bots, free to roam rooms.
-  makeBot(-110, 'ghost', 'Ghost', 'A nimble opportunist that strikes and vanishes.', {
-    ram: 'r1', torn: ['t1'], hjul: 'h3', motor: 'ma2', batteri: 'b2', vapen: ['v7', 'v13', 'v10'], wpnPos: ['f', 'b', 'b'], pansar: 70,
+  // Human-like players: start as brand-new robots (0 points, 50 credits, minimal parts)
+  // and progress as they earn credits from battles.
+  makeBot(-110, 'ghost', 'Ghost', 'A fresh robot learning the arena.', {
+    ram: 'r1', hjul: 'h2', motor: 'ma1', batteri: 'b1', vapen: [], wpnPos: [], pansar: 50,
     score: 0, wins: 0, losses: 0, draws: 0,
   }, true),
-  makeBot(-111, 'nova', 'Nova', 'An aggressive rusher that keeps the pressure on.', {
-    ram: 'r2', torn: ['t2'], hjul: 'h4', motor: 'ma3', batteri: 'b2', vapen: ['v4', 'v9', 'v11'], wpnPos: ['f', 'f', 't'], pansar: 120,
+  makeBot(-111, 'nova', 'Nova', 'A fresh robot learning the arena.', {
+    ram: 'r1', hjul: 'h2', motor: 'ma1', batteri: 'b1', vapen: [], wpnPos: [], pansar: 50,
     score: 0, wins: 0, losses: 0, draws: 0,
   }, true),
-  makeBot(-112, 'echo', 'Echo', 'A patient trapper that lures opponents onto hazards.', {
-    ram: 'r2', torn: ['t1'], hjul: 'h2', motor: 'ma1', batteri: 'b1', vapen: ['v13', 'v15', 'v2'], wpnPos: ['b', 'b', 'f'], pansar: 95,
+  makeBot(-112, 'echo', 'Echo', 'A fresh robot learning the arena.', {
+    ram: 'r1', hjul: 'h2', motor: 'ma1', batteri: 'b1', vapen: [], wpnPos: [], pansar: 50,
     score: 0, wins: 0, losses: 0, draws: 0,
   }, true),
-  makeBot(-113, 'flux', 'Flux', 'A balanced all-rounder with a tower weapon.', {
-    ram: 'r3', torn: ['t3'], hjul: 'h4', motor: 'mb2', batteri: 'b3', vapen: ['v1', 'v17', 'v6'], wpnPos: ['f', 't', 'b'], pansar: 160,
+  makeBot(-113, 'flux', 'Flux', 'A fresh robot learning the arena.', {
+    ram: 'r1', hjul: 'h2', motor: 'ma1', batteri: 'b1', vapen: [], wpnPos: [], pansar: 50,
     score: 0, wins: 0, losses: 0, draws: 0,
   }, true),
 ];

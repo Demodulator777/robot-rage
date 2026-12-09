@@ -712,8 +712,7 @@ function step(bot: HouseBot) {
     marker.setProp('state', sym('stop'));
     return;
   }
-  // A house robot that ran flat would sit still for good: keep it charged.
-  if (num(pget(ds, 'energy')) < 20) pset(ds, 'energy', 100);
+  // Keep a depleted bot moving via the battery-free trick instead of flashing to full.
 
   const rh = 1200 + b.x / 4;
   const rv = 200 + b.y / 4;
