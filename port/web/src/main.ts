@@ -28,7 +28,7 @@ import { LList, LPropList, TAB, item, itemCount, lingoString, propList, setItemD
 import './movies';
 import { createPartDescription } from './movies/robotwars/s049-part-description';
 import { installCustomMap2D, useMap } from './custommap';
-import { findMap, mapsReady, ensureAdminToken, type GameMap } from './mapdata';
+import { findMap, mapsReady, refreshMaps, ensureMapSession, type GameMap } from './mapdata';
 import { openMapEditor } from './editor';
 import { createRobotSample2 } from './movies/robotwars/s013-robot-descriptions';
 import { parseTabText } from './movies/robotwars/s011-purl';
@@ -104,11 +104,12 @@ async function main() {
   // ?editor is the map builder: no game, just the map (editor.ts). It needs an admin
   // token, so people without it cannot open the builder or save maps.
   if (query.has('editor')) {
-    const token = await ensureAdminToken();
-    if (!token) {
-      document.body.textContent = 'Admin login required to use the map editor.';
+    const sid = await ensureMapSession();
+    if (!sid) {
+      document.body.textContent = 'Login required to use the map editor.';
       return;
     }
+    await refreshMaps(sid);
     await openMapEditor();
     return;
   }

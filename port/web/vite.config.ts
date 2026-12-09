@@ -39,6 +39,7 @@ export default defineConfig({
       input: {
         game: 'game.html',
         ...(existsSync(join(here, 'index.html')) && { index: 'index.html' }),
+        ...(existsSync(join(here, 'platform.html')) && { platform: 'platform.html' }),
         ...(existsSync(join(here, 'privacy.html')) && { privacy: 'privacy.html' }),
         ...(existsSync(join(here, 'paintbot.html')) && { paintbot: 'paintbot.html' }),
       },

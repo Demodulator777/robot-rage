@@ -24,7 +24,7 @@
 //     on the address of the robot's owner (the original's garage sends none)
 
 import { createServer } from "node:http";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
@@ -67,6 +67,72 @@ const GAME_DIR = resolve(process.env.GAME_DIR || join(PUBLIC_DIR, "game"));
 const GAME_FILES = new Set(["badlanguage.txt"]);
 
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
+const MAPS_FILE = join(DATA_DIR, "maps.json");
+
+/** Read the map store, migrating the old flat {name: GameMap} format. */
+function readMapsStore() {
+  try {
+    const raw = JSON.parse(readFileSync(MAPS_FILE, "utf8"));
+    if (raw && typeof raw === "object" && raw.maps && typeof raw.maps === "object") return raw;
+    const maps = {};
+    if (raw && typeof raw === "object") {
+      for (const [name, value] of Object.entries(raw)) {
+        if (!value || typeof value !== "object") continue;
+        if (value.version === 1) {
+          maps[name.toLowerCase()] = {
+            name: value.name || name,
+            map: value,
+            ownerId: null,
+            ownerName: "",
+            public: true,
+            publicEdit: false,
+            editors: [],
+            stars: [],
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          };
+        } else if (value.map && value.map.version === 1) {
+          maps[name.toLowerCase()] = value;
+        }
+      }
+    }
+    return { maps };
+  } catch {
+    return { maps: {} };
+  }
+}
+
+function writeMapsStore(store) {
+  mkdirSync(DATA_DIR, { recursive: true });
+  writeFileSync(MAPS_FILE, JSON.stringify(store, null, 1), "utf8");
+}
+
+function mapMember(sid) {
+  return sid ? store.memberForSession(String(sid)) : undefined;
+}
+
+function adminOkToken(value) {
+  return !!ADMIN_TOKEN && String(value || "") === ADMIN_TOKEN;
+}
+
+function canViewMap(rec, member, admin) {
+  if (admin) return true;
+  if (rec.public) return true;
+  if (!member) return false;
+  if (rec.ownerId === member.id) return true;
+  if ((rec.editors || []).includes(member.id)) return true;
+  if (rec.publicEdit) return true;
+  return false;
+}
+
+function canEditMap(rec, member, admin) {
+  if (admin) return true;
+  if (!member) return false;
+  if (rec.ownerId === member.id) return true;
+  if ((rec.editors || []).includes(member.id)) return true;
+  if (rec.publicEdit) return true;
+  return false;
+}
 const log = createLog();
 const store = new Store(join(DATA_DIR, "db.json"));
 const handleMainAsp = createApi(store, log, {
@@ -265,27 +331,175 @@ const server = createServer(async (req, res) => {
     }
     if (pathname === "/admin/check") {
       if (!ADMIN_TOKEN) return send(res, 503, "admin token not configured");
-      const token = req.headers["x-admin-token"] || url.searchParams.get("token") || "";
-      return token === ADMIN_TOKEN ? send(res, 200, "ok") : send(res, 401, "unauthorized");
+             const token = req.headers["x-admin-token"] || url.searchParams.get("token") || "";
+       return token === ADMIN_TOKEN ? send(res, 200, "ok") : send(res, 401, "unauthorized");
     }
-    if (pathname === "/maps") {
-      const file = join(DATA_DIR, "maps.json");
-      if (req.method === "GET") {
-        try {
-          return send(res, 200, readFileSync(file, "utf8"), { "Content-Type": "application/json" });
-        } catch {
-          return send(res, 200, "{}", { "Content-Type": "application/json" });
+    const mapPaths = new Set(["/maps", "/maps/list", "/maps/get", "/maps/save", "/maps/star", "/maps/share", "/maps/delete", "/maps/editor"]);
+    if (mapPaths.has(pathname)) {
+      const ms = readMapsStore();
+      const sid = url.searchParams.get("sessionid") || req.headers["x-session-id"];
+      const member = mapMember(sid);
+      const admin = adminOkToken(req.headers["x-admin-token"] || url.searchParams.get("token"));
+
+      if (pathname === "/maps" && req.method === "GET") {
+        const out = {};
+        for (const [name, rec] of Object.entries(ms.maps)) {
+          if (admin || rec.public || canViewMap(rec, member, admin)) out[name] = rec.map;
         }
+        return send(res, 200, JSON.stringify(out), { "Content-Type": "application/json" });
       }
-      if (req.method === "POST") {
+
+      if (pathname === "/maps/list" && req.method === "GET") {
+        const q = (url.searchParams.get("q") || "").toLowerCase();
+        const list = Object.values(ms.maps)
+          .filter((rec) => admin || rec.public || canViewMap(rec, member, admin))
+          .filter((rec) => !q || rec.name.toLowerCase().includes(q) || String(rec.ownerName || "").toLowerCase().includes(q))
+          .map((rec) => ({
+            name: rec.name,
+            ownerName: rec.ownerName || "",
+            public: !!rec.public,
+            publicEdit: !!rec.publicEdit,
+            stars: (rec.stars || []).length,
+            starred: member ? (rec.stars || []).includes(member.id) : false,
+            canEdit: canEditMap(rec, member, admin),
+            isOwner: member ? rec.ownerId === member.id : false,
+            updatedAt: rec.updatedAt || 0,
+          }))
+          .sort((a, b) => (b.stars - a.stars) || (b.updatedAt - a.updatedAt));
+        return send(res, 200, JSON.stringify(list), { "Content-Type": "application/json" });
+      }
+
+      if (pathname === "/maps/get" && req.method === "GET") {
+        const name = String(url.searchParams.get("name") || "").trim();
+        const rec = ms.maps[name.toLowerCase()];
+        if (!rec) return send(res, 404, "not found");
+        if (!canViewMap(rec, member, admin)) return send(res, 403, "forbidden");
+        return send(res, 200, JSON.stringify(rec.map), { "Content-Type": "application/json" });
+      }
+
+      if (req.method !== "POST") return send(res, 405, "method not allowed");
+      let body = "";
+      try { body = await readBody(req, 10 * 1024 * 1024); } catch (err) {
+        if (err instanceof TooLarge) { res.setHeader("Connection", "close"); return send(res, 413, "too large"); }
+        throw err;
+      }
+      let data = {};
+      try { data = body ? JSON.parse(body) : {}; } catch { return send(res, 400, "bad json"); }
+      const postMember = mapMember(data.sessionid || sid);
+      const postAdmin = admin || adminOkToken(data.adminToken || data.token);
+
+      if (pathname === "/maps/save") {
+        const map = data.map;
+        if (!map || typeof map !== "object" || !map.name) return send(res, 400, "bad map");
+        const key = String(map.name).trim().toLowerCase();
+        if (!key) return send(res, 400, "bad name");
+        const existing = ms.maps[key];
+        if (existing && !canEditMap(existing, postMember, postAdmin)) return send(res, 403, "forbidden");
+        const now = Date.now();
+        const rec = existing || {
+          name: map.name,
+          ownerId: postMember ? postMember.id : null,
+          ownerName: postMember ? String(postMember.name).split("@")[0] : "admin",
+          public: false,
+          publicEdit: false,
+          editors: [],
+          stars: [],
+          createdAt: now,
+        };
+        rec.map = map;
+        rec.updatedAt = now;
+        if (!existing) {
+          rec.ownerId = postMember ? postMember.id : null;
+          rec.ownerName = postMember ? String(postMember.name).split("@")[0] : "admin";
+        }
+        ms.maps[key] = rec;
+        writeMapsStore(ms);
+        return send(res, 200, "ok");
+      }
+
+      if (pathname === "/maps/star") {
+        const name = String(data.name || "").trim();
+        const rec = ms.maps[name.toLowerCase()];
+        if (!rec) return send(res, 404, "not found");
+        if (!postMember) return send(res, 401, "login required");
+        const stars = rec.stars || (rec.stars = []);
+        const idx = stars.indexOf(postMember.id);
+        if (idx >= 0) stars.splice(idx, 1); else stars.push(postMember.id);
+        rec.updatedAt = Date.now();
+        writeMapsStore(ms);
+        return send(res, 200, JSON.stringify({ stars: stars.length, starred: stars.includes(postMember.id) }), { "Content-Type": "application/json" });
+      }
+
+      if (pathname === "/maps/share") {
+        const name = String(data.name || "").trim();
+        const rec = ms.maps[name.toLowerCase()];
+        if (!rec) return send(res, 404, "not found");
+        if (!(postAdmin || (postMember && rec.ownerId === postMember.id))) return send(res, 403, "forbidden");
+        if (data.public !== undefined) rec.public = !!data.public;
+        if (data.publicEdit !== undefined) rec.publicEdit = !!data.publicEdit;
+        rec.updatedAt = Date.now();
+        writeMapsStore(ms);
+        return send(res, 200, "ok");
+      }
+
+      if (pathname === "/maps/delete") {
+        const name = String(data.name || "").trim();
+        const rec = ms.maps[name.toLowerCase()];
+        if (!rec) return send(res, 404, "not found");
+        if (!(postAdmin || (postMember && rec.ownerId === postMember.id))) return send(res, 403, "forbidden");
+        delete ms.maps[name.toLowerCase()];
+        writeMapsStore(ms);
+        return send(res, 200, "ok");
+      }
+
+      if (pathname === "/maps/editor") {
+        const name = String(data.name || "").trim();
+        const rec = ms.maps[name.toLowerCase()];
+        if (!rec) return send(res, 404, "not found");
+        if (!(postAdmin || (postMember && rec.ownerId === postMember.id))) return send(res, 403, "forbidden");
+        const editorUser = String(data.username || "").trim();
+        const editorMember = store.findMember(editorUser);
+        if (!editorMember) return send(res, 404, "user not found");
+        rec.editors = rec.editors || [];
+        if (!rec.editors.includes(editorMember.id)) rec.editors.push(editorMember.id);
+        rec.updatedAt = Date.now();
+        writeMapsStore(ms);
+        return send(res, 200, "ok");
+      }
+
+      // Legacy admin replace of the whole map store.
+      if (pathname === "/maps") {
         if (!ADMIN_TOKEN) return send(res, 503, "admin token not configured");
         const token = req.headers["x-admin-token"] || url.searchParams.get("token") || "";
         if (token !== ADMIN_TOKEN) return send(res, 401, "unauthorized");
-        const body = await readBody(req, 10 * 1024 * 1024);
-        writeFileSync(file, body, "utf8");
+        let incoming;
+        try { incoming = JSON.parse(body || "{}"); } catch { return send(res, 400, "bad json"); }
+        if (incoming && incoming.maps) {
+          writeMapsStore(incoming);
+        } else if (incoming && typeof incoming === "object") {
+          const wrapped = { maps: {} };
+          for (const [name, value] of Object.entries(incoming)) {
+            if (value && value.version === 1) {
+              wrapped.maps[name.toLowerCase()] = {
+                name: value.name || name,
+                map: value,
+                ownerId: null,
+                ownerName: "admin",
+                public: true,
+                publicEdit: false,
+                editors: [],
+                stars: [],
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+              };
+            }
+          }
+          writeMapsStore(wrapped);
+        }
         return send(res, 200, "ok");
       }
-      return send(res, 405, "method not allowed");
+
+      return send(res, 404, "not found");
     }
     return APP_DIR ? serveApp(req, res, pathname) : serveStatic(req, res, pathname);
   } catch (err) {

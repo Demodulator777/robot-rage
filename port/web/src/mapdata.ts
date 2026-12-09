@@ -318,6 +318,82 @@ export async function ensureAdminToken(): Promise<string | null> {
   return token;
 }
 
+const MAP_SESSION_KEY = 'robotrage.mapSession';
+
+/** The map platform session for this tab, if any. */
+export function mapSession(): string | null {
+  try { return sessionStorage.getItem(MAP_SESSION_KEY); } catch { return null; }
+}
+
+export function setMapSession(sid: string | null) {
+  try {
+    if (sid) sessionStorage.setItem(MAP_SESSION_KEY, sid);
+    else sessionStorage.removeItem(MAP_SESSION_KEY);
+  } catch { /* ignore */ }
+}
+
+/** Call main.asp with a form body. */
+async function mainAsp(fields: Record<string, string>): Promise<string> {
+  const body = new URLSearchParams(fields);
+  const r = await fetch('/api/main.asp', { method: 'POST', body });
+  return r.text();
+}
+
+function lingoErr(text: string): number {
+  const m = text.match(/err:\s*(-?\d+)/);
+  return m ? Number(m[1]) : -1;
+}
+
+function lingoSid(text: string): string | null {
+  const m = text.match(/sid:\s*"([^"]+)"/);
+  return m ? m[1] : null;
+}
+
+/** Make sure this tab has a map platform session: reuse or log in/create an account. */
+export async function ensureMapSession(): Promise<string | null> {
+  let sid = mapSession();
+  if (sid) return sid;
+  const username = window.prompt('Map platform username (email):');
+  if (!username) return null;
+  const password = window.prompt('Password:');
+  if (!password) return null;
+  let text = await mainAsp({ action: 'loginmember', membername: username.trim(), password });
+  let err = lingoErr(text);
+  if (err !== 0) {
+    text = await mainAsp({ action: 'createmember', membername: username.trim(), password });
+    err = lingoErr(text);
+    if (err !== 0) {
+      window.alert('Could not log in or create the account.');
+      return null;
+    }
+  }
+  sid = lingoSid(text);
+  if (!sid) {
+    window.alert('No session returned.');
+    return null;
+  }
+  setMapSession(sid);
+  return sid;
+}
+
+/** Load maps from the server into the cache. */
+export async function refreshMaps(sessionId?: string | null): Promise<void> {
+  const sid = sessionId ?? mapSession();
+  try {
+    const url = sid ? `/maps?sessionid=${encodeURIComponent(sid)}` : '/maps';
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const server = await res.json();
+    if (!server || typeof server !== 'object') return;
+    const merged = { ...mapsCache };
+    for (const [k, v] of Object.entries(server as Record<string, unknown>)) {
+      if (isMap(v)) merged[k] = v as GameMap;
+    }
+    mapsCache = merged;
+    writeLocalMaps(merged);
+  } catch { /* offline: keep local */ }
+}
+
 function readLocalMaps(): Record<string, GameMap> {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -338,20 +414,7 @@ function writeLocalMaps(all: Record<string, GameMap>) {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(all)); } catch { /* ignore */ }
 }
 
-export const mapsReady: Promise<void> = (async () => {
-  try {
-    const res = await fetch('/maps');
-    if (!res.ok) return;
-    const server = await res.json();
-    if (!server || typeof server !== 'object') return;
-    const merged = { ...mapsCache };
-    for (const [k, v] of Object.entries(server as Record<string, unknown>)) {
-      if (isMap(v)) merged[k] = v as GameMap;
-    }
-    mapsCache = merged;
-    writeLocalMaps(merged);
-  } catch { /* offline: keep local */ }
-})();
+export const mapsReady: Promise<void> = refreshMaps();
 
 /** What an image layer must have; old maps have none at all. */
 function isImageLayer(v: unknown): v is ImageLayer {
@@ -443,11 +506,12 @@ export function saveMap(map: GameMap) {
   if (!mapsCache) mapsCache = readLocalMaps();
   mapsCache[map.name.toLowerCase()] = map;
   writeLocalMaps(mapsCache);
-  const token = adminToken();
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (token) headers['X-Admin-Token'] = token;
-  fetch('/maps', { method: 'POST', headers, body: JSON.stringify(mapsCache) })
-    .then((res) => { if (!res.ok) console.warn('saveMap: server rejected the save', res.status); })
+  const sid = mapSession();
+  fetch('/maps/save', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionid: sid, map }),
+  }).then((res) => { if (!res.ok) console.warn('saveMap: server rejected the save', res.status); })
     .catch(() => {});
 }
 
@@ -455,12 +519,61 @@ export function deleteMap(name: string) {
   if (!mapsCache) mapsCache = readLocalMaps();
   delete mapsCache[name.toLowerCase()];
   writeLocalMaps(mapsCache);
-  const token = adminToken();
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (token) headers['X-Admin-Token'] = token;
-  fetch('/maps', { method: 'POST', headers, body: JSON.stringify(mapsCache) })
-    .then((res) => { if (!res.ok) console.warn('deleteMap: server rejected the save', res.status); })
+  const sid = mapSession();
+  fetch('/maps/delete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionid: sid, name }),
+  }).then((res) => { if (!res.ok) console.warn('deleteMap: server rejected the delete', res.status); })
     .catch(() => {});
+}
+
+export async function starMap(name: string): Promise<{ stars: number; starred: boolean } | null> {
+  const sid = mapSession();
+  if (!sid) return null;
+  try {
+    const res = await fetch('/maps/star', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionid: sid, name }),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch { return null; }
+}
+
+export async function shareMap(name: string, publicFlag: boolean, publicEdit: boolean): Promise<boolean> {
+  const sid = mapSession();
+  if (!sid) return false;
+  try {
+    const res = await fetch('/maps/share', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionid: sid, name, public: publicFlag, publicEdit }),
+    });
+    return res.ok;
+  } catch { return false; }
+}
+
+export async function listMaps(q?: string): Promise<any[]> {
+  const sid = mapSession();
+  const url = sid ? `/maps/list?sessionid=${encodeURIComponent(sid)}${q ? `&q=${encodeURIComponent(q)}` : ''}` : `/maps/list${q ? `?q=${encodeURIComponent(q)}` : ''}`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    return await res.json();
+  } catch { return []; }
+}
+
+export async function getMap(name: string): Promise<GameMap | null> {
+  const sid = mapSession();
+  const url = sid ? `/maps/get?name=${encodeURIComponent(name)}&sessionid=${encodeURIComponent(sid)}` : `/maps/get?name=${encodeURIComponent(name)}`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const data = await res.json();
+    return isMap(data) ? data as GameMap : null;
+  } catch { return null; }
 }
 
 /** An empty arena: only the boundary, so a new map starts from a clean floor. */

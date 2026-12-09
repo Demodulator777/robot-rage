@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Robot Rage: map platform</title>
+    <style>
+      body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #0b0d10; color: #ddd; }
+      header { padding: 16px 20px; border-bottom: 1px solid #262c34; display: flex; gap: 12px; align-items: center; }
+      header h1 { margin: 0; font-size: 18px; }
+      main { padding: 20px; }
+      .maps { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+      .card { background: #14171b; border: 1px solid #262c34; border-radius: 8px; padding: 12px; }
+      .card h3 { margin: 0 0 4px; }
+      .meta { color: #7c8794; font-size: 12px; margin-bottom: 8px; }
+      button { background: #1d222a; color: #ddd; border: 1px solid #333c47; border-radius: 4px; padding: 6px 10px; cursor: pointer; }
+      button:hover { border-color: #4b5968; }
+      .row { display: flex; gap: 8px; align-items: center; }
+      .status { color: #8fb98f; margin-left: auto; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Map platform</h1>
+      <button id="login">Log in</button>
+      <span id="user" class="status"></span>
+    </header>
+    <main>
+      <div id="maps" class="maps"></div>
+    </main>
+    <script type="module" src="/src/platform.ts"></script>
+  </body>
+</html>

@@ -22,6 +22,7 @@ import {
   isBuiltInMap,
   mapsReady,
   saveMap,
+  shareMap,
   savedMaps,
   type GameMap,
   mapExtents,
@@ -456,6 +457,17 @@ export async function openMapEditor() {
         (() => {
           const b = el('button', { textContent: 'Save' });
           b.addEventListener('click', () => save());
+          return b;
+        })(),
+        (() => {
+          const b = el('button', { textContent: 'Share' });
+          b.title = 'Make this map public and editable by others';
+          b.addEventListener('click', async () => {
+            if (!save()) return;
+            const ok = await shareMap(map.name, true, true);
+            say(ok ? `shared "${map.name}"` : 'could not share (login?)');
+            refresh();
+          });
           return b;
         })(),
         (() => {
