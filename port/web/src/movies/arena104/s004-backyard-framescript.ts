@@ -5,7 +5,7 @@
 // opponent: sprite 20 is empty.
 
 import { G, dot, go, intersects, member, puppetSprite, sendSprite, sprite, the } from '../../director';
-import { floorHoleAt, updateSpikeTrap } from '../../custommap';
+import { floorHoleAt, resetCustomMap, updateSpikeTrap } from '../../custommap';
 import { type Group3D, type Shockwave3dMember } from '../../director/s3d';
 import { LList, LPoint, LPropList, add, lineCount, mod, point, sym, type LSymbol, type LValue } from '../../lingo';
 import { playsound } from '../robotwars/s030-soundscript';
@@ -54,6 +54,9 @@ export class BackyardFramescript {
 
   beginSprite() {
     sendSprite(1, s('usedoktor'));
+    // Training is the stock arena: never carry a map chosen by a previous match.
+    G.gCustomMap = undefined;
+    resetCustomMap();
     BuildWorld();
     this.pCounterTime = the.milliSeconds;
     this.keyQueue = new LList();
