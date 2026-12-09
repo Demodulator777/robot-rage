@@ -5,7 +5,7 @@
 // removes (#removePart) parts with the game's rules, and keeps the 3D preview
 // (sprite 6) in step.
 
-import { Behavior, go, member, put, sendAllSprites, sendSprite, sprite, the } from '../../director';
+import { Behavior, bitmapMember, DImage, go, member, newCastMember, put, sendAllSprites, sendSprite, sprite, the, type BitmapMember } from '../../director';
 import { LList, LPropList, lingoString, num, point, sym, symbol, type LSymbol, type LValue } from '../../lingo';
 import { EnoughRoomForPart } from '../robotwars/s013-robot-descriptions';
 import { cleanUpChannels, createSprite } from './create-sprite';
@@ -17,6 +17,37 @@ import { HorizontalScrollBehavior } from './s192-horizontal-scroll';
 import { inventory, parts, robotDesc, userPL } from './util';
 
 const buildMess = (text: string) => sendSprite(84, 'buildMess', text, sym('flash'));
+const partRowHeight = 15;
+
+function partFrameName(count: number, middleStrips: number) {
+  const top = bitmapMember('byggram1');
+  const name = `workshop parts frame ${count}`;
+  if (top.castLib.find(name)) return name;
+
+  const bottom = bitmapMember('byggram2');
+  const middle = bitmapMember('byggram3');
+  const bottomY = top.height + (count - 1) * partRowHeight;
+  // Draw the strips together at native size so that fractional stage scaling cannot expose their joins.
+  const canvas = document.createElement('canvas');
+  canvas.width = top.width;
+  canvas.height = Math.max(bottomY + bottom.height, top.height + middle.height * middleStrips);
+  const ctx = canvas.getContext('2d')!;
+  ctx.drawImage(top.image.canvas(), 0, 0);
+  for (let i = 0; i < middleStrips; i++) {
+    ctx.drawImage(middle.image.canvas(), 0, top.height + i * middle.height);
+  }
+  ctx.drawImage(bottom.image.canvas(), 0, bottomY);
+
+  const image = new DImage(canvas.width, canvas.height, 32, ctx.getImageData(0, 0, canvas.width, canvas.height).data);
+  image.useAlpha = true;
+  const frame = newCastMember('bitmap', top.castLib) as BitmapMember;
+  frame.name = name;
+  frame.useAlpha = true;
+  frame.regPoint = top.regPoint;
+  frame.image = image;
+  frame.castLib.reindex();
+  return name;
+}
 
 export class UseFramescript extends Behavior {
   state: LSymbol | undefined;
@@ -340,18 +371,10 @@ export class UseFramescript extends Behavior {
         createSprite(sp, q + ' rubrik', point(leftPos, y - 4), 31);
         sp = sp + 1;
         y = y + 20;
-        createSprite(sp, 'byggram1', point(leftPos, y), 30);
-        sp = sp + 1;
-        if (L.count > 1) {
-          let rad = 0;
-          for (let i = 1; i <= (L.count - 1) * 3; i++) {
-            createSprite(sp, 'byggram3', point(leftPos, y + rad * 6), 30);
-            sp = sp + 1;
-            rad = rad + 1;
-          }
-        }
-        createSprite(sp, 'byggram2', point(leftPos, y + 4 + (L.count - 1) * 15), 30);
-        sp = sp + 1;
+        const middleStrips = (L.count - 1) * 3;
+        createSprite(sp, partFrameName(L.count, middleStrips), point(leftPos, y), 30);
+        // Keep the text and controls on the same channels as the separate frame strips did.
+        sp = sp + 2 + middleStrips;
         for (const part of L) {
           createSprite(sp, lingoString(part) + ' text', point(leftPos + 10, y - 7), 31);
           sp = sp + 1;
@@ -404,7 +427,7 @@ export class UseFramescript extends Behavior {
           createSprite(sp + 300, 'removebtn', point(leftPos + 320, y - 1), 31);
           sprite(sp + 300).scriptInstanceList = [new RemoveButtonBehavior(sp + 300, lingoString(part), 'removebtn')];
           sp = sp + 1;
-          y = y + 15;
+          y = y + partRowHeight;
         }
       }
     }
