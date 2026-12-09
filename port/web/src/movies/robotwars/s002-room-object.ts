@@ -251,8 +251,9 @@ export class RoomObject {
     let tUserLine = 0;
     // Bots only belong to a room: don't add them (or keep them) on the country screen
     // or before a country and room have been chosen.
-    const inRoom = this.pRoom !== EMPTY && this.pRoom !== undefined && lingoString(this.pRoom).length > 0;
-    if (!inRoom) {
+    // Bots live only in the United Kingdom, East room: rw1 + 'e'.
+    const inBotRoom = lingoString(this.pRoom) === 'rw1e';
+    if (!inBotRoom) {
       for (let i = this.pUserList.count; i >= 1; i--) {
         const u = this.pUserList.getAt(i) as LPropList;
         if (u && !eq(u, EMPTY_PL()) && (num(dot(u, 'id')) < 0 || eq(dot(u, 'bot'), 1))) this.pUserList.deleteAt(i);
