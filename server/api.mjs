@@ -533,7 +533,7 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
       const hiscore = store
         .allRobots()
         .sort((a, b) => (b.score ?? DEFAULT_SCORE) - (a.score ?? DEFAULT_SCORE))
-        .slice(0, 20)
+        .slice(0, 100)
         .map((r, i) => ({ count: i + 1, robotname: r.robotname, score: r.score ?? DEFAULT_SCORE }));
       return { err: 0, hiscore };
     },
