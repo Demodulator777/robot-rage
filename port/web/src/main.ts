@@ -28,7 +28,7 @@ import { LList, LPropList, TAB, item, itemCount, lingoString, propList, setItemD
 import './movies';
 import { createPartDescription } from './movies/robotwars/s049-part-description';
 import { installCustomMap2D, useMap } from './custommap';
-import { findMap, type GameMap } from './mapdata';
+import { findMap, mapsReady, type GameMap } from './mapdata';
 import { openMapEditor } from './editor';
 import { createRobotSample2 } from './movies/robotwars/s013-robot-descriptions';
 import { parseTabText } from './movies/robotwars/s011-purl';
@@ -103,7 +103,7 @@ function loadMaps(n: 1 | 2, text: string) {
 async function main() {
   // ?editor is the map builder: no game, just the map (editor.ts).
   if (query.has('editor')) {
-    openMapEditor();
+    await openMapEditor();
     return;
   }
   await loadSystemFonts('/assets');
@@ -173,6 +173,7 @@ async function main() {
   // ?map=<name> swaps the arena for a map: a saved one from the builder, or the built-in
   // "test" (mapdata.ts). Its pieces build the 3D world (BuildWorld) and the hidden
   // collision bitmaps (after the movie starts).
+  await mapsReady;
   const customMap: GameMap | undefined = query.get('map') ? findMap(query.get('map')!) : undefined;
   if (customMap) {
     useMap(customMap);

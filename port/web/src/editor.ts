@@ -20,6 +20,7 @@ import {
   deleteMap,
   findMap,
   isBuiltInMap,
+  mapsReady,
   saveMap,
   savedMaps,
   type GameMap,
@@ -194,7 +195,8 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
   return node;
 }
 
-export function openMapEditor() {
+export async function openMapEditor() {
+  await mapsReady;
   const params = new URLSearchParams(location.search);
   const wanted = params.get('map');
   const start = (wanted && findMap(wanted)) ?? null;

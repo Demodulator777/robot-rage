@@ -24,7 +24,7 @@
 //     on the address of the robot's owner (the original's garage sends none)
 
 import { createServer } from "node:http";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
@@ -241,6 +241,22 @@ const server = createServer(async (req, res) => {
           log(`api: unhandled ${req.method} ${name} (${address})`, redact(params));
           return send(res, 200, "[#err: 0]");
       }
+    }
+    if (pathname === "/maps") {
+      const file = join(DATA_DIR, "maps.json");
+      if (req.method === "GET") {
+        try {
+          return send(res, 200, readFileSync(file, "utf8"), { "Content-Type": "application/json" });
+        } catch {
+          return send(res, 200, "{}", { "Content-Type": "application/json" });
+        }
+      }
+      if (req.method === "POST") {
+        const body = await readBody(req, 10 * 1024 * 1024);
+        writeFileSync(file, body, "utf8");
+        return send(res, 200, "ok");
+      }
+      return send(res, 405, "method not allowed");
     }
     return APP_DIR ? serveApp(req, res, pathname) : serveStatic(req, res, pathname);
   } catch (err) {

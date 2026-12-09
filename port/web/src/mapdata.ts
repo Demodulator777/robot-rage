@@ -276,6 +276,43 @@ export function isBuiltInMap(name: string): boolean {
 
 const STORAGE_KEY = 'robotrage.maps';
 
+let mapsCache: Record<string, GameMap> = readLocalMaps();
+
+function readLocalMaps(): Record<string, GameMap> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return {};
+    const all: unknown = JSON.parse(raw);
+    if (!all || typeof all !== 'object') return {};
+    const out: Record<string, GameMap> = {};
+    for (const m of Object.values(all as Record<string, unknown>)) {
+      if (isMap(m)) out[(m as GameMap).name.toLowerCase()] = m as GameMap;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalMaps(all: Record<string, GameMap>) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(all)); } catch { /* ignore */ }
+}
+
+export const mapsReady: Promise<void> = (async () => {
+  try {
+    const res = await fetch('/maps');
+    if (!res.ok) return;
+    const server = await res.json();
+    if (!server || typeof server !== 'object') return;
+    const merged = { ...mapsCache };
+    for (const [k, v] of Object.entries(server as Record<string, unknown>)) {
+      if (isMap(v)) merged[k] = v as GameMap;
+    }
+    mapsCache = merged;
+    writeLocalMaps(merged);
+  } catch { /* offline: keep local */ }
+})();
+
 /** What an image layer must have; old maps have none at all. */
 function isImageLayer(v: unknown): v is ImageLayer {
   if (!v || typeof v !== 'object') return false;
@@ -340,18 +377,11 @@ function isMap(v: unknown): v is GameMap {
 
 /** Every saved map, by name (lower case), newest name order as saved. */
 export function savedMaps(): GameMap[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const all: unknown = JSON.parse(raw);
-    if (!all || typeof all !== 'object') return [];
-    return Object.values(all as Record<string, unknown>)
-      .filter(isMap)
-      .map((m) => ({ ...m, images: m.images ?? [] }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  } catch {
-    return [];
-  }
+  const all = mapsCache ?? {};
+  return Object.values(all)
+    .filter(isMap)
+    .map((m) => ({ ...m, images: m.images ?? [] }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /**
@@ -370,16 +400,17 @@ export function findMap(name: string): GameMap | undefined {
 
 /** Save a map under its name; the name is the key, so saving again replaces it. */
 export function saveMap(map: GameMap) {
-  const all: Record<string, GameMap> = {};
-  for (const m of savedMaps()) all[m.name.toLowerCase()] = m;
-  all[map.name.toLowerCase()] = map;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+  if (!mapsCache) mapsCache = readLocalMaps();
+  mapsCache[map.name.toLowerCase()] = map;
+  writeLocalMaps(mapsCache);
+  fetch('/maps', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(mapsCache) }).catch(() => {});
 }
 
 export function deleteMap(name: string) {
-  const all: Record<string, GameMap> = {};
-  for (const m of savedMaps()) if (m.name.toLowerCase() !== name.toLowerCase()) all[m.name.toLowerCase()] = m;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+  if (!mapsCache) mapsCache = readLocalMaps();
+  delete mapsCache[name.toLowerCase()];
+  writeLocalMaps(mapsCache);
+  fetch('/maps', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(mapsCache) }).catch(() => {});
 }
 
 /** An empty arena: only the boundary, so a new map starts from a clean floor. */

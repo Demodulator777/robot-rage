@@ -1,0 +1,20 @@
+[Unit]
+Description=Robot Rage game server
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+WorkingDirectory=/opt/robot-rage
+Environment=PORT=8080
+Environment=TUNNEL=0
+Environment=APP_DIR=/opt/robot-rage/port/web/dist
+Environment=ASSETS_DIR=/opt/robot-rage/port/assets
+Environment=DATA_DIR=/opt/robot-rage/data
+Environment=ADMIN_TOKEN=change-me
+ExecStart=/usr/bin/node /opt/robot-rage/scripts/start.mjs
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
