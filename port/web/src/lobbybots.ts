@@ -5,7 +5,7 @@
 // newer bots (raven, titan, viper, phantom, colossus) are different: they own a real
 // account and robot on the server, and their matches move both sides' score and stats.
 
-import { G, sendAllSprites, the } from './director';
+import { G, dot, sendAllSprites, the } from './director';
 import { LList, LPropList, lingoEquals, lingoString, propList, sym, type LValue } from './lingo';
 import { formatInternalUserName, FormatUserName } from './movies/robotwars/s004-new-init';
 
@@ -41,6 +41,16 @@ const robotDescription = (ram: string, torn: string[], hjul: string, motor: stri
     sym('ammunition'), new LList(),
   );
 
+function rankingIndex(score: number): number {
+  const s = Number(score) || 0;
+  if (s < 250) return 0;
+  if (s < 500) return 1;
+  if (s < 1000) return 2;
+  if (s < 2000) return 3;
+  if (s < 4000) return 4;
+  return 5;
+}
+
 function makeBot(
   id: number,
   key: string,
@@ -48,6 +58,7 @@ function makeBot(
   description: string,
   chassis: { ram: string; torn?: string[]; hjul: string; motor: string; batteri: string; vapen: string[]; wpnPos: string[]; pansar: number; score: number; wins: number; losses: number; draws: number },
 ): LobbyBot {
+  const rank = rankingIndex(chassis.score);
   const nick = formatInternalUserName(name, '0000');
   const pl = propList(
     sym('robotDescription'), robotDescription(chassis.ram, chassis.torn ?? [], chassis.hjul, chassis.motor, chassis.batteri, chassis.vapen, chassis.wpnPos),
@@ -66,10 +77,10 @@ function makeBot(
     // The lobby's nicks are `_R`, the ranking class, the name, the ipcode. The helper
     // emits the name without the ranking character; leaving it out makes FormatUserName
     // strip the name's first letter when the room list renders it.
-    nick: nick.slice(0, 2) + '5' + nick.slice(2),
+    nick: nick.slice(0, 2) + String(rank) + nick.slice(2),
     description,
     score: chassis.score,
-    rank: 5,
+    rank: rank,
     wins: chassis.wins,
     losses: chassis.losses,
     draws: chassis.draws,
@@ -143,6 +154,14 @@ function loadCachedBotStats() {
       bot.losses = Number(c.losses) || bot.losses;
       bot.draws = Number(c.draws) || bot.draws;
       if (typeof c.map === 'string') bot.map = c.map;
+      const newRank = rankingIndex(bot.score);
+      if (newRank !== bot.rank) {
+        const oldNick = bot.nick;
+        bot.rank = newRank;
+        bot.nick = bot.nick.slice(0, 2) + String(newRank) + bot.nick.slice(3);
+        botByNick.delete(oldNick.toLowerCase());
+        botByNick.set(bot.nick.toLowerCase(), bot);
+      }
     }
   } catch {
     // ignore
@@ -231,6 +250,14 @@ export function updateLobbyBotStats(key: string, score: number, wins: number, lo
   bot.wins = wins;
   bot.losses = losses;
   bot.draws = draws;
+  const newRank = rankingIndex(bot.score);
+  if (newRank !== bot.rank) {
+    const oldNick = bot.nick;
+    bot.rank = newRank;
+    bot.nick = bot.nick.slice(0, 2) + String(newRank) + bot.nick.slice(3);
+    botByNick.delete(oldNick.toLowerCase());
+    botByNick.set(bot.nick.toLowerCase(), bot);
+  }
   saveCachedBotStats();
 }
 
@@ -263,7 +290,10 @@ export function beginLobbyBotMatch(data: LValue): LobbyBot | undefined {
   G.gBotId = bot.id;
   G.gBotName = bot.name;
   G.gHouseRobot = 0;
-  if (G.gLobbydata instanceof LPropList) G.gLobbydata.setaProp(sym('rankgame'), 0);
+  const playerScore = Number(dot(G.gUserData, 'score')) || 0;
+  const botScore = bot?.score ?? 0;
+  const sameClass = rankingIndex(playerScore) === rankingIndex(botScore);
+  if (G.gLobbydata instanceof LPropList) G.gLobbydata.setaProp(sym('rankgame'), sameClass ? 1 : 0);
   return bot;
 }
 

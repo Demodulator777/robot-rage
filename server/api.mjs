@@ -43,6 +43,15 @@ const MAP_SAVE_WINDOW_MS = 30 * 60_000; // a session-less paint map save must fo
 const PRUNE_EVERY_MS = 60 * 60_000;
 const KNOWN_ADDRESS_MS = 30 * 24 * 60 * 60_000; // how long a login's address stays known to its account
 const DEFAULT_SCORE = 0;
+function rankingIndex(score) {
+  const s = Number(score) || 0;
+  if (s < 250) return 0;
+  if (s < 500) return 1;
+  if (s < 1000) return 2;
+  if (s < 2000) return 3;
+  if (s < 4000) return 4;
+  return 5;
+}
 const SCORE_STEP = 10;
 const BOT_PRIZE_PER_ROUND = 10;
 const BOT_MAX_WINS = 3;
@@ -397,7 +406,9 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
       // Real-player bots (the five new ones) move ranked scores and stats too,
       // one recordWin per newly reported round, for both sides.
       const botRobot = rankedBotRobot(match.botid);
-      if (botRobot) {
+      const botScore = botRobot ? (botRobot.score ?? DEFAULT_SCORE) : (Number(p.botscore) || 0);
+      const sameClass = rankingIndex(own.score ?? DEFAULT_SCORE) === rankingIndex(botScore);
+      if (botRobot && sameClass) {
         const scoredP = Number(match.scoredPlayerWins) || 0;
         const scoredB = Number(match.scoredBotWins) || 0;
         const newP = Math.max(0, won - scoredP);
@@ -414,7 +425,7 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
         const bs = botRobot.stats || { Win: 0, lose: 0, draw: 0 };
         botStats = { botscore: botRobot.score ?? 0, botwins: bs.Win ?? 0, botlosses: bs.lose ?? 0, botdraws: bs.draw ?? 0 };
       }
-      if (newWins) {
+      if (newWins && sameClass) {
         match.paidWins = won;
         amount = BOT_PRIZE_PER_ROUND * newWins;
         queueCredit(own, amount, `lobby bot ${match.botid || "match"}: ${won} round(s) won`);

@@ -323,6 +323,7 @@ export class MainFramescript {
     infoList.addProp(sym('robotid'), dot(G.gGameGlobals, 'userID'));
     infoList.addProp(sym('robotname'), dot(G.gGameGlobals, 'robotname'));
     infoList.addProp(sym('sessionid'), dot(G.gLobby, 'session'));
+    infoList.addProp(sym('botscore'), dot(G.gopponentdata, 'score'));
     return infoList;
   }
 
