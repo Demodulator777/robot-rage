@@ -4,7 +4,7 @@
 // shows its card and 3D model, sends challenges and accepts incoming ones, and goes to
 // "ChallengeWait" when a match is agreed.
 
-import { Behavior, G, dot, go, measure, member, netDone, netError, netTextResult, pass, postNetText, put, scriptError, sendAllSprites, sendSprite, the } from '../../director';
+import { Behavior, G, dot, go, member, netDone, netError, netTextResult, pass, postNetText, put, scriptError, sendAllSprites, sendSprite, the } from '../../director';
 import {
   EMPTY, LList, LPropList, LingoError, TAB, chars, item, itemDelimiter, lingoString, numToChar, random, setItemDelimiter, sym, value,
   voidp, type LSymbol, type LValue,
@@ -17,8 +17,8 @@ import {
   getRankClass, getrankingindex, lobbyConnectionLost, lobbyLostReport,
 } from './s004-lobby-moviescript';
 import { gameFixes, withRobotDefaults } from '../fixes';
-import { presetById } from '../presets';
 import { eq, lobbyReentry, setMU } from './util';
+import { beginLobbyBotMatch, lobbyBotCard, lobbyBotFromName, lobbyBotFromOpponent, maybeLobbyBotChallenge, refreshLobbyBotStatsFromServer } from '../../lobbybots';
 
 // global gOnline, gIRC, P2PmuInstanceListen, P2PmuInstanceConnect, SMUSmuInstance,
 // gChallengeGo, getOpponentState, gopponentdata, gOpponentdata_temp, gLobbydata,
@@ -54,6 +54,7 @@ export class OnlineFramescript extends Behavior {
     G.gPingTable = new LPropList();
     G.gPinglist = new LList();
     G.gFrame = this;
+    void refreshLobbyBotStatsFromServer();
     // the runMode is "Plugin": gDebug stays unset.
     member('rvtext').text = EMPTY;
   }
@@ -100,6 +101,7 @@ export class OnlineFramescript extends Behavior {
     }
     if (!voidp(G.SMUSmuInstance)) G.SMUSmuInstance.checkNetMessages();
     const st = this.pState;
+    if (st === sym('waiting')) maybeLobbyBotChallenge();
     if (st === sym('init')) {
       sendAllSprites('HideChallengeGFX');
       G.gopponentdata = undefined;
@@ -322,6 +324,7 @@ export class OnlineFramescript extends Behavior {
     G.gOpponentProplist = dot(tList, 'propertyList');
     pl(G.gRobotData).setaProp(sym('propertyList'), dot(tList, 'propertyList'));
     pl(G.gRobotData).setaProp(sym('score'), dot(tList, 'score'));
+    pl(G.gRobotData).setaProp(sym('map'), dot(tList, 'map'));
     sendAllSprites('showmessage', this.Robotmessage(tList));
     this.netId = undefined;
     sendAllSprites('Show3DRobot');
@@ -390,6 +393,15 @@ export class OnlineFramescript extends Behavior {
   getRobot(opponentData: LValue, load: LValue) {
     // IncommingChallenge sends a robot id here, not opponent data: a script error.
     if (!(opponentData instanceof LPropList)) throw new LingoError('getRobot: no opponent data');
+    const bot = lobbyBotFromOpponent(opponentData);
+    if (bot) {
+      // Local bots have no IRC peer to ask for an address or a P2P ping: their card is
+      // complete as it is, so show it at once.
+      G.gRobotData = lobbyBotCard(bot);
+      this.showrobot(G.gRobotData as LPropList);
+      this.pState = sym('waiting');
+      return;
+    }
     G.gRobotData = opponentData;
     G.gIRC.sendMessage(dot(G.gRobotData, 'ircrobotname'), 'SMUS_SendIP', EMPTY);
     this.pState = sym('getOpponentRobot');
@@ -417,7 +429,9 @@ export class OnlineFramescript extends Behavior {
         if (cl.count > 0) {
           if (eq(dot(cl.getAt(1), 'ircrobotname'), dot(G.gRobotData, 'ircrobotname'))) this.AcceptChallenge();
         } else {
-          SendchallengeSMUS(this, G.gRobotData);
+          const bot = lobbyBotFromOpponent(G.gRobotData);
+          if (bot) beginLobbyBotMatch(G.gRobotData);
+          else SendchallengeSMUS(this, G.gRobotData);
           G.gopponentdata = pl(G.gRobotData).duplicate();
           pl(G.gGameGlobals).setaProp(sym('challenger'), 1);
           sendAllSprites('showDoorMessage', ' ', 1);
@@ -443,7 +457,19 @@ export class OnlineFramescript extends Behavior {
       od.setaProp(sym('ipcode'), getUserIpCode(lingoString(dot(c, 'ircrobotname'))));
       od.setaProp(sym('Userip'), dot(c, 'ip'));
       od.setaProp(sym('server'), dot(c, 'server'));
+      const bot = lobbyBotFromName(dot(c, 'ircrobotname'));
+      if (bot) {
+        od.setaProp(sym('propertyList'), bot.propertyList.duplicate());
+        od.setaProp(sym('score'), bot.score);
+        od.setaProp(sym('map'), bot.map || '');
+        od.setaProp(sym('datadone'), 1);
+        beginLobbyBotMatch(od);
+      }
       pl(G.gUserData).setaProp(sym('server'), eq(dot(c, 'server'), 0) ? 1 : 0);
+      // A human challenger's data isn't here yet: let P2PConnect fetch getrobotall
+      // (and paint map2A/map2B) before the arena starts, as the challenger's own
+      // showrobot did.
+      if (!bot) od.setaProp(sym('datadone'), 0);
       this.pState = sym('AcceptChallenge');
       G.getOpponentState = sym('init');
       cl.deleteAt(1);
@@ -478,19 +504,16 @@ export class OnlineFramescript extends Behavior {
     } else {
       s = member('showrobot_text').text;
     }
-    // An unranked robot's card (movies/presets.ts) has its preset under its ranking.
-    const preset = gameFixes.presets ? presetById(dot(temp_list, 'preset')) : undefined;
     s = ReplaceWord(s, '<username>', dot(temp_list, 'robotname'));
     s = ReplaceWord(s, '<owner>', dot(temp_list, 'UserLibName'));
-    s = ReplaceWord(s, '<rank>', preset ? 'Unranked' : getranking(Number(dot(temp_list, 'score'))));
+    s = ReplaceWord(s, '<rank>', getranking(Number(dot(temp_list, 'score'))));
     s = ReplaceWord(s, '<score>', dot(temp_list, 'score'));
     s = ReplaceWord(s, '<win>', dot(temp_list, 'GameStats', 'Win'));
     s = ReplaceWord(s, '<lose>', dot(temp_list, 'GameStats', 'lose'));
     s = ReplaceWord(s, '<draw>', dot(temp_list, 'GameStats', 'draw'));
-    s = ReplaceWord(s, '<rankclass>', getRankClass(dot(temp_list, 'score'), dot(temp_list, 'preset')));
+    s = ReplaceWord(s, '<rankclass>', getRankClass(dot(temp_list, 'score')));
     s = ReplaceWord(s, '<ping>', dot(G.gRobotData, 'ping'));
     s = ReplaceWord(s, '<connection>', this.getPingText(dot(G.gRobotData, 'ping')));
-    if (preset) s = withPresetLine(s, preset.name);
     return s;
   }
 
@@ -547,28 +570,3 @@ function callLocal(name: string, ..._args: unknown[]) {
   throw new LingoError(`handler ${name} not defined`);
 }
 
-/**
- * The card's text (from texter ShowRobot_text, ShowRobot_text_own) with "Preset:" in the
- * right column under "Ranking:", on the Won/Lost/Ties line, or on a line of its own below
- * it when the robot's record is too wide to leave room. The card's panel (member
- * "info_text") has two tab stops; past them a tab goes to the next 24 px (text layout),
- * so "Preset:", shorter than "Ranking:", takes as many tabs as reach the same column.
- */
-function withPresetLine(text: string, name: string): string {
-  const lines = text.split('\r');
-  const at = lines.findIndex((l) => l.startsWith('Won/Lost/Ties:'));
-  if (at < 0) return text;
-  const panel = member('info_text');
-  const style = { ...panel.styled.runs[0].style };
-  const stops = (panel.paragraphs?.[0]?.tabs ?? []).map((t: { position: number }) => t.position).sort((a: number, b: number) => a - b);
-  const [valueAt = 94, rightAt = 153] = stops;
-  const next = (x: number) => (Math.floor(x / 24) + 1) * 24;
-  const column = next(rightAt + measure(style, 'Ranking:'));
-  let tabs = '\t';
-  for (let x = next(rightAt + measure(style, 'Preset:')); x < column; x = next(x)) tabs += '\t';
-  const record = lines[at].slice(lines[at].indexOf('\t') + 1);
-  const fits = valueAt + measure(style, record) + 8 <= rightAt;
-  if (fits) lines[at] = lines[at] + '\tPreset:' + tabs + name;
-  else lines.splice(at + 1, 0, '\t\tPreset:' + tabs + name);
-  return lines.join('\r');
-}

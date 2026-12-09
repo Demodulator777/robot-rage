@@ -91,6 +91,9 @@ export function BuildRobot(groupName: string, robotlist: LPropList, dstMember: S
   let suffix: string;
   if (eq(groupName, 'robot2')) {
     suffix = '2';
+  } else if (eq(groupName, 'robot3')) {
+    // The custom map's second house robot (houserobot.ts): its own copy of the parts.
+    suffix = '3';
   } else {
     suffix = '1';
   }
@@ -206,11 +209,8 @@ export function updateRobotTexture(m: Shockwave3dMember, robot: Node3D, name: st
   }
   let modelpart: Model;
   if (contains(the.movieName, 'arena') || contains(the.movieName, 'lobby')) {
-    if (rnum === 2) {
-      modelpartname = modelpartname + '2';
-    }
-    if (rnum === 1) {
-      modelpartname = modelpartname + '1';
+    if (rnum === 1 || rnum === 2 || rnum === 3) {
+      modelpartname = modelpartname + String(rnum);
     }
     modelpart = robot.child(modelpartname) as Model;
   } else {

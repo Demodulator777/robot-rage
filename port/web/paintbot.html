@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Robot Rage: paint a robot</title>
+    <style>
+      body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #0b0d10; color: #ddd; }
+      .wrap { max-width: 900px; margin: 24px auto; padding: 0 16px; }
+      h1 { color: #fff; }
+      .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
+      label { color: #9aa; font-size: 12px; }
+      select, input, button { font: inherit; background: #1d222a; color: #eee; border: 1px solid #333c47; border-radius: 4px; padding: 6px 8px; }
+      button { cursor: pointer; }
+      button:hover { border-color: #4b5968; }
+      canvas { border: 1px solid #262c34; background: #151b22; image-rendering: pixelated; }
+      .status { margin-top: 8px; color: #8fb98f; min-height: 18px; white-space: pre-wrap; }
+      .err { color: #e08383; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <h1>Paint a robot</h1>
+      <p class="sub" style="color:#7c8794">Choose a bot and a target (chassis or tower), pick an image; it is quantized to the paint palette and saved as that map.</p>
+      <div class="row">
+        <label>Bot <select id="bot"></select></label>
+        <label>Target <select id="target"><option value="chassis">Chassis (199x244)</option><option value="tower">Tower (141x192)</option></select></label>
+        <label>Image <input id="file" type="file" accept="image/*" /></label>
+        <button id="save">Save to bot</button>
+      </div>
+      <div class="row">
+        <canvas id="preview" width="199" height="244"></canvas>
+        <canvas id="source" width="199" height="244" style="opacity:.6"></canvas>
+      </div>
+      <div id="status" class="status"></div>
+    </div>
+    <script type="module" src="/src/paintbot.ts"></script>
+  </body>
+</html>

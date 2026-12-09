@@ -7,8 +7,6 @@ import { EMPTY, LList, LPropList, contains, num, point, propList, sym, symbol, v
 import { formatIncomingText, formatOutgoingText } from './s029-mac-pc';
 import { JumpMovie } from './s032-movie-behavior';
 import { resumeChecked, resumeTimedOut, resumingLogin } from './s009-login-frame';
-import { gameFixes } from '../fixes';
-import { chosenPreset, closeCreateBox, createBoxSent, hideRowTags, showRowTags } from './presets';
 
 
 export class Listrobotsframe extends Behavior {
@@ -20,7 +18,6 @@ export class Listrobotsframe extends Behavior {
     G.gUserData = undefined;
     G.gLobby.setaProp(sym('selectedid'), 0);
     this.pState = sym('init');
-    if (gameFixes.presets) closeCreateBox();
     for (let i = 1; i <= 5; i++) member('Robotname' + i).text = EMPTY;
     G.gCHat = value(getPref('chatpref'));
     if (voidp(G.gRender)) G.gRender = getPref('renderpref');
@@ -40,7 +37,6 @@ export class Listrobotsframe extends Behavior {
         G.gLobby.setaProp(sym('selectedid'), 0);
         sprite(21).loc = point(-123, -100);
         for (let i = 1; i <= 5; i++) member('Robotname' + i).text = EMPTY;
-        if (gameFixes.presets) hideRowTags();
         member('gcom_STATE').text = 'Please Wait!\rLoading your robots';
         G.gCom.send('main.asp', propList('action', 'getmyrobots', 'sessionid', G.gLobby.prop('session'), 'uniquecode', G.gUser.uniqueCode), sym('done'), this, 0, propList(sym('loc'), point(554, 394)));
         this.pState = sym('wait');
@@ -50,7 +46,6 @@ export class Listrobotsframe extends Behavior {
         if (resumeTimedOut()) this.done(propList(sym('err'), -2));
         break;
       case sym('login'): {
-        if (gameFixes.presets) leaveList();
         const robotid = this.selected().prop('robotid');
         const robotname = this.selected().prop('robotname');
         G.gGameGlobals = propList(sym('userID'), robotid, sym('robotname'), robotname, sym('friendslist'), new LList());
@@ -67,7 +62,6 @@ export class Listrobotsframe extends Behavior {
 
   logout() {
     this.pState = sym('logout');
-    if (gameFixes.presets) leaveList();
   }
 
   StartGame() {
@@ -78,8 +72,6 @@ export class Listrobotsframe extends Behavior {
   DeleteRobot() {
     if (num(G.gLobby.prop('selectedid')) > 0) {
       if (sprite(32).locV < 0) {
-        // One box at a time: the create box closes (gameFixes.presets).
-        if (gameFixes.presets) closeCreateBox();
         for (let i = 32; i <= 37; i++) {
           sprite(i).locV = sprite(i).locV + 390;
           this.pdeleteID = num(G.gLobby.prop('selectedid'));
@@ -112,14 +104,9 @@ export class Listrobotsframe extends Behavior {
       member('gcom_STATE').text = 'Robotname already taken! ';
     } else {
       if (this.pState === sym('done')) {
-        const info = propList('action', 'createrobot', 'robotname', newName, 'sessionid', G.gLobby.prop('session'), 'uniquecode', G.gUser.uniqueCode);
-        // An unranked robot (gameFixes.presets): the preset chosen in the create box.
-        const preset = gameFixes.presets ? chosenPreset() : undefined;
-        if (preset) info.addProp('preset', preset.id);
-        G.gCom.send('main.asp', info, sym('createdone'), this, 0, propList(sym('loc'), point(554, 394)));
+        G.gCom.send('main.asp', propList('action', 'createrobot', 'robotname', newName, 'sessionid', G.gLobby.prop('session'), 'uniquecode', G.gUser.uniqueCode), sym('createdone'), this, 0, propList(sym('loc'), point(554, 394)));
       }
       for (let i = 24; i <= 29; i++) sprite(i).locV = sprite(i).locV - 390;
-      if (gameFixes.presets) createBoxSent();
       member('robotname_box').text = EMPTY;
     }
   }
@@ -173,8 +160,6 @@ export class Listrobotsframe extends Behavior {
           const kk = k as LPropList;
           member('robotname' + String(kk.prop('count'))).text = formatIncomingText(kk.prop('robotname') as LValue);
         }
-        // Unranked robots' rows say so (gameFixes.presets).
-        if (gameFixes.presets) showRowTags([...myList].map((k) => ({ count: num((k as LPropList).prop('count')), preset: String((k as LPropList).getaProp(sym('preset')) ?? '') })));
         sendAllSprites('HideIfNew', (L.prop('robotlist') as LList).count > 0 ? 1 : 0);
         go(the.frame + 1);
         member('gcom_STATE').text = EMPTY;
@@ -204,15 +189,7 @@ export class Listrobotsframe extends Behavior {
   }
 
   goset() {
-    if (this.pState === sym('done')) {
-      if (gameFixes.presets) leaveList();
-      go('settings');
-    }
+    if (this.pState === sym('done')) go('settings');
   }
 }
 
-/** The create box and the rows' unranked labels are puppets: leaving the robot list takes them off (gameFixes.presets). */
-function leaveList() {
-  hideRowTags();
-  closeCreateBox();
-}

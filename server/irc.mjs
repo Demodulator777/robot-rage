@@ -31,8 +31,7 @@ const MAX_ROOMS = 10; // rooms one connection may be in
 
 /** A lobby nick back to its robot's name: "_R" & rank & name (odd characters as "_<hex>") & a 4-character ipcode (robotwars FormatUserName). */
 export function robotNameOfNick(nick) {
-  // Lingo's starts() ignores case: the client reads "_r..." as a robot's nick too.
-  if (!/^_r/i.test(nick ?? "")) return String(nick ?? "");
+  if (!nick?.startsWith("_R")) return String(nick ?? "");
   const decoded = nick.slice(3).replace(/_([0-9A-Fa-f]{2})/g, (_, h) => {
     const n = parseInt(h, 16);
     return String.fromCharCode(n < 32 || n === 95 ? 32 : n);

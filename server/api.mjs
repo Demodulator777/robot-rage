@@ -29,23 +29,25 @@
 // latest match between the two robots, voids included (results.mjs), and the match's
 // chat, for a moderator (moderation.mjs); never decided on automatically.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { toLingo, raw, parseLingo, LingoPropList } from "./lingo.mjs";
-import { checkSave, ledgerFor, ledgerOf, payCredits, queueCredit } from "./economy.mjs";
+import { checkSave, ledgerOf, payCredits, queueCredit } from "./economy.mjs";
 import { createResults } from "./results.mjs";
 import { LIMITS, Lockout, Window } from "./limits.mjs";
 import { mapProblem, memberProblem, robotDataProblem, robotNameProblem } from "./robotdata.mjs";
 import { redact, redactReply } from "./logs.mjs";
 import { abuseReports, accountRecord } from "./moderation.mjs";
-import { isUnranked, nickRankProblem, presetById, presetPropertyList, worthOf } from "./presets.mjs";
 
 const MAX_ROBOTS = 5;
 const MAP_SAVE_WINDOW_MS = 30 * 60_000; // a session-less paint map save must follow its owner's own request this closely
 const PRUNE_EVERY_MS = 60 * 60_000;
 const KNOWN_ADDRESS_MS = 30 * 24 * 60 * 60_000; // how long a login's address stays known to its account
 const DEFAULT_SCORE = 0;
-const HISCORE_SIZE = 50;
 const SCORE_STEP = 10;
+const BOT_PRIZE_PER_ROUND = 10;
+const BOT_MAX_WINS = 3;
+const BOT_TOKEN_MS = 30 * 60_000;
+const BOT_MIN_MATCH_MS = 5_000;
 const REPORT_KEEP_MS = 90 * 24 * 60 * 60_000; // abuse reports are dropped after this
 const REPORTS_MAX = 500; // and only the latest are kept
 const REPORT_CHAT_MAX = 4000; // the end of the match's chat kept with a report
@@ -76,6 +78,8 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
   const lastSeen = new Map();
   // The addresses each account name logged in from: login name -> address -> time (memory only).
   const loggedInFrom = new Map();
+  // Tokens for local lobby bot matches: token -> { robotid, botid, started, used, paidWins }.
+  const botMatches = new Map();
 
   const results = createResults(store, log, {
     reportWindowMs: limits.reportWindowMs,
@@ -88,17 +92,6 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
         statsOf(own).draw++;
         statsOf(opponent).draw++;
       }
-    },
-    // Two unranked robots of one preset (presets.mjs): their record, no score.
-    onRecord(winner, own, opponent) {
-      if (!winner) {
-        statsOf(own).draw++;
-        statsOf(opponent).draw++;
-        return;
-      }
-      const [w, l] = winner === own.robotid ? [own, opponent] : [opponent, own];
-      statsOf(w).Win++;
-      statsOf(l).lose++;
     },
   });
 
@@ -130,6 +123,7 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
     for (const l of [apiPerMinute, accountsPerDay, loginByAccount, loginByAddress]) l.sweep();
     const now = Date.now();
     for (const [id, seen] of lastSeen) if (now - seen.at > MAP_SAVE_WINDOW_MS) lastSeen.delete(id);
+    for (const [token, match] of botMatches) if (now - match.started > BOT_TOKEN_MS) botMatches.delete(token);
     for (const [name, from] of loggedInFrom) {
       for (const [address, at] of from) if (now - at > KNOWN_ADDRESS_MS) from.delete(address);
       if (!from.size) loggedInFrom.delete(name);
@@ -196,34 +190,21 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
     getmyrobots(p, member) {
       // The garage screen places each robot in row `entry.count`, which an
       // explicit #count property answers before the built-in list length.
-      // #preset: an unranked robot's preset (presets.mjs), for the port's robot list.
       const robotlist = store.robotsOf(member.id).map((r, i) => ({
         count: i + 1,
         robotid: r.robotid,
         robotname: r.robotname,
-        ...(r.preset ? { preset: r.preset } : {}),
       }));
       return { err: 0, robotlist };
     },
 
-    // `preset` (the port's create box): an unranked robot starting with that preset
-    // (presets.mjs); none, a ranked robot as in the original.
     createrobot(p, member) {
       const robotname = (p.robotname || "").trim();
-      const preset = p.preset ? presetById(p.preset) : undefined;
-      if (robotNameProblem(robotname) || (p.preset && !preset)) return { err: -1 };
+      if (robotNameProblem(robotname)) return { err: -1 };
       if (store.robotByName(robotname)) return { err: -104 };
       if (store.robotsOf(member.id).length >= MAX_ROBOTS) return { err: -105 };
       const robot = store.createRobot(member.id, robotname);
-      if (preset) {
-        robot.preset = preset.id;
-        robot.propertyList = presetPropertyList(preset);
-      }
       ledgerOf(robot);
-      if (preset) {
-        store.save();
-        log(`unranked robot ${robot.robotname} created with preset ${preset.id}`);
-      }
       return { err: 0, robotid: robot.robotid };
     },
 
@@ -292,15 +273,6 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
       if (isEmptyList(p.proplist)) {
         // A never-saved robot ([], the regression fixture resets one): the client
         // fills in the empty robot, checked against the same ledger on its next save.
-        // An unranked robot goes back to its preset's start instead (the client's empty
-        // robot would have the original's 50 credits).
-        const preset = presetById(robot.preset);
-        if (preset) {
-          robot.propertyList = presetPropertyList(preset);
-          robot.ledger = ledgerFor(robot.propertyList);
-          store.save();
-          return { err: 0 };
-        }
         robot.propertyList = "[]";
         store.save();
         return { err: 0 };
@@ -310,8 +282,7 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
         log(`save of ${robot.robotname} refused: ${shape}`);
         return { err: -1 };
       }
-      // An unranked robot's money is its worth less its parts (presets.mjs): sales refund in full.
-      const check = checkSave(ledgerOf(robot), p.proplist, robot.propertyList, { worth: worthOf(robot) });
+      const check = checkSave(ledgerOf(robot), p.proplist, robot.propertyList);
       if (!check.ok) {
         log(`economy: save of ${robot.robotname} refused: ${check.reason}`);
         return { err: -1 };
@@ -390,13 +361,76 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
       return { err: 0, score: own.score ?? DEFAULT_SCORE };
     },
 
+    // A local lobby bot match cannot be checked like a P2P match, so the server issues a
+    // session token when the match starts and accepts its credited win count as it grows.
+    // Each claim pays only wins it has not paid yet, so a round can be banked immediately;
+    // the final claim closes the token. Bots never change scores or GameStats.
+    beginbotmatch(p, member) {
+      const own = ownRobot(p, member);
+      if (!own) return { err: -1 };
+      const now = Date.now();
+      for (const [token, match] of botMatches) {
+        if (now - match.started > BOT_TOKEN_MS) botMatches.delete(token);
+        else if (match.robotid === own.robotid) {
+          // A retry of this match's begin call can reuse an untouched token. Once a win
+          // has been paid it belongs to the old match, so starting another closes it.
+          if (!match.used && !match.paidWins) return { err: 0, token, maxwon: BOT_MAX_WINS };
+          match.used = true;
+        }
+      }
+      const token = randomUUID();
+      botMatches.set(token, { robotid: own.robotid, botid: String(p.botid ?? "").slice(0, 40), started: now, used: false, paidWins: 0 });
+      return { err: 0, token, maxwon: BOT_MAX_WINS };
+    },
+
+    claimbotmatch(p, member) {
+      const own = ownRobot(p, member);
+      const token = String(p.token ?? "");
+      const match = botMatches.get(token);
+      if (!own || !match || match.robotid !== own.robotid || match.used) return { err: -1 };
+      const won = Math.max(0, Math.min(BOT_MAX_WINS, Math.trunc(Number(p.won) || 0)));
+      const lost = Math.max(0, Math.min(BOT_MAX_WINS, Math.trunc(Number(p.lost) || 0)));
+      const paidWins = Number(match.paidWins) || 0;
+      const final = String(p.final ?? "") === "1";
+      const newWins = Date.now() - match.started >= BOT_MIN_MATCH_MS ? Math.max(0, won - paidWins) : 0;
+      let amount = 0;
+      // Real-player bots (the five new ones) move ranked scores and stats too,
+      // one recordWin per newly reported round, for both sides.
+      const botRobot = rankedBotRobot(match.botid);
+      if (botRobot) {
+        const scoredP = Number(match.scoredPlayerWins) || 0;
+        const scoredB = Number(match.scoredBotWins) || 0;
+        const newP = Math.max(0, won - scoredP);
+        const newB = Math.max(0, lost - scoredB);
+        for (let i = 0; i < newP; i++) recordWin(own, botRobot);
+        for (let i = 0; i < newB; i++) recordWin(botRobot, own);
+        if (newP) match.scoredPlayerWins = won;
+        if (newB) match.scoredBotWins = lost;
+        if (newP || newB) store.save();
+      }
+      // Return the ranked bot's fresh stats on the final claim so the lobby can update.
+      let botStats = undefined;
+      if (final && botRobot) {
+        const bs = botRobot.stats || { Win: 0, lose: 0, draw: 0 };
+        botStats = { botscore: botRobot.score ?? 0, botwins: bs.Win ?? 0, botlosses: bs.lose ?? 0, botdraws: bs.draw ?? 0 };
+      }
+      if (newWins) {
+        match.paidWins = won;
+        amount = BOT_PRIZE_PER_ROUND * newWins;
+        queueCredit(own, amount, `lobby bot ${match.botid || "match"}: ${won} round(s) won`);
+        log(`economy: ${own.robotname} won ${won} bot round(s), ${amount} credits queued`);
+      }
+      if (final) match.used = true;
+      if (newWins || final) store.save();
+      return { err: 0, amount, paid: BOT_PRIZE_PER_ROUND * (Number(match.paidWins) || 0), ...(botStats || {}) };
+    },
+
     // Testing only, off unless ADMIN_TOKEN is set (see handleMainAsp): queue
     // credits for a robot (by id or name), paid when it's next loaded or saved.
     admingrant(p) {
       const robot = store.robot(p.robot) ?? store.robotByName(String(p.robot ?? ""));
       const amount = Number(p.amount);
-      // An unranked robot's money is its preset's (presets.mjs): no grants.
-      if (!robot || !Number.isInteger(amount) || isUnranked(robot)) return { err: -1 };
+      if (!robot || !Number.isInteger(amount)) return { err: -1 };
       const value = queueCredit(robot, amount, "admin grant", { set: p.set === "1" });
       store.save();
       log(`economy: admin grant of ${value} to ${robot.robotname}`);
@@ -451,16 +485,31 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
       return { err: 0, bans };
     },
 
-    // The top HISCORE_SIZE robots that have finished a match or have a score; the
-    // garage's Highscore page scrolls through however many come.
+    getbotstats() {
+      const botstats = [];
+      for (const key of RANKED_BOT_IDS) {
+        const robot = rankedBotRobot(key);
+        if (!robot) continue;
+        const bs = robot.stats || { Win: 0, lose: 0, draw: 0 };
+        botstats.push({
+          botid: key,
+          robotid: robot.robotid,
+          robotname: robot.robotname,
+          map: robot.map ?? "",
+          botscore: robot.score ?? DEFAULT_SCORE,
+          botwins: bs.Win ?? 0,
+          botlosses: bs.lose ?? 0,
+          botdraws: bs.draw ?? 0,
+        });
+      }
+      return { err: 0, botstats };
+    },
+
     gethiscore() {
-      // Unranked robots (presets.mjs) are never on it.
-      const played = (r) => !isUnranked(r) && ((r.score ?? DEFAULT_SCORE) > 0 || Object.values(r.stats ?? {}).some((n) => n > 0));
       const hiscore = store
         .allRobots()
-        .filter(played)
         .sort((a, b) => (b.score ?? DEFAULT_SCORE) - (a.score ?? DEFAULT_SCORE))
-        .slice(0, HISCORE_SIZE)
+        .slice(0, 20)
         .map((r, i) => ({ count: i + 1, robotname: r.robotname, score: r.score ?? DEFAULT_SCORE }));
       return { err: 0, hiscore };
     },
@@ -549,9 +598,6 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
       // Logins are email addresses; other players only see the local part.
       UserLibName: (store.memberById(robot.memberId)?.name ?? "").split("@")[0],
       score: robot.score ?? DEFAULT_SCORE,
-      // An unranked robot's preset (presets.mjs); "" for a ranked robot. The original
-      // client ignores properties it doesn't know.
-      preset: robot.preset ?? "",
     };
   }
 
@@ -569,6 +615,27 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
     statsOf(loser).lose++;
     winner.score = winnerScore + SCORE_STEP + upset;
     loser.score = Math.max(0, loserScore - SCORE_STEP - upset);
+  }
+
+  // The five new bots play like real players: they own a real account and robot,
+  // and their matches move both sides' score and stats (unlike the original
+  // lobby bots, whose rounds only pay credits).
+  const RANKED_BOT_IDS = new Set(["raven", "titan", "viper", "phantom", "colossus"]);
+  const RANKED_BOT_NAMES = {
+    raven: "Raven", titan: "Titan", viper: "Viper", phantom: "Phantom", colossus: "Colossus",
+  };
+  const rankedBotRobotCache = new Map();
+  function rankedBotRobot(botid) {
+    const id = String(botid || "").toLowerCase();
+    if (!RANKED_BOT_IDS.has(id)) return undefined;
+    if (rankedBotRobotCache.has(id)) return rankedBotRobotCache.get(id);
+    const login = `bot-${id}@robotrage.local`;
+    let member = store.findMember(login);
+    if (!member) member = store.createMember(login, "bot");
+    let robot = store.robotsOf(member.id)[0];
+    if (!robot) robot = store.createRobot(member.id, RANKED_BOT_NAMES[id]);
+    rankedBotRobotCache.set(id, robot);
+    return robot;
   }
 
   function gameStatsOf(robot) {
@@ -591,7 +658,7 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
   }
 
   // Actions that can be called without a session.
-  const PUBLIC = new Set(["createmember", "loginmember", "PingPayMember", "getrobotall", "setrwgames", "setrobotmap", "setrobotmapNew", ...ADMIN]);
+  const PUBLIC = new Set(["createmember", "loginmember", "PingPayMember", "getrobotall", "getbotstats", "setrwgames", "setrobotmap", "setrobotmapNew", ...ADMIN]);
 
   /** A session's member, unless the session has expired or its account is banned (then it ends). */
   function sessionMember(sid) {
@@ -652,14 +719,8 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
    * be the robot's owner's; any other (the original sends an empty PASS, so do old clients
    * and tools) passes unless IRC_REQUIRE_SESSION.
    */
-  function ircRefused(name, pass, rankChar) {
+  function ircRefused(name, pass) {
     if (robotBan(name)) return "banned";
-    // The nick's rank character: an unranked robot's preset letter, a ranked robot's digit (presets.mjs).
-    const named = store.robotByName(String(name ?? "").trim());
-    if (named && rankChar !== undefined) {
-      const problem = nickRankProblem(named, rankChar);
-      if (problem) return problem;
-    }
     const member = pass ? sessionMember(String(pass)) : undefined;
     if (!member) return limits.ircRequireSession ? "Session required" : undefined;
     const robot = store.robotByName(String(name ?? "").trim());

@@ -1,0 +1,561 @@
+// The custom arenas: a map (mapdata.ts) becomes a 3D world and the hidden collision
+// bitmaps.
+//
+// The original arena is two independent layers (docs/collision.md):
+//   * the Shockwave 3D world, set up by BuildWorld (s006-arena-3d.ts), and
+//   * four hidden 2D alpha bitmaps (sprites 15-18) that the robot tests with
+//     `sprite 10 intersects N`, stretched over rect(822, -180, 1582, 578).
+//
+// This module replaces both with the map's own pieces. BuildWorld calls
+// buildCustomMapWorld() at its end when G.gCustomMap is set; main.ts calls
+// installCustomMap2D() after the movie has started, once the sprites and casts exist.
+// The score's own hazard sprites are reused, moved onto the map's pieces: 5 is the fire
+// pit (its FireBehavior hears initFire), 6 the floor pit the robot tips into, 25/26 the
+// fence lines.
+//
+// Map coordinates are the hidden map's own: locH/locV -> world x/z is
+// (locH - 1200) * 20 and (locV - 200) * 20 (the robot's worldPosition is x*5 and
+// VectorToPoint divides by 4). The floor is at the robot's ground height, z = -530.
+
+import { G, member, sendSprite, sprite, the } from './director';
+import { sym, vector } from './lingo';
+import { DImage } from './director/image';
+import { newMember, type BitmapMember } from './director/members';
+import type { Model, Shockwave3dMember } from './director/s3d';
+import { MAP, defaultMap, findMap, mapExtents, type GameMap, type Rect } from './mapdata';
+import { setFallBounds } from './robot';
+import { GROUND, buildMapScene, stageX, stageZ, type Trap } from './mapscene';
+import { ARENA_MODELS } from './arenaworld';
+import { FireBehavior } from './movies/arena104/s010-fire-behavior';
+
+/** How far each of the fence's two collision lines sits from the fence, and its width. */
+const FENCE_OFFSET = 8;
+const FENCE_WIDTH = 8;
+const TRAP_DELAY = 1000;
+const TRAP_UP = 1600;
+const TRAP_RISE = 300;
+const TRAP_HIT_MS = 400;
+const TRAP_DAMAGE = 12;
+
+/** The map being played (main.ts sets it before the movie starts). */
+let map: GameMap = defaultMap();
+/** The name of the map whose collisions are currently installed on sprites 15-18. */
+let installedMapName: string | undefined;
+
+/** Reset the module-level map state for a new match. */
+export function resetCustomMap() {
+  map = defaultMap();
+  installedMapName = undefined;
+  setFallBounds(mapExtents(map));
+}
+
+/** Choose the map to build: call before the movie starts. */
+export function useMap(data: GameMap) {
+  map = data;
+  // Robots fall off where the map's floor ends, which an extension moves outward.
+  setFallBounds(mapExtents(map));
+}
+
+/** The map being played. */
+export function currentMap(): GameMap {
+  return map;
+}
+
+/**
+ * The extra floor hole (the builder's Floor hole tool) a robot sprite overlaps, and the
+ * hole's centre in map pixels. The primary pit is still sprite 6; this covers the holes a
+ * map cuts for itself, so a robot tips into any of them.
+ */
+export function floorHoleAt(spriteNumber: number): { h: number; v: number } | null {
+  const holes = map.floorHoles;
+  if (!holes?.length) return null;
+  const s = sprite(spriteNumber);
+  if (!s) return null;
+  const b = s.bounds;
+  for (const r of holes) {
+    if (b.right <= r.left || b.left >= r.right || b.bottom <= r.top || b.top >= r.bottom) continue;
+    return { h: (r.left + r.right) / 2, v: (r.top + r.bottom) / 2 };
+  }
+  return null;
+}
+
+/**
+ * The area one set of collision bitmaps covers. The arena's own maps are 488 x 487 pixels
+ * for its 760 x 758 map rect; a map that extends its floor keeps about that pixel density
+ * (so a huge track does not allocate huge bitmaps) but stretches the sprite over the whole
+ * extended rect, which is what makes the extension driveable.
+ */
+interface CollisionBounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  scale: number;
+  cols: number;
+  rows: number;
+}
+
+function collisionBounds(rect: Rect): CollisionBounds {
+  const width = Math.max(1, rect.right - rect.left);
+  const height = Math.max(1, rect.bottom - rect.top);
+  const scale = Math.min(1, MAP.width / width, MAP.height / height);
+  return {
+    left: rect.left,
+    top: rect.top,
+    right: rect.right,
+    bottom: rect.bottom,
+    scale,
+    cols: Math.max(1, Math.round(width * scale)),
+    rows: Math.max(1, Math.round(height * scale)),
+  };
+}
+
+/** Original arena models that weapon effects move around: keep those visible. */
+const EFFECTS = new Set([
+  'laserray', 'olja', 'oljaa', 'oljab', 'oljac', 'oljad', 'lim', 'lima', 'limb', 'limc', 'limd',
+  'pang', 'granat', 'mina', 'spik', 'explosion',
+]);
+
+function underRobot(m: Model): boolean {
+  for (let p = m.parentNode; p; p = p.parentNode) {
+    if (/^(robot[12]|rotgrp[12])$/i.test(p.name)) return true;
+  }
+  return false;
+}
+
+/** Hide the original arena's scenery, then add the map's floor and pieces. */
+export function buildCustomMapWorld(world: Shockwave3dMember) {
+  // Keep the module-level map in sync with the one actually chosen for this match (G.gCustomMap).
+  // Only override when the module map is stale (its name differs); a deserialized map
+  // transferred over P2P (useMap) already matches and must not be replaced by a
+  // same-named saved map on this client.
+  if (G.gCustomMap && map.name !== G.gCustomMap) {
+    const found = findMap(G.gCustomMap);
+    if (found) map = found;
+  }
+  // A map on the local arena (base 'arena') keeps the arena's own world: its floor, its
+  // props, its fence and the city behind them are the assets the map is built on, so
+  // nothing is hidden and the map only adds its own pieces on top.
+  const onArena = map.base === 'arena';
+  // Props can place the arena's own models on any map, so those models stay visible
+  // even when the rest of the arena's world is hidden for a custom map.
+  const propModels = new Set((map.props ?? []).map((p) => p.model.toLowerCase()));
+  if (!onArena) {
+    const original = new Set((world.file?.doc.nodes ?? []).filter((n) => n.type === 'model').map((n) => n.name.toLowerCase()));
+    for (const m of world.models) {
+      const name = m.name.toLowerCase();
+      if (original.has(name) && !EFFECTS.has(name) && !underRobot(m) && !propModels.has(name)) m.visibility = 'none';
+    }
+  }
+
+  // `world` is rebuilt by resetWorld; drop a previous copy of our group before adding it.
+  const old = world.world.obj.getObjectByName('testmap');
+  if (old) world.world.obj.remove(old);
+
+  const scene = buildMapScene(map);
+
+  // The fire pit's smoke and flame particles are 3D particles InitFirePit keeps below the
+  // original floor at y -900; a custom floor is a slab topping out at GROUND, so lift them
+  // up. On the arena they already sit on the arena's own floor.
+  if (scene.firePit && !onArena) {
+    for (const name of ['pitsmoke', 'pitfire']) {
+      const m = world.model(name);
+      if (m) m.worldPosition = vector(scene.firePit.x, GROUND + 4, scene.firePit.z);
+    }
+  }
+
+  traps = scene.traps;
+
+  // Apply the map's props on every map that has them: on the arena they move the
+  // arena's own models, and on a custom map they bring those models in as props.
+  if ((map.props ?? []).length) applyArenaProps(world);
+  if (onArena) {
+    applyArenaTextures(world);
+  }
+
+  // Raw three.js meshes under the world group: member.prepare() updates their matrices
+  // every frame (Shockwave3dMember.scene has matrixWorldAutoUpdate off).
+  world.world.obj.add(scene.group);
+}
+
+/** Move, turn, resize and show or hide the arena's models as the map has them. */
+function applyArenaProps(world: Shockwave3dMember) {
+  for (const prop of map.props ?? []) {
+    const model = world.model(prop.model);
+    if (!model) continue;
+    const t = model.transform;
+    const s = t.scale;
+    t.scale = vector(s.x * prop.scale, s.y * prop.scale, s.z * prop.scale);
+    if (prop.rotation) model.rotate(0, prop.rotation, 0);
+    model.worldPosition = vector(stageX(prop.h), GROUND + prop.elevation, stageZ(prop.v));
+    // A model the arena keeps hidden (its crates, its spare fence) is shown front on when
+    // the map places it; the others keep the side the game gives them.
+    const staged = ARENA_MODELS.find((m) => m.name === prop.model.toLowerCase());
+    model.visibility = sym(prop.visible ? staged?.vis ?? 'front' : 'none');
+  }
+}
+
+/** Replace the arena's textures the map changes, one asset at a time. */
+function applyArenaTextures(world: Shockwave3dMember) {
+  for (const swap of map.textures ?? []) {
+    const tex = world.texture(swap.name);
+    if (!tex) continue;
+    const img = new Image();
+    img.src = swap.src;
+    void img
+      .decode()
+      .then(() => {
+        tex.three.image = img;
+        tex.three.needsUpdate = true;
+      })
+      .catch(() => undefined);
+  }
+}
+
+/** The traps of the current world, if buildCustomMapWorld has run. */
+let traps: Trap[] = [];
+
+const onPlate = (r: Rect, s: { locH: number; locV: number }) =>
+  s.locH >= r.left && s.locH <= r.right && s.locV >= r.top && s.locV <= r.bottom;
+
+/** One frame of the spike traps: the 1 s arming, the rise/fall, and the damage. */
+export function updateSpikeTrap() {
+  if (!traps.length) return;
+  const now = the.milliSeconds;
+  for (const trap of traps) {
+    const on = new Set<number>();
+    for (const n of [10, 20]) {
+      const s = sprite(n);
+      if (!s || !s.member || !onPlate(trap.rect, s)) continue;
+      const state = (s.getProp('state') as { name?: string } | undefined)?.name;
+      if (state && ['fall', 'stop', 'broken', 'over'].includes(state)) continue;
+      on.add(n);
+    }
+    for (const n of [...trap.standing.keys()]) if (!on.has(n)) trap.standing.delete(n);
+    for (const n of on) if (!trap.standing.has(n)) trap.standing.set(n, now);
+
+    if (trap.upAt === 0 && [...trap.standing.values()].some((t) => now - t >= TRAP_DELAY)) {
+      trap.upAt = now;
+      trap.hitAt = 0;
+    }
+
+    let lift = 0;
+    if (trap.upAt) {
+      const age = now - trap.upAt;
+      if (age < TRAP_RISE) lift = age / TRAP_RISE;
+      else if (age < TRAP_UP) lift = 1;
+      else if (age < TRAP_UP + TRAP_RISE) lift = 1 - (age - TRAP_UP) / TRAP_RISE;
+      else {
+        trap.upAt = 0;
+        trap.standing.clear();
+      }
+      if (lift > 0.7 && (trap.hitAt === 0 || now - trap.hitAt >= TRAP_HIT_MS)) {
+        trap.hitAt = now;
+        for (const n of on) sendSprite(n, 'damage', TRAP_DAMAGE, sym('dirt'));
+      }
+    }
+    trap.parts.position.y = trap.down + lift * trap.rise * 0.9;
+    // The world's scene updates matrices without forcing them, so a mesh that moves needs
+    // its own update or it draws where it was built (under the floor).
+    trap.parts.updateMatrixWorld(true);
+  }
+}
+
+/**
+ * One alpha bitmap per direction, as sprites 15-18. Alpha 255 is wall, 0 is floor.
+ *
+ * Each map holds only the faces that stop *its* direction, as the original arena's four
+ * maps do (a wall's right face stops motion in -x, its left face +x, and so on). A full
+ * wall volume in every map made the robot stick: moving into the left wall, map 15
+ * bounced it back (+dx), and the same frame's map 16 — which also held that wall and
+ * now saw dx > 0 — bounced it forward again, so the robot ground into the wall from
+ * that side and not from the other. A face band is also half outside the solid, so the
+ * bounce comes before the robot is visibly inside the wall.
+ */
+type Face = 'left' | 'right' | 'up' | 'down';
+/** The band across a solid's face that the matching direction collides with (map pixels). */
+const FACE = 8;
+
+function faceBand(s: Rect, dir: Face): Rect {
+  const h = FACE / 2;
+  switch (dir) {
+    // Moving -x meets the solid's right face; +x its left face; -y its bottom; +y its top.
+    case 'left':
+      return { left: s.right - h, top: s.top, right: s.right + h, bottom: s.bottom };
+    case 'right':
+      return { left: s.left - h, top: s.top, right: s.left + h, bottom: s.bottom };
+    case 'up':
+      return { left: s.left, top: s.bottom - h, right: s.right, bottom: s.bottom + h };
+    case 'down':
+      return { left: s.left, top: s.top - h, right: s.right, bottom: s.top + h };
+  }
+}
+
+/** Fill map-pixel rects into an existing alpha bitmap (alpha 255). */
+function fillRects(img: DImage, rects: Rect[], bounds: CollisionBounds) {
+  for (const r of rects) {
+    const x0 = Math.max(0, Math.floor((r.left - bounds.left) * bounds.scale));
+    const x1 = Math.min(img.width, Math.ceil((r.right - bounds.left) * bounds.scale));
+    const y0 = Math.max(0, Math.floor((r.top - bounds.top) * bounds.scale));
+    const y1 = Math.min(img.height, Math.ceil((r.bottom - bounds.top) * bounds.scale));
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = (y * img.width + x) * 4;
+        img.data[i] = img.data[i + 1] = img.data[i + 2] = img.data[i + 3] = 255;
+      }
+    }
+  }
+  img.touch();
+}
+
+/** An alpha bitmap over the map's floor (its own rect, or the extended one). */
+function mask(rects: Rect[]): DImage {
+  const bounds = collisionBounds(mapExtents(map));
+  const img = new DImage(bounds.cols, bounds.rows, 32);
+  img.useAlpha = true;
+  img.data.fill(0);
+  fillRects(img, rects, bounds);
+  return img;
+}
+
+/**
+ * A map on the local arena (base 'arena') keeps the arena's own collisions and hazards,
+ * so the robot is stopped by the crates, walls and fence exactly where the arena stops it.
+ * The map's own walls are added on top of the arena's four alpha maps instead of replacing
+ * them: a copy of each map gets the new walls' faces drawn in.
+ */
+function installArenaExtras() {
+  if (!map.walls.length) return;
+  // The arena puts its collision bitmaps on sprites 15-18 as its first frames run, which
+  // can be after main.ts installs (?map=): wait for them, then add to copies of them.
+  let tries = 0;
+  const attempt = () => {
+    const ready = [15, 16, 17, 18].every((n) => {
+      const img = (sprite(n)?.member as BitmapMember | undefined)?.image;
+      return !!img && img.width === MAP.width && img.height === MAP.height;
+    });
+    if (ready) return addToArenaMaps();
+    if (++tries < 50) window.setTimeout(attempt, 100);
+  };
+  attempt();
+}
+
+/** Draw the map's own walls into copies of the arena's four collision maps. */
+function addToArenaMaps() {
+  const cast = (member('smoke') as BitmapMember | undefined)?.castLib ?? member('arena')?.castLib ?? G.world?.castLib;
+  if (!cast) throw new Error('custom map: no cast to add the wall bitmaps to');
+  const dirs: Face[] = ['left', 'right', 'up', 'down'];
+  const copies = dirs.map((dir, i) => {
+    const s = sprite(15 + i);
+    const existing = (s?.member as BitmapMember | undefined)?.image;
+    const same = existing && existing.width === MAP.width && existing.height === MAP.height;
+    const image = new DImage(MAP.width, MAP.height, 32, same ? new Uint8ClampedArray(existing.data) : new Uint8ClampedArray(MAP.width * MAP.height * 4));
+    image.useAlpha = true;
+    fillRects(image, map.walls.map((w) => faceBand(w, dir)), collisionBounds(MAP));
+    const m = newMember(cast, 'bitmap') as BitmapMember;
+    m.name = `map-extra-wall-${i + 1}`;
+    m.useAlpha = true;
+    m.depth = 32;
+    m.regPoint = [0, 0];
+    m.image = image;
+    return m;
+  });
+  cast.reindex();
+  [15, 16, 17, 18].forEach((n, i) => {
+    const s = sprite(n);
+    // Puppeted, as the replaced maps are: without it the score puts the arena's own member
+    // back on the next frame and the map's walls never collide.
+    s.puppet = true;
+    s.member = copies[i];
+    s.visible = false;
+  });
+}
+
+/** How deep the solid at each end of a fence is (map pixels). */
+const FENCE_CAP = 6;
+
+/**
+ * The fence's two collision lines leave a gap between them, open at the fence's ends: a
+ * robot driving along the fence could enter there and end up inside it (the lines only
+ * answer motion across them, so they cannot close the ends themselves). A short solid at
+ * each end, in the wall maps (which stop every direction), closes it.
+ */
+function fenceEnds(): Rect[] {
+  const half = FENCE_OFFSET + FENCE_WIDTH / 2;
+  return map.fences.flatMap((f) => [
+    { left: f.h - half, top: f.top - FENCE_CAP / 2, right: f.h + half, bottom: f.top + FENCE_CAP / 2 },
+    { left: f.h - half, top: f.bottom - FENCE_CAP / 2, right: f.h + half, bottom: f.bottom + FENCE_CAP / 2 },
+  ]);
+}
+
+function wallMask(dir: Face): DImage {
+  return mask([...map.walls, ...fenceEnds()].map((w) => faceBand(w, dir)));
+}
+
+/** An alpha bitmap of one piece, the size of the piece, as sprites 5 and 6 need. */
+function pieceBitmap(width: number, height: number, inside: (x: number, y: number) => boolean): DImage {
+  const img = new DImage(Math.max(1, width), Math.max(1, height), 32);
+  img.useAlpha = true;
+  img.data.fill(0);
+  for (let y = 0; y < img.height; y++) {
+    for (let x = 0; x < img.width; x++) {
+      if (!inside(x, y)) continue;
+      const i = (y * img.width + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = img.data[i + 3] = 255;
+    }
+  }
+  img.touch();
+  return img;
+}
+
+/**
+ * Replace the hidden collision maps with the arena's own walls, one per direction, and
+ * point the score's hazard sprites at the map's pieces. The sprites are puppeted so the
+ * score doesn't put the original bitmaps back.
+ *
+ * 5 is the fire pit's grate (the robot behavior lights the pit and takes damage on it),
+ * 6 is the floor pit that makes the robot tip, 25/26 are the fence lines.
+ */
+export function installCustomMap2D() {
+  // Keep the module-level map in sync with the one actually chosen for this match.
+  // Only override when stale; preserve a transferred (useMap) map.
+  if (G.gCustomMap && map.name !== G.gCustomMap) {
+    const found = findMap(G.gCustomMap);
+    if (found) map = found;
+  }
+  // main.ts installs before playback for ?map=, while the arena's first frame installs
+  // for lobby matches. Skip only when the same map is already installed; a different map
+  // (a new match, or a new ?map=) must rebuild the collision bitmaps.
+  if (installedMapName !== undefined && installedMapName === map.name) return;
+  if (map.base === 'arena') {
+    installArenaExtras();
+    installedMapName = map.name;
+    return;
+  }
+  const cast = (member('smoke') as BitmapMember | undefined)?.castLib ?? member('arena')?.castLib ?? G.world?.castLib;
+  if (!cast) throw new Error('custom map: no cast to add the collision bitmaps to');
+  // The floor the map drives on: the arena's rect, or the area the builder extended.
+  const ext = mapExtents(map);
+
+  const bitmap = (name: string, image: DImage) => {
+    const m = newMember(cast, 'bitmap') as BitmapMember;
+    m.name = name;
+    m.useAlpha = true;
+    m.depth = 32;
+    m.regPoint = [0, 0];
+    m.image = image;
+    return m;
+  };
+
+  // 15 stops -x, 16 +x, 17 -y, 18 +y (s003's handleMove), so each gets its own faces.
+  const dirs: Face[] = ['left', 'right', 'up', 'down'];
+  const walls = dirs.map((dir, i) => bitmap(`map-wall-${i + 1}`, wallMask(dir)));
+  cast.reindex();
+
+  [15, 16, 17, 18].forEach((n, i) => {
+    const s = sprite(n);
+    s.puppet = true;
+    s.member = walls[i];
+    s.locH = ext.left;
+    s.locV = ext.top;
+    s.width = ext.right - ext.left;
+    s.height = ext.bottom - ext.top;
+    s.ink = 8; // matte ink: the alpha channel is the wall
+    s.rotation = 0;
+    s.skew = 0;
+    s.visible = false;
+  });
+
+  // The fences: two thin lines per fence, one either side of it. Sprite 25 stops motion in
+  // -x and 26 in +x, and each bounces (reversing dx) as it is hit, so the two lines must
+  // not overlap: a robot's box (33 map pixels wide) meeting both at once bounces off one,
+  // then off the other in the same frame, and grinds into the fence instead of leaving it.
+  // The arena's own fence is built the same way (25 at h 1390, 26 at h 1382).
+  const fenceLine = (side: -1 | 1) =>
+    map.fences.map((f) => ({
+      left: f.h + side * FENCE_OFFSET - FENCE_WIDTH / 2,
+      top: f.top,
+      right: f.h + side * FENCE_OFFSET + FENCE_WIDTH / 2,
+      bottom: f.bottom,
+    }));
+  const fences = [bitmap('map-fence-east', mask(fenceLine(1))), bitmap('map-fence-west', mask(fenceLine(-1)))];
+  [25, 26].forEach((n, i) => {
+    const s = sprite(n);
+    s.puppet = true;
+    s.member = fences[i];
+    s.locH = ext.left;
+    s.locV = ext.top;
+    s.width = ext.right - ext.left;
+    s.height = ext.bottom - ext.top;
+    s.ink = 8;
+    s.rotation = 0;
+    s.skew = 0;
+    s.visible = false;
+  });
+
+  // The fire pit: its grate bitmap, over the piece the map has (or an empty one).
+  if (map.firePit) {
+    const r = Math.round(map.firePit.radius);
+    const size = Math.max(3, r * 2 + 1);
+    const m = bitmap(
+      'map-fire-pit',
+      pieceBitmap(size, size, (x, y) => {
+        const dx = x - (size - 1) / 2;
+        const dy = y - (size - 1) / 2;
+        return dx * dx + dy * dy <= r * r;
+      }),
+    );
+    m.regPoint = [(size - 1) / 2, (size - 1) / 2];
+    const s = sprite(5);
+    s.puppet = true;
+    s.member = m;
+    // Puppeting keeps the score from putting its own bitmap back, but it also stops the
+    // score's behavior channel, which is what gives this sprite its FireBehavior (the
+    // robot behavior's initFire / stopFire light and douse the flames). Put it back by
+    // hand, or the pit only ever smokes.
+    s.scriptInstanceList = [new FireBehavior()];
+    s.locH = map.firePit.h;
+    s.locV = map.firePit.v;
+    s.width = size;
+    s.height = size;
+    s.ink = 8;
+    s.visible = false;
+  } else {
+    const s = sprite(5);
+    s.puppet = true;
+    s.member = bitmap('map-no-fire', mask([]));
+    s.locH = ext.left;
+    s.locV = ext.top;
+    s.width = ext.right - ext.left;
+    s.height = ext.bottom - ext.top;
+    s.ink = 8;
+    s.visible = false;
+  }
+
+  // The floor pit: the score tips a robot that `intersects` this rect, toward its loc,
+  // so the sprite is exactly the pit, centred on it.
+  const s6 = sprite(6);
+  s6.puppet = true;
+  s6.ink = 8;
+  s6.rotation = 0;
+  s6.visible = false;
+  if (map.pit) {
+    const w = Math.max(1, map.pit.right - map.pit.left);
+    const h = Math.max(1, map.pit.bottom - map.pit.top);
+    const m = bitmap('map-floor-pit', pieceBitmap(w, h, () => true));
+    m.regPoint = [w / 2, h / 2];
+    s6.member = m;
+    s6.width = w;
+    s6.height = h;
+    s6.locH = (map.pit.left + map.pit.right) / 2;
+    s6.locV = (map.pit.top + map.pit.bottom) / 2;
+  } else {
+    s6.member = bitmap('map-no-pit', mask([]));
+    s6.width = ext.right - ext.left;
+    s6.height = ext.bottom - ext.top;
+    s6.locH = ext.left;
+    s6.locV = ext.top;
+  }
+  cast.reindex();
+  installedMapName = map.name;
+}

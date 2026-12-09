@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { buildMessage, parseEnvelope } from "../server/relay.mjs";
 import { parseLingo } from "../server/lingo.mjs";
+import { createResults, PRIZE_PER_ROUND } from "../server/results.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PORT = 18000 + Math.floor(Math.random() * 1000);
@@ -183,6 +184,44 @@ let server2, server3, server4;
 
 try {
   await server.ready;
+
+  await step("ranked prizes pay per round won when the match ends 1-3 or 2-3", async () => {
+    const robots = new Map();
+    const store = {
+      db: { matches: {} },
+      nextId: (() => { let id = 0; return () => ++id; })(),
+      save() {},
+      robot: (id) => robots.get(id),
+    };
+    const results = createResults(store, () => {}, { onRound() {} });
+    const pair = (a, b) => {
+      const first = { robotid: a, robotname: `Robot ${a}`, memberId: a, score: 0, stats: { Win: 0, lose: 0, draw: 0 } };
+      const second = { robotid: b, robotname: `Robot ${b}`, memberId: b, score: 0, stats: { Win: 0, lose: 0, draw: 0 } };
+      robots.set(first.robotid, first);
+      robots.set(second.robotid, second);
+      return [first, second];
+    };
+    const play = (first, second, startsAt, winners) => {
+      results.start(first, second, true, startsAt);
+      winners.forEach((winner, i) => {
+        const at = startsAt + i * 20 + 1;
+        assert.equal(results.report(first, second, winner, at), "pending");
+        assert.equal(results.report(second, first, winner, at + 1), "confirmed");
+      });
+    };
+
+    const [one, three] = pair(1, 2);
+    const t1 = Date.now();
+    play(one, three, t1, [one.robotid, three.robotid, three.robotid, three.robotid]);
+    assert.deepEqual(results.settle(one.robotid, t1 + 10_000).map((p) => p.amount), [PRIZE_PER_ROUND]);
+    assert.deepEqual(results.settle(three.robotid, t1 + 10_000).map((p) => p.amount), [3 * PRIZE_PER_ROUND]);
+
+    const [two, threeAgain] = pair(3, 4);
+    const t2 = t1 + 20_000;
+    play(two, threeAgain, t2, [two.robotid, two.robotid, threeAgain.robotid, threeAgain.robotid, threeAgain.robotid]);
+    assert.deepEqual(results.settle(two.robotid, t2 + 10_000).map((p) => p.amount), [2 * PRIZE_PER_ROUND]);
+    assert.deepEqual(results.settle(threeAgain.robotid, t2 + 10_000).map((p) => p.amount), [3 * PRIZE_PER_ROUND]);
+  });
 
   // Accounts and robots, as created through the login and garage screens.
   const players = {};
@@ -487,113 +526,6 @@ try {
     assert.equal(prop(wrongWinner, "err"), "-1");
   });
 
-  // ---------------------------------------------------------------- unranked robots
-  await step("unranked robots: a preset's start, no ranked rounds, no highscore, the preset in the nick", async () => {
-    const { PRESETS } = await import("../server/presets.mjs");
-    const login = await mainAsp({ action: "createmember", membername: "sandbox@test", password: "pw" });
-    const sid = prop(login, "sid");
-    assert.equal(prop(await mainAsp({ action: "createrobot", sessionid: sid, robotname: "Toybox", preset: "nope" }), "err"), "-1", "an unknown preset is refused");
-    const made = await mainAsp({ action: "createrobot", sessionid: sid, robotname: "Toybox", preset: "10k" });
-    assert.equal(prop(made, "err"), "0");
-    const u = { sid, robotname: "Toybox", robotid: Number(prop(made, "robotid")) };
-    // Its start: 10000 credits, accepted by the client's checksum as saved data.
-    const loaded = await mainAsp({ action: "getrobot", sessionid: sid, robotid: u.robotid });
-    assert.equal(prop(loaded, "preset"), "10k");
-    assert.match(loaded, /#inventory: \[\], #money: 10000,/);
-    assert.match(loaded, /#info1: -8888,/);
-    assert.match(await mainAsp({ action: "getmyrobots", sessionid: sid }), /#robotname: "Toybox", #preset: "10k"/);
-    assert.equal(prop(await mainAsp({ action: "getrobotall", robotid: a.robotid }), "preset"), "", "a ranked robot's preset is empty");
-    // It buys and sells as any robot, but a sale refunds in full: a Large Chassi (400) installed, the
-    // small one (150) sold back. A client counting 90% for the sale (9735) gets the rest back.
-    const base = loaded.match(/#propertyList: (\[.*?\]), #friendslist/)[1];
-    const saveU = (t) => mainAsp({ action: "setrobot", sessionid: sid, robotid: u.robotid, robotname: u.robotname, proplist: t, economy: 1 });
-    const withMoney = (t, money) => t.replace(/#money: -?\d+/, `#money: ${money}`).replace(/#info1: -?\d+/, `#info1: ${1112 - money}`);
-    const text = withMoney(base.replace("#ram: [#r1]", "#ram: [#r3]"), 9735);
-    assert.equal(prop(await saveU(text), "money"), "9750");
-    // A Super Pack bought (2100) and its parts sold back (2220 at their prices) brings back the 2100, no more.
-    const pack = "#v1, #v9, #v4, #v16, #v17, #v3, #b3";
-    assert.equal(prop(await saveU(withMoney(text.replace("#inventory: []", `#inventory: [${pack}]`), 7650)), "money"), "7650");
-    assert.equal(prop(await saveU(withMoney(text, 99999)), "money"), "9750", "selling the pack's parts mints nothing");
-    // Buying more than it has is refused.
-    assert.equal(prop(await saveU(withMoney(text.replace("#inventory: []", `#inventory: [${pack}, #v31, #v32, #v33, #v34, #v35, #v36, #v37, ${", #r3".repeat(25).slice(2)}]`), 0)), "err"), "-1", "25 Large Chassis (10 000) and both packs are beyond its 10 375");
-    // A match with it is unranked: both reports agree, nothing changes on either robot.
-    const before = await card(a);
-    await startMatch(u, a);
-    await report(u, a, u.robotid);
-    await report(a, u, u.robotid);
-    assert.deepEqual(await card(u), { score: 0, win: 0, lose: 0, draw: 0 });
-    assert.deepEqual(await card(a), before);
-    assert.equal(prop(await saveU(text), "money"), "9750", "no prize");
-    // Two unranked robots of one preset record wins, losses and ties (no score, no prize); a different preset records nothing.
-    // (On the test's other accounts: a new one would run into the accounts-per-day limit later on.)
-    const twin = { sid: b.sid, robotname: "Twin", robotid: Number(prop(await mainAsp({ action: "createrobot", sessionid: b.sid, robotname: "Twin", preset: "10k" }), "robotid")) };
-    const other = { sid: a.sid, robotname: "Small", robotid: Number(prop(await mainAsp({ action: "createrobot", sessionid: a.sid, robotname: "Small", preset: "500" }), "robotid")) };
-    await startMatch(u, twin);
-    await report(u, twin, u.robotid);
-    await report(twin, u, u.robotid);
-    await report(u, twin, 0);
-    await report(twin, u, 0);
-    assert.deepEqual(await card(u), { score: 0, win: 1, lose: 0, draw: 1 }, "same preset: recorded, no score");
-    assert.deepEqual(await card(twin), { score: 0, win: 0, lose: 1, draw: 1 });
-    assert.equal(prop(await saveU(text), "money"), "9750", "and no prize");
-    await startMatch(u, other);
-    await report(u, other, u.robotid);
-    await report(other, u, u.robotid);
-    assert.deepEqual(await card(u), { score: 0, win: 1, lose: 0, draw: 1 }, "another preset records nothing");
-    assert.deepEqual(await card(other), { score: 0, win: 0, lose: 0, draw: 0 });
-    // A lone report in such a friendly (an old client thinking it ranked) is ignored: no claim, so no void on the silent side.
-    await startMatch(a, u);
-    assert.equal(prop(await report(a, u, a.robotid), "err"), "0");
-    await sleep(600);
-    assert.deepEqual(await card(a), before, "a ranked robot's lone claim against an unranked one counts nothing");
-    const friendly = Object.values(JSON.parse(readFileSync(join(dataDir, "db.json"), "utf8")).matches).filter((m) => m.host === a.robotid && m.guest === u.robotid).at(-1);
-    assert.ok(friendly?.friendly, "the match is a friendly");
-    assert.deepEqual(friendly.pending, {}, "and holds no claim that could become a void against the silent side");
-    // Never on the highscore, though it has a record now.
-    assert.doesNotMatch(await mainAsp({ action: "gethiscore" }), /Toybox/);
-    // Each preset starts as described; the client's table agrees with the server's.
-    const client = readFileSync(join(ROOT, "port/web/src/movies/presets.ts"), "utf8");
-    for (const p of PRESETS) {
-      assert.match(client, new RegExp(`id: '${p.id}', letter: '${p.letter}'`), `the client knows preset ${p.id} as letter ${p.letter}`);
-      const r = await mainAsp({ action: "createrobot", sessionid: sid, robotname: `Preset ${p.id}`, preset: p.id });
-      assert.equal(prop(r, "err"), "0", `preset ${p.id} created`);
-      const t = await mainAsp({ action: "getrobot", sessionid: sid, robotid: prop(r, "robotid") });
-      assert.match(t, new RegExp(`#inventory: \\[${p.inventory.map((x) => `#${x}`).join(", ")}\\], #money: ${p.money},`));
-      // (Deleted again: an account holds five robots.)
-      await mainAsp({ action: "deleterobot", sessionid: sid, robotid: prop(r, "robotid") });
-    }
-    // An empty save (the regression fixture's reset) puts an unranked robot back at its preset's start, not the original's 50 credits.
-    assert.equal(prop(await saveU("[]"), "err"), "0");
-    assert.match(await mainAsp({ action: "getrobot", sessionid: sid, robotid: u.robotid }), /#inventory: \[\], #money: 10000,/);
-    assert.equal(prop(await saveU(text), "money"), "9750", "and its next save is checked against its worth");
-    // No admin grants for an unranked robot.
-    assert.equal(prop(await mainAsp({ action: "admingrant", robot: u.robotid, amount: 500, token: ADMIN_TOKEN }), "err"), "-1");
-    // Part names are the catalogue's own: "constructor" is no part (it used to make the money NaN).
-    assert.equal(prop(await saveU(text.replace("#inventory: []", "#inventory: [#constructor]")), "err"), "-1");
-    // The lobby nick: the preset's letter where a ranked robot has its digit, checked by the server.
-    const ok = await Irc.connect("10.3.4.1");
-    await ok.login("_RfToybox0000", sid);
-    ok.ws.close();
-    const hiding = await Irc.connect("10.3.4.2");
-    hiding.send(`PASS ${sid}`);
-    hiding.send("NICK _R0Toybox0000");
-    await waitFor(() => hiding.closed, "an unranked robot posing as ranked refused");
-    assert.ok(hiding.lines.some((l) => /^ERROR .*Unranked robot/.test(l)), hiding.lines.join("\n"));
-    const posing = await Irc.connect("10.3.4.3");
-    posing.send(`PASS ${a.sid}`);
-    posing.send("NICK _RaCrusher0000");
-    await waitFor(() => posing.closed, "a ranked robot posing as unranked refused");
-    // A ranking digit beyond the client's six classes (it broke other players' room lists) is refused, and so is a lowercase "_r" nick, which the client reads the same.
-    const beyond = await Irc.connect("10.3.4.4");
-    beyond.send(`PASS ${a.sid}`);
-    beyond.send("NICK _R7Crusher0000");
-    await waitFor(() => beyond.closed, "a ranking digit beyond 5 refused");
-    const lower = await Irc.connect("10.3.4.5");
-    lower.send(`PASS ${sid}`);
-    lower.send("NICK _r0Toybox0000");
-    await waitFor(() => lower.closed, "a lowercase nick posing as ranked refused");
-  });
-
   // ---------------------------------------------------------------- economy
   const robotText = ({ ram = ["r1"], torn = [], hjul = ["h2"], motor = ["ma1"], batteri = ["b1"], vapen = [], inventory = [], money = 50, pansar = 50 } = {}) => {
     const l = (xs) => `[${xs.map((x) => `#${x}`).join(", ")}]`;
@@ -679,6 +611,41 @@ try {
     assert.equal(prop(await save(a, { vapen: ["v7"], money: 2045 }), "money"), "2045", "paid once");
     // b won a round earlier but never saved its robot: the prize waits for its first save.
     assert.equal(prop(await save(b, {}), "money"), "60");
+  });
+
+  await step("lobby bots: incremental session claims queue each win without changing score or GameStats", async () => {
+    const login = await mainAsp({ action: "createmember", membername: "bot-fighter@test", password: "pw" });
+    const sid = prop(login, "sid");
+    const robot = await mainAsp({ action: "createrobot", sessionID: sid, robotname: "Bot Fighter" });
+    const botPlayer = { sid, robotname: "Bot Fighter", robotid: Number(prop(robot, "robotid")) };
+    assert.equal(prop(await save(botPlayer, {}), "money"), "50");
+    const beforeCard = await card(botPlayer);
+    const beforeMoney = (await stored(botPlayer)).money;
+
+    const begin = await mainAsp({ action: "beginbotmatch", sessionid: sid, robotid: botPlayer.robotid, robotname: botPlayer.robotname, botid: "dagger" });
+    assert.equal(prop(begin, "err"), "0");
+    const token = prop(begin, "token");
+    assert.ok(token, "beginbotmatch returns a token");
+    assert.equal(prop(begin, "maxwon"), "3");
+
+    const wrongSession = await mainAsp({ action: "claimbotmatch", sessionid: a.sid, robotid: a.robotid, token, won: 2 });
+    assert.equal(prop(wrongSession, "err"), "-1", "another session cannot use the token");
+    await sleep(5100);
+    // Bank one win immediately, then a second one; a repeated claim pays nothing extra.
+    const first = await mainAsp({ action: "claimbotmatch", sessionid: sid, robotid: botPlayer.robotid, robotname: botPlayer.robotname, token, won: 1 });
+    assert.equal(prop(first, "err"), "0");
+    assert.equal(prop(first, "amount"), String(PRIZE_PER_ROUND));
+    const repeated = await mainAsp({ action: "claimbotmatch", sessionid: sid, robotid: botPlayer.robotid, token, won: 1 });
+    assert.equal(prop(repeated, "amount"), "0", "an already-paid win is not paid twice");
+    const second = await mainAsp({ action: "claimbotmatch", sessionid: sid, robotid: botPlayer.robotid, token, won: 2 });
+    assert.equal(prop(second, "amount"), String(PRIZE_PER_ROUND), "only the new second win is paid");
+    assert.deepEqual(await card(botPlayer), beforeCard, "bot rounds never change score or match stats");
+    assert.equal((await stored(botPlayer)).money, beforeMoney + 2 * PRIZE_PER_ROUND, "credits are paid on the next load");
+    const finished = await mainAsp({ action: "claimbotmatch", sessionid: sid, robotid: botPlayer.robotid, token, won: 2, final: 1 });
+    assert.equal(prop(finished, "err"), "0", "the final claim closes the token");
+    assert.equal(prop(finished, "amount"), "0", "the final claim pays nothing already banked");
+    const reused = await mainAsp({ action: "claimbotmatch", sessionid: sid, robotid: botPlayer.robotid, token, won: 2, final: 1 });
+    assert.equal(prop(reused, "err"), "-1", "a closed token cannot be used again");
   });
 
   await step("economy: the grant tool, on a data file and through a running server", async () => {

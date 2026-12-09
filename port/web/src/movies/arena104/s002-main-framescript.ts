@@ -7,7 +7,7 @@
 
 import { SILENCE_MS, arenaFixes, pageAway, takeTabSwitch } from './enhancements';
 import {
-  G, dot, externalParamValue, go, intersects, keyPressed, member, netDone, netError, pass, puppetSprite, put, script, sendAllSprites, sendSprite,
+  G, dot, externalParamValue, go, intersects, keyPressed, member, netDone, netError, pass, postNetText, puppetSprite, put, script, sendAllSprites, sendSprite,
   sound, sprite, the, type MultiuserXtra, type SoundMember,
 } from '../../director';
 import type { Shockwave3dMember } from '../../director/s3d';
@@ -19,8 +19,11 @@ import { FilterBadLanguage, FilterBadLanguage2 } from '../robotwars/s065-badlang
 import { RobotWarsReceive, RobotWarsSend } from '../robotwars/s019-net-lingo';
 import { playsound } from '../robotwars/s030-soundscript';
 import { CameraScript } from './s007-camera-script';
-import { UpdateBatteryHeight, UpdatePansarWidth, VectorToPoint, presetMatch, rankatspel, theOVerlay } from './s006-arena-3d';
+import { UpdateBatteryHeight, UpdatePansarWidth, VectorToPoint, rankatspel, theOVerlay } from './s006-arena-3d';
+import { floorHoleAt, updateSpikeTrap } from '../../custommap';
 import { eq, n, pget, pset, setSp, sp, world } from './util';
+import { clearLobbyBot, updateLobbyBot } from '../../houserobot';
+import { endLobbyBotMatch, updateLobbyBotStats } from '../../lobbybots';
 
 // global gDelay, gTimeDiff, gBatt, gFrame, gGamePlace, gCamera, gLastReceivedTime,
 // gWatcher, gLobbydata, gUserData, gopponentdata, world, gRobot1, gRobot2, muInstance,
@@ -33,6 +36,34 @@ const mu = (): MultiuserXtra => G.muInstance;
 const camera1 = () => (G.world as Shockwave3dMember).camera(1);
 /** world.camera[1].overlay[theOVerlay(name)] */
 const overlay = (name: string) => camera1().overlay(theOVerlay(name)!);
+const botMatch = () => G.gBotMatch === 1;
+
+let botLeaveGuardInstalled = false;
+
+/**
+ * A page exit is not a #goLobby click: bank the bot rounds won so closing the tab or
+ * navigating back still pays them. The token stays open for a later final claim.
+ */
+function watchBotLeave() {
+  if (botLeaveGuardInstalled) return;
+  botLeaveGuardInstalled = true;
+  addEventListener('pagehide', () => {
+    if (!botMatch() || voidp(G.gBotToken) || n(G.gWonGames) <= 0) return;
+    const params = new URLSearchParams({
+      action: 'claimbotmatch',
+      token: lingoString(G.gBotToken),
+      won: String(n(G.gWonGames)),
+      lost: String(n(G.gLostGames)),
+      robotid: String(n(dot(G.gGameGlobals, 'userID'))),
+      sessionid: lingoString(dot(G.gLobby, 'session')),
+    });
+    const url = lingoString(G.gUrl) + lingoString(dot(G.gVersionList, 'mainasp', 'version'));
+    const body = new Blob([params.toString()], { type: 'application/x-www-form-urlencoded' });
+    if (!navigator.sendBeacon?.(url, body)) {
+      void fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: params, keepalive: true }).catch(() => {});
+    }
+  });
+}
 
 /** sendNetMessage([#recipients: gOpponent, #subject:, #content:, <udpKey>: udp]): the original writes #upd for #udp in places. */
 function send(subject: string, content: LValue, udpKey: 'udp' | 'upd', udp: LValue): number {
@@ -72,11 +103,15 @@ export class MainFramescript {
   pAway = false;
   /** The relay said the opponent left (before this page found its own connection gone). */
   pOpponentLeft = false;
+  /** The one-use bot prize token is claimed once, when the final round ends. */
+  pBotPrizeSent = false;
 
   beginSprite() {
     this.pLastFrame = the.milliSeconds;
     this.pAway = false;
     this.pOpponentLeft = false;
+    this.pBotPrizeSent = false;
+    if (botMatch()) watchBotLeave();
     sendSprite(1, s('usedoktor'));
     G.gFrame = this;
     this.pPongCount = 0;
@@ -114,17 +149,28 @@ export class MainFramescript {
     this.pSend = 0;
     this.pTime = the.milliSeconds;
     G.gLastReceivedTime = this.pSeconds;
+    if (botMatch()) G.gDelay = 0;
   }
 
   sendRev(str: string) {
     const s1 = lingoString(pget(G.gUserData, 'robotname')) + ':' + TAB + str;
     // the machineType is 256 (Windows): no Mac character conversion.
     if (contains(str, 'PLAY AGAIN')) {
+      if (botMatch()) {
+        sendSprite(211, s('addChatLine'), s1, 1);
+        this.state = s('gorevenge');
+        return;
+      }
       send('revenge1', propList(s('text'), s1), 'upd', 0);
       sendSprite(211, s('addChatLine'), s1, 1);
       G.gRev = G.gPlayer;
     } else {
       if (contains(str, 'OK')) {
+        if (botMatch()) {
+          sendSprite(211, s('addChatLine'), s1, 0);
+          this.state = s('gorevenge');
+          return;
+        }
         send('revenge2', propList(s('text'), s1), 'upd', 0);
         sendSprite(211, s('addChatLine'), s1, 0);
         G.gRev = undefined;
@@ -160,7 +206,7 @@ export class MainFramescript {
 
   walkover() {
     sendAllSprites(s('stopshoot'));
-    send('walkover', new LList(), 'udp', G.gUseUDP);
+    if (!botMatch()) send('walkover', new LList(), 'udp', G.gUseUDP);
     G.gWinnerID = pget(G.gopponentdata, 'robotid');
     G.gWinnerName = pget(G.gopponentdata, 'robotname');
     G.gMatchResult = s('lost');
@@ -198,9 +244,6 @@ export class MainFramescript {
 
   makeTie() {
     G.gMatchResult = s('tie');
-    // A tie has no winner: a winner left from an earlier round that wasn't reported
-    // (sendResult clears it) would be reported for this one (port fix).
-    G.gWinnerID = undefined;
     this.gameover();
     sendSprite(211, s('addChatLine'), score());
   }
@@ -214,6 +257,7 @@ export class MainFramescript {
     G.gWinnerName = pget(G.gUserData, 'robotname');
     G.gMatchResult = s('won');
     G.gWonGames = n(G.gWonGames) + 1;
+    this.claimBotProgress();
     if (rankatspel()) {
       if (n(G.gWonGames) > n(G.gLostGames)) {
         const diff = abs(sub(pget(G.gopponentdata, 'score'), pget(G.gUserData, 'score')));
@@ -234,8 +278,76 @@ export class MainFramescript {
   }
 
   goLobby() {
+    if (botMatch()) {
+      // A bot has no opponent to tell: claim the credits already won before leaving.
+      this.finishBotMatch();
+      return;
+    }
     send('norevenge', undefined, 'upd', 0);
     this.state = s('gameover');
+  }
+
+  /** First to three rounds, or the match ended early (a walkover or leaving). */
+  private botMatchOver(): boolean {
+    return n(G.gWonGames) >= 3 || n(G.gLostGames) >= 3 || G.gMatchResult === s('walkover') || this.norevenge === 1;
+  }
+
+  /**
+   * The last round of a bot match: claim its one-use prize token before the save/lobby
+   * frames run. The server queues credits for the rounds won; it never changes this
+   * robot's score or GameStats. The claim is not repeated.
+   */
+  private finishBotMatch() {
+    if (this.pBotPrizeSent) {
+      this.state = s('gameover');
+      return;
+    }
+    this.pBotPrizeSent = true;
+    if (voidp(G.gBotToken)) {
+      this.state = s('gameover');
+      return;
+    }
+    const infoList = this.botClaimInfo(true);
+    this.pnetId = RobotWarsSend(lingoString(dot(G.gVersionList, 'mainasp', 'version')), infoList);
+    this.state = s('botClaim');
+  }
+
+  /** The server's fields for a bot-match claim; the final one also closes its token. */
+  private botClaimInfo(final: boolean): LPropList {
+    const infoList = new LPropList();
+    infoList.addProp(sym('action'), 'claimbotmatch');
+    infoList.addProp(sym('token'), G.gBotToken);
+    infoList.addProp(sym('won'), n(G.gWonGames));
+    infoList.addProp(sym('lost'), n(G.gLostGames));
+    if (final) infoList.addProp(sym('final'), 1);
+    infoList.addProp(sym('robotid'), dot(G.gGameGlobals, 'userID'));
+    infoList.addProp(sym('robotname'), dot(G.gGameGlobals, 'robotname'));
+    infoList.addProp(sym('sessionid'), dot(G.gLobby, 'session'));
+    return infoList;
+  }
+
+  /** Bank each bot-round win as it happens, so leaving or closing the page cannot lose it. */
+  private claimBotProgress() {
+    if (!botMatch() || voidp(G.gBotToken) || n(G.gWonGames) <= 0) return;
+    const url = lingoString(G.gUrl) + lingoString(dot(G.gVersionList, 'mainasp', 'version'));
+    postNetText(url, this.botClaimInfo(false));
+  }
+
+  /** A bot has no opponent to ask for a rematch: show the round buttons, or finish the match. */
+  private endBotRound() {
+    if (this.botMatchOver()) this.finishBotMatch();
+    else this.showRoundButtons();
+  }
+
+  /** After a round: PLAY AGAIN (sprite 208) and NO REVENGE (sprite 206) come up. */
+  private showRoundButtons() {
+    sprite(206).locV = sprite(206).locV - 100;
+    sprite(207).locV = sprite(207).locV - 100;
+    sprite(208).locV = sprite(208).locV - 100;
+    sprite(209).locV = sprite(209).locV - 100;
+    sprite(214).locV = sprite(214).locV + 100;
+    sprite(215).locV = sprite(215).locV + 100;
+    this.state = s('wait');
   }
 
   checkCollision() {
@@ -256,10 +368,28 @@ export class MainFramescript {
       sendSprite(10, s('hit'), sp(20, 'dx'), sp(20, 'dy'), sp(20, 'angle'), sp(20, 'speed'));
       sendSprite(20, s('hit'), dx10, dy10, angle10, speed10);
     }
-    if (intersects(this.playerSp, 6)) {
+    const playerHole = floorHoleAt(this.playerSp);
+    if (intersects(this.playerSp, 6) || playerHole) {
       if (sp(this.playerSp, 'state') === s('move')) {
-        sendSprite(this.playerSp, s('tip'));
-        send('tip', propList(s('sp'), this.playerSp), 'upd', 0);
+        if (playerHole) sendSprite(this.playerSp, s('tip'), playerHole.h, playerHole.v);
+        else sendSprite(this.playerSp, s('tip'));
+        if (!botMatch()) {
+          const tipMsg = propList(s('sp'), this.playerSp);
+          if (playerHole) {
+            tipMsg.addProp(s('h'), playerHole.h);
+            tipMsg.addProp(s('v'), playerHole.v);
+          }
+          send('tip', tipMsg, 'upd', 0);
+        }
+      }
+    }
+    // In a bot match there is no opponent client to report its own fall into the
+    // pit, so detect it locally and tip the bot (sprite 20) the same way.
+    const botHole = botMatch() ? floorHoleAt(this.opponentSp) : null;
+    if (botMatch() && (intersects(this.opponentSp, 6) || botHole)) {
+      if (sp(this.opponentSp, 'state') === s('move')) {
+        if (botHole) sendSprite(this.opponentSp, s('tip'), botHole.h, botHole.v);
+        else sendSprite(this.opponentSp, s('tip'));
       }
     }
   }
@@ -276,22 +406,16 @@ export class MainFramescript {
     void f1;
     void f2;
     const w = world();
-    const sign = member('skylt' + txt);
     let t1 = w.texture('Rough');
     if (t1 === undefined) {
-      t1 = w.newTexture('Rough', s('fromCastMember'), sign);
+      t1 = w.newTexture('Rough', s('fromCastMember'), member('skylt' + txt));
     }
-    this.pt = point(sign.width, sign.height);
+    this.pt = point(member('skylt' + txt).width, member('skylt' + txt).height);
     t1.quality = s('high');
     t1.renderFormat = s('rgba8888');
-    const countdown = ['3', '2', '1', 'rage'].includes(txt);
-    const center = point(374, 200);
-    const loc = countdown ? center : sub(center, div(this.pt, 2)) as LPoint;
-    camera1().addOverlay(t1, loc, 0);
-    const signOverlay = overlay('Rough');
-    if (countdown) signOverlay.regPoint = point(sign.width / 2, sign.height / 2);
-    signOverlay.blend = 100;
-    signOverlay.scale = 0.001;
+    camera1().addOverlay(t1, sub(point(374, 200), div(this.pt, 2)) as LPoint, 0);
+    overlay('Rough').blend = 100;
+    overlay('Rough').scale = 0.001;
     return undefined;
   }
 
@@ -357,11 +481,13 @@ export class MainFramescript {
   private growOverlay(t: number) {
     overlay('rough').blend = t / 10.0;
     overlay('rough').rotation = t * 0.36;
+    overlay('rough').loc = sub(point(374, 200), div(mul(div(this.pt, 2), t), 1000.0)) as LPoint;
     overlay('rough').scale = t / 1000.0;
   }
 
   /** The "!" message: the player's robot's position, keys and damage. */
   private sendPosition(keymap: string) {
+    if (botMatch()) return;
     const ps = this.playerSp;
     send(
       '!',
@@ -375,8 +501,10 @@ export class MainFramescript {
   }
 
   prepareFrame() {
-    if (arenaFixes.awayLoss) this.checkAway();
-    mu().checkNetMessages(20);
+    if (!botMatch()) {
+      if (arenaFixes.awayLoss) this.checkAway();
+      mu().checkNetMessages(20);
+    }
     this.pCounter = add(this.pCounter, 1);
     this.checkTempo();
     // arenaFixes.batteryTie: both robots' bits set, however often either was counted.
@@ -397,18 +525,22 @@ export class MainFramescript {
       G.gLastReceivedTime = this.pSeconds;
     } else if (st === s('sendready')) {
       const ps = this.playerSp;
-      send(
-        'ready',
-        propList(
-          s('x'), sp(ps, 'x'), s('y'), sp(ps, 'y'), s('dx'), sp(ps, 'dx'), s('dy'), sp(ps, 'dy'), s('angle'), sp(ps, 'angle'), s('speed'), sp(ps, 'speed'),
-          s('keymap'), this.getKeyMap(), s('ip'), G.gMyIP,
-        ),
-        'udp',
-        G.gUseUDP,
-      );
+      if (botMatch()) {
+        G.gOpponentReady = 1;
+      } else {
+        send(
+          'ready',
+          propList(
+            s('x'), sp(ps, 'x'), s('y'), sp(ps, 'y'), s('dx'), sp(ps, 'dx'), s('dy'), sp(ps, 'dy'), s('angle'), sp(ps, 'angle'), s('speed'), sp(ps, 'speed'),
+            s('keymap'), this.getKeyMap(), s('ip'), G.gMyIP,
+          ),
+          'udp',
+          G.gUseUDP,
+        );
+      }
       this.state = s('waitOpponent');
     } else if (st === s('waitOpponent')) {
-      if (n(G.gOpponentReady)) {
+      if (botMatch() || n(G.gOpponentReady)) {
         this.state = s('ping');
       } else {
         if (this.pSend === 0) {
@@ -427,7 +559,7 @@ export class MainFramescript {
     } else if (st === s('ping')) {
       G.gRev = undefined;
       G.gTimeDiff = undefined;
-      this.ping();
+      if (!botMatch()) this.ping();
       this.pstartTime = the.milliSeconds;
       this.state = s('three');
     } else if (st === s('three')) {
@@ -501,7 +633,7 @@ export class MainFramescript {
       this.checkKeys();
       this.checkCollision();
       this.hideOverlay();
-      this.ping();
+      if (!botMatch()) this.ping();
       sound(1).setPlayList([]);
       sound(1).queue({ member: member('ambient sound') as SoundMember, loopCount: 9999 });
       sound(1).play();
@@ -513,11 +645,13 @@ export class MainFramescript {
       this.state = s('idle');
       this.pCounter = 1;
     } else if (st === s('idle')) {
+      if (G.gCustomMap) updateSpikeTrap();
+      if (botMatch()) updateLobbyBot();
       this.checkKeys();
       this.checkCollision();
-      this.CheckPing();
+      if (!botMatch()) this.CheckPing();
       if (mod(this.pCounter, 15) === 0) {
-        this.sendPosition(this.getKeyMap());
+        if (!botMatch()) this.sendPosition(this.getKeyMap());
         this.updateBattery();
       }
     } else if (st === s('showResult')) {
@@ -558,24 +692,43 @@ export class MainFramescript {
       overlay('rough').scale = this.overlaySize;
     } else if (st === s('doneScale')) {
       this.pstartTime = the.milliSeconds;
-      this.state = s('sendResult');
-      // The port's fix (arenaFixes.bothReport): the loser reports too, for the server
-      // to count only results both players agree on.
-      if (G.gMatchResult === s('lost') && !arenaFixes.bothReport) {
-        this.state = s('done');
-        put('lost, dont send');
+      if (botMatch()) {
+        this.endBotRound();
+      } else {
+        this.state = s('sendResult');
+        // The port's fix (arenaFixes.bothReport): the loser reports too, for the server
+        // to count only results both players agree on.
+        if (G.gMatchResult === s('lost') && !arenaFixes.bothReport) {
+          this.state = s('done');
+          put('lost, dont send');
+        }
+        if (!rankatspel()) {
+          this.state = s('done');
+          put('not ranked, dont send');
+        }
+        if (this.pPongCount > 150) {
+          this.state = s('done');
+          put('pong is too high, dont send');
+        }
       }
-      // Unranked robots of one preset report too, for their records (movies/presets.ts).
-      if (!rankatspel() && !presetMatch()) {
-        this.state = s('done');
-        put('not ranked, dont send');
+    } else if (st === s('botClaim')) {
+      const r = RobotWarsReceive(this.pnetId!);
+      if (r !== s('waiting')) {
+        // Ranked bots' stats moved on the server; mirror them into the lobby cache.
+        if (r instanceof LPropList && G.gBotKey) {
+          const bs = r.getaProp(sym('botscore'));
+          if (bs !== undefined) {
+            updateLobbyBotStats(
+              String(G.gBotKey),
+              Number(bs) || 0,
+              Number(r.getaProp(sym('botwins'))) || 0,
+              Number(r.getaProp(sym('botlosses'))) || 0,
+              Number(r.getaProp(sym('botdraws'))) || 0,
+            );
+          }
+        }
+        this.state = s('gameover');
       }
-      if (this.pPongCount > 150) {
-        this.state = s('done');
-        put('pong is too high, dont send');
-      }
-      // A round not reported leaves no winner for the next one (port fix; sendResult clears it).
-      if (this.state === s('done')) G.gWinnerID = undefined;
     } else if (st === s('sendResult')) {
       const infoList = new LPropList();
       if (G.gWinnerID === undefined) {
@@ -608,22 +761,18 @@ export class MainFramescript {
         this.state = s('done');
       }
     } else if (st === s('done')) {
-      if (n(G.gWonGames) >= 3 || n(G.gLostGames) >= 3 || G.gMatchResult === s('walkover') || this.norevenge === 1) {
+      if (botMatch()) {
+        this.endBotRound();
+      } else if (n(G.gWonGames) >= 3 || n(G.gLostGames) >= 3 || G.gMatchResult === s('walkover') || this.norevenge === 1) {
         this.state = s('gameover');
       } else {
-        sprite(206).locV = sprite(206).locV - 100;
-        sprite(207).locV = sprite(207).locV - 100;
-        sprite(208).locV = sprite(208).locV - 100;
-        sprite(209).locV = sprite(209).locV - 100;
-        sprite(214).locV = sprite(214).locV + 100;
-        sprite(215).locV = sprite(215).locV + 100;
-        this.state = s('wait');
+        this.showRoundButtons();
       }
     } else if (st === s('wait')) {
       if (this.norevenge === 1) {
         this.goLobby();
       }
-      this.CheckPing();
+      if (!botMatch()) this.CheckPing();
       this.checkCollision();
     } else if (st === s('waitforpong')) {
       this.pPongCount = this.pPongCount + 1;
@@ -812,7 +961,9 @@ export class MainFramescript {
       this.makeWinner(s('nosmoke'));
       G.gMatchResult = s('walkover');
     } else if (eq(subject, 'tip')) {
-      sendSprite(this.opponentSp, s('tip'));
+      const holeH = pget(content, 'h');
+      if (voidp(holeH)) sendSprite(this.opponentSp, s('tip'));
+      else sendSprite(this.opponentSp, s('tip'), holeH, pget(content, 'v'));
     } else if (eq(subject, 'speaker1') || eq(subject, 'speaker2')) {
       playsound(lingoString(subject), 255);
     } else if (eq(subject, 'norevenge')) {
@@ -860,6 +1011,10 @@ export class MainFramescript {
 
   exitFrame() {
     if (this.state === s('gameover')) {
+      if (botMatch()) {
+        clearLobbyBot();
+        endLobbyBotMatch();
+      }
       sendAllSprites(s('usedoktor'));
       pset(pget(G.gUserData, 'propertyList'), 'saveMap', 0);
       (G.gGameGlobals as LPropList).setaProp(s('reload'), 1);

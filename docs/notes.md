@@ -47,8 +47,6 @@ form B, `ircip1`/`ircports` from `main.ini`). Lines it sends end in LF CR.
 
 - Registration: `PASS `, `NICK _R<rank><name><ipcode>`, `USER Shockplay 0 * <name>`.
   `<ipcode>` is the last four characters of every nick and drives everything below.
-  `<rank>` is the ranking digit (0-5); the port's unranked robots have their preset's
-  letter there instead (a-f, `server/presets.mjs`), which the server checks.
 - It reads its own address from the last `@host` of `001` (unused afterwards), the online
   count from word 7 of `265` (also sent after `LUSERS`), and shows the lobby after `376`.
 - Rooms are `#rw<n><room>` (`#rw1e`, `#rw11`...). The room list is polled with

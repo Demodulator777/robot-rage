@@ -396,55 +396,6 @@ const CHECKS = [
     ],
   },
   {
-    // Unranked robots (gameFixes.presets, movies/presets.ts): NEW ROBOT asks ranked or
-    // unranked; UNRANKED shows the presets, a preset the name panel saying which; the robot
-    // is created with it (the server's start: 10 000 credits), its row
-    // says UNRANKED, the garage has the parts, and the lobby's nick carries the preset's letter.
-    name: 'login-unranked-robot',
-    url: '/game.html',
-    setup: async () => {
-      await ensureAccount('sandbox@home.lan', 'rage2005', 'Sandbase');
-      await deleteRobotNamed('sandbox@home.lan', 'rage2005', 'Sandy');
-    },
-    teardown: () => deleteRobotNamed('sandbox@home.lan', 'rage2005', 'Sandy'),
-    steps: [
-      ['expect', 'login movie running', `p.movie.name === 'login013_'`, 15000],
-      ['wait', 500],
-      ['click', 310, 148],
-      ['click', 400, 222],
-      ['type', 'sandbox@home.lan'],
-      ['click', 400, 260],
-      ['type', 'rage2005'],
-      ['click', 475, 309],
-      ['expect', 'robot list loaded', `p.member('robotname1').text === 'Sandbase'`, 15000],
-      ['click', 207, 411],
-      ['expect', 'NEW ROBOT asks what kind of robot, the name panel stays away', `p.sprites.some((s) => s.visible && s.member?.text === 'What kind of robot?') && p.sprite(24).locV < 0`, 2000],
-      ['wait', 300],
-      ['shot', 'login-create-kind'],
-      ['click', 362, 177],
-      ['expect', 'UNRANKED shows the six presets', `['250 CREDITS', '500 CREDITS', '1K CREDITS', '2.5K CREDITS', '5K CREDITS', '10K CREDITS'].every((t) => p.sprites.some((s) => s.visible && s.member?.text === t))`, 2000],
-      ['click', 362, 239],
-      ['expect', 'a preset opens the name panel, saying which robot it will be', `p.sprite(24).locV >= 0 && p.sprites.some((s) => s.visible && (s.member?.text ?? '').startsWith('Unranked robot') && s.member.text.endsWith('10,000 credits'))`, 2000],
-      ['type', 'sandy'],
-      ['click', 360, 273],
-      ['expect', 'created: its row says UNRANKED with its preset', `p.member('robotname2').text.toLowerCase() === 'sandy' && p.sprites.some((s) => s.visible && s.member?.text === 'UNRANKED \u00b7 10K')`, 15000],
-      ['expect', 'the box closed', `!p.sprites.some((s) => s.visible && s.member?.text === 'What kind of robot?') && p.sprite(24).locV < 0`, 1000],
-      // A ranked robot's box is the original's: RANKED goes straight to the name panel, and CANCEL closes it.
-      ['click', 207, 411],
-      ['click', 242, 177],
-      ['expect', 'RANKED opens the original name panel, with no preset line', `p.sprite(24).locV >= 0 && !p.sprites.some((s) => s.visible && /Unranked robot/.test(s.member?.text ?? ''))`, 2000],
-      ['click', 241, 273],
-      ['expect', 'CANCEL closes it', `p.sprite(24).locV < 0`, 1000],
-      ['click', 300, 262],
-      ['click', 480, 375],
-      ['expect', 'garage loaded', `p.movie.name === 'factory0604' && p.frameLabel === 'build'`, 25000],
-      ['expect', 'the robot has its preset: 10 000 credits', `(() => { const pl = p.globals.gUserData.getaProp('propertyList'); return pl.getaProp('money') === 10000 && String(p.globals.gUserData.getaProp('preset')) === '10k'; })()`, 2000],
-      ['click', 730, 474],
-      ['expect', 'in the lobby, its nick carries the preset letter for the ranking digit', `p.movie.name === 'lobby060_' && String(p.globals.gIRC?.pIRCUserID ?? '').startsWith('_Rf')`, 40000],
-      ['expect', 'and the server took the nick', `p.frame >= 10`, 20000],
-    ],
-  },
-  {
     // An email address wider than the login screen's box (#59): the box scrolls it by
     // cutting its front off the field's text, which logging in used to read.
     name: 'login-long-email',
@@ -535,10 +486,7 @@ const CHECKS = [
       ['expect', 'logged in', `p.member('robotname1').text === 'Crusher'`, 15000],
       ['expect', 'the keyboard closes with the fields', `document.activeElement !== p.el.querySelector('input')`, 2000],
       ['tapAt', `(() => { const s = p.sprites.find((s) => s.scriptInstanceList.some((b) => b.constructor.name === 'Newbtn')); const b = s.bounds; return [(b.left + b.right) / 2, (b.top + b.bottom) / 2]; })()`],
-      // NEW asks first what kind of robot (gameFixes.presets): RANKED opens the name panel.
-      ['expect', 'NEW opens the create box', `p.sprites.some((s) => s.visible && s.member?.text === 'What kind of robot?')`, 2000],
-      ['tap', 242, 177],
-      ['expect', "RANKED's script gives the robot name field the focus on the release: the keyboard opens", `p.keyboardFocusSprite === 25 && document.activeElement === p.el.querySelector('input') && document.activeElement.type === 'text'`, 2000],
+      ['expect', "NEW's script gives the robot name field the focus on the release: the keyboard opens", `p.keyboardFocusSprite === 25 && document.activeElement === p.el.querySelector('input') && document.activeElement.type === 'text'`, 2000],
       ['insert', 'Tapper'],
       ['expect', 'and types into it', `p.sprite(25).member.text === 'Tapper'`, 2000],
       ['eval', `(() => { for (let i = 0; i < 2; i++) { document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', keyCode: 8, bubbles: true, cancelable: true }));
@@ -1001,9 +949,7 @@ const CHECKS = [
       ['tap', 400, 200],
       ['expect', 'a tap on the game is no request for full screen (only the button is)', `!document.fullscreenElement && document.getElementById('fullscreen').classList.contains('up')`, 1000],
       ['expect', 'buttons for X (Land Mines) and C (Kamikaze Bomb), none for the plough', `(() => { const f = [...document.querySelectorAll('#touch-controls .fire')].map((b) => b.style.display === 'none' ? '' : b.textContent + ' ' + b.getAttribute('aria-label')); return f[0] === '' && f[1] === 'X Land Mines' && f[2] === 'C Kamikaze Bomb'; })()`, 2000],
-      ['expect', 'the controls above the control panel', `(() => { const top = p.top + 457 * p.scale; return [...document.querySelectorAll('#touch-controls > div:not(.zone)')].every((e) => e.style.display === 'none' || e.getBoundingClientRect().bottom <= top); })()`, 500],
-      ['expect', "the areas taking touches for them clear of the panel's buttons and the view's middle", `(() => { const top = p.top + 457 * p.scale, l = p.left, r = p.left + 800 * p.scale; return [...document.querySelectorAll('#touch-controls .zone')].every((e) => { const b = e.getBoundingClientRect(); return e.style.display === 'none' || ((b.bottom <= top || b.right <= l || b.left >= r) && (b.right <= innerWidth * 0.34 || b.left >= innerWidth * 0.66)); }); })()`, 500],
-      ['expect', 'and clear of the camera and full screen buttons', `(() => { const keep = ['#touch-controls .cam', '#fullscreen'].map((q) => document.querySelector(q).getBoundingClientRect()); return [...document.querySelectorAll('#touch-controls .zone')].every((e) => { const b = e.getBoundingClientRect(); return e.style.display === 'none' || keep.every((k) => b.right <= k.left || b.left >= k.right || b.bottom <= k.top || b.top >= k.bottom); }); })()`, 500],
+      ['expect', 'the controls above the control panel', `(() => { const top = p.top + 457 * p.scale; return [...document.querySelectorAll('#touch-controls > div')].every((e) => e.style.display === 'none' || e.getBoundingClientRect().bottom <= top); })()`, 500],
       ['eval', `(() => { window.__xy = [p.sprite(10).getProp('x'), p.sprite(10).getProp('y')]; window.__keys = new Set(); const f = p.virtualKey.bind(p); p.virtualKey = (k, d) => { if (d) window.__keys.add(k); return f(k, d); }; })()`],
       ['touch', [['#touch-controls .stick', 0.3, -0.3], ['#touch-controls .fire[data-key=KeyC]']], 1500],
       ['expect', 'stick up-right and C at once: forward, right and fire pressed', `['ArrowUp', 'ArrowRight', 'KeyC'].every((k) => window.__keys.has(k)) && !window.__keys.has('ArrowLeft') && !window.__keys.has('ArrowDown')`, 500],
@@ -1011,35 +957,6 @@ const CHECKS = [
       ['expect', 'every key let go', `p.keysDown.size === 0 && p.charsDown.size === 0`, 1000],
       ['touch', [['#touch-controls .cam']], 100],
       ['expect', 'the camera button steps to view 2', `String(p.globals.pNowCam) === '2'`, 1000],
-      // Sound suspended (as a phone starts it, until a touch is lifted) comes on with a touch on the controls alone: they keep
-      // their touches from bubbling, so the unlock listens on the way down (director/audio.ts).
-      ['eval', `(async () => { const a = await import('/src/director/audio.ts'); const ac = [3, 4, 5, 6, 7, 8, 1, 2].map((n) => a.sound(n).gain?.context).find(Boolean); window.__ac = ac; await ac.suspend(); return ac.state; })()`],
-      ['touch', [['#touch-controls .stick', 0, -0.3]], 300],
-      ['expect', 'suspended sound resumes on a touch on the controls alone', `window.__ac.state === 'running'`, 2000],
-      // A thumb landing off the stick, right of it, then moved up: it steers from the stick's middle (forward and right), the stick staying put.
-      ['eval', `(() => { window.__keys.clear(); window.__home = document.querySelector('#touch-controls .stick').style.cssText; window.__xy = [p.sprite(10).getProp('x'), p.sprite(10).getProp('y')]; })()`],
-      ['touchdrag', '#touch-controls .stick', [0.8, 0], [0.8, -0.35], 1500],
-      ['expect', 'a touch right of the stick moved up steers right, then forward and right, from its middle', `['ArrowUp', 'ArrowRight'].every((k) => window.__keys.has(k)) && !['ArrowLeft', 'ArrowDown'].some((k) => window.__keys.has(k)) && Math.hypot(p.sprite(10).getProp('x') - window.__xy[0], p.sprite(10).getProp('y') - window.__xy[1]) > 50`, 500],
-      ['expect', 'the stick stayed put, every key let go', `document.querySelector('#touch-controls .stick').style.cssText === window.__home && p.keysDown.size === 0`, 1000],
-      // A touch in the corner where the plough's (passive) Z would be fires the nearest weapon.
-      ['eval', `window.__keys.clear()`],
-      ['touch', [['#touch-controls .fire[data-key=KeyX]', 1.1, -0.2]], 300],
-      ['expect', "a touch in the missing Z's corner fires the nearest weapon, X, alone", `window.__keys.has('KeyX') && !window.__keys.has('KeyC')`, 500],
-      ['expect', 'and lets go', `p.keysDown.size === 0`, 1000],
-      // Two fingers beside the fire buttons, one off X's left, one over C: each holds its own.
-      ['eval', `window.__keys.clear()`],
-      ['touch', [['#touch-controls .fire[data-key=KeyX]', -0.6, 0], ['#touch-controls .fire[data-key=KeyC]', 0, -0.7]], 300],
-      ['expect', 'two fingers beside X and C fire both, and let go', `window.__keys.has('KeyX') && window.__keys.has('KeyC') && p.keysDown.size === 0`, 1000],
-      // The panel art beside the stage, under the stick, takes a thumb for it too: below its middle, it drives back.
-      ['eval', `window.__keys.clear()`],
-      ['touchdrag', '#touch-controls .zone:nth-child(2)', [0, 0], [0, -0.3], 600],
-      ['expect', 'a touch on the panel art under the stick drives back', `window.__keys.has('ArrowDown') && !window.__keys.has('ArrowUp') && p.keysDown.size === 0`, 1000],
-      // A fire button held when the page loses focus (its lifting never seen) takes the next touch.
-      ['eval', `(() => { window.__keys.clear(); const x = document.querySelector('#touch-controls .fire[data-key=KeyX]'), r = x.getBoundingClientRect(); x.setPointerCapture = () => {};
-        const e = (t, id) => new PointerEvent(t, { pointerId: id, pointerType: 'touch', clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true });
-        x.dispatchEvent(e('pointerdown', 81)); window.dispatchEvent(new Event('blur')); const after = p.keysDown.size; window.__keys.clear();
-        x.dispatchEvent(e('pointerdown', 82)); window.__refire = [after, window.__keys.has('KeyX')]; x.dispatchEvent(e('pointerup', 82)); delete x.setPointerCapture; })()`],
-      ['expect', 'a fire button held through the page losing focus is let go, and fires again on the next touch', `window.__refire[0] === 0 && window.__refire[1] === true && p.keysDown.size === 0`, 500],
     ],
   },
   {
@@ -1051,7 +968,7 @@ const CHECKS = [
     steps: [
       ['expect', 'robot ready', `String(p.sprite(10).getProp('state')) === '#move'`, 20000],
       ['expect', 'the controls up, nothing over the stage', `document.getElementById('touch-controls').classList.contains('up') && !document.getElementById('rotate')`, 2000],
-      ['expect', 'the stick and fire buttons (and the areas taking touches for them) under the stage, the camera button above it', `(() => { const bottom = p.top + 600 * p.scale; return [...document.querySelectorAll('#touch-controls .stick, #touch-controls .fire, #touch-controls .zone')].every((e) => e.style.display === 'none' || e.getBoundingClientRect().top >= bottom) && document.querySelector('#touch-controls .cam').getBoundingClientRect().bottom <= p.top; })()`, 500],
+      ['expect', 'the stick and fire buttons under the stage, the camera button above it', `(() => { const bottom = p.top + 600 * p.scale; return [...document.querySelectorAll('#touch-controls .stick, #touch-controls .fire')].every((e) => e.style.display === 'none' || e.getBoundingClientRect().top >= bottom) && document.querySelector('#touch-controls .cam').getBoundingClientRect().bottom <= p.top; })()`, 500],
       ['eval', `(() => { window.__xy = [p.sprite(10).getProp('x'), p.sprite(10).getProp('y')]; })()`],
       ['touch', [['#touch-controls .stick', 0, -0.3]], 1500],
       ['expect', 'the stick drives', `Math.hypot(p.sprite(10).getProp('x') - window.__xy[0], p.sprite(10).getProp('y') - window.__xy[1]) > 50`, 500],
@@ -1075,13 +992,13 @@ const CHECKS = [
         const info = new L.LPropList(); info.addProp(sym('action'), 'getrobotall'); info.addProp(sym('robotid'), 0);
         fs.netId = d.postNetText(L.lingoString(p.globals.gUrl) + 'main.asp', info); fs.pState = sym('waitmyData'); return 1; })()`],
       ['expect', "an error reply to the lobby's own getrobotall leaves it waiting, stats unchanged", `String(p.frameScript.pState) === '#waiting' && window.__L.lingoString(p.globals.gUserData.getaProp(sym('GameStats'))) === window.__stats`, 5000],
-      // docs/port-issues.md #97 (gameFixes.roomCount): LIST replies of 3 players in Sweden East and 2 in Elite (room 5) read
-      // 5 on the country list; the original halved the 3 for a player behind a router (every port player) and left Elite out: 2.
+      // docs/port-issues.md #97 (gameFixes.roomCount): a LIST reply of 3 players in Sweden East reads 3 on the country
+      // list; the original's halving for a player behind a router (every port player) read 2.
       ['eval', `(async () => { const d = await import('/src/director/index.ts'); const { gameFixes } = await import('/src/movies/fixes.ts');
-        const list = () => { p.globals.gIRC.pRoomList = new window.__L.LPropList(); p.globals.gIRC.IRCParcer(':irc 322 x #rw11e 3 :'); p.globals.gIRC.IRCParcer(':irc 322 x #rw115 2 :'); p.globals.gIRC.IRCParcer(':irc 323 x :End of /LIST'); return d.member('GroupCount11').text; };
+        const list = () => { p.globals.gIRC.pRoomList = new window.__L.LPropList(); p.globals.gIRC.IRCParcer(':irc 322 x #rw11e 3 :'); p.globals.gIRC.IRCParcer(':irc 323 x :End of /LIST'); return d.member('GroupCount11').text; };
         const fixed = list(); gameFixes.roomCount = false; const original = list(); gameFixes.roomCount = true; list();
         window.__counts = [fixed, original, String(p.globals.gIRC.ipcode)]; return 1; })()`],
-      ['expect', 'rooms of 3 and 2 (Elite) count 5 on the country list (2 with ?quirks=roomcount), the player behind a router', `window.__counts[0] === '5' && window.__counts[1] === '2' && window.__counts[2] !== '0000'`],
+      ['expect', 'a room of 3 counts 3 on the country list (2 with ?quirks=roomcount), the player behind a router', `window.__counts[0] === '3' && window.__counts[1] === '2' && window.__counts[2] !== '0000'`],
       // With the original's empty PASS (?quirks=ircauth) the server refuses the nick; the lobby tries again.
       ['tab', 'nopass', '/lobby-dev.html?email=regress@home.lan&password=rage2005&robot=Regress&quirks=ircauth'],
       ['expect', 'with ?quirks=ircauth the nick is refused (Session required)', `p.movie.name === 'lobby060_' && /Session required/.test(p.globals.gIRC?.pLog ?? '')`, 20000],
@@ -1105,11 +1022,6 @@ const CHECKS = [
         b.mouseDown(); b.mouseUp(); window.__s45 = [p.sprite(45).member?.name ?? '', p.drawOrder().some((s) => s.spriteNum === 45)]; })()`],
       ['expect', 'between frames the button image is on empty sprite 45, which is not drawn', `window.__s45[0] !== '' && window.__s45[1] === false`],
       ['expect', 'and the click takes you to South', `String(p.globals.gRoom.pRoom) === 'rw11s'`, 5000],
-      // docs/port-issues.md #97 (gameFixes.roomCount): a LIST reply of 3 players in West reads 3 on its room button (2 with ?quirks=roomcount).
-      ['eval', `(async () => { const d = await import('/src/director/index.ts'); const L = await import('/src/lingo/index.ts'); const { gameFixes } = await import('/src/movies/fixes.ts');
-        const list = () => { p.globals.gIRC.pRoomList = new L.LPropList(); p.globals.gIRC.IRCParcer(':irc 322 x #rw11w 3 :'); p.globals.gIRC.IRCParcer(':irc 323 x :End of /LIST'); return d.member('GroupCount_w').text; };
-        const fixed = list(); gameFixes.roomCount = false; const original = list(); gameFixes.roomCount = true; list(); window.__counts = [fixed, original]; return 1; })()`],
-      ['expect', 'a room of 3 counts 3 on its room button (2 with ?quirks=roomcount)', `window.__counts[0] === '3' && window.__counts[1] === '2'`],
     ],
   },
   {
@@ -1195,9 +1107,137 @@ const CHECKS = [
       ['expect', "clicking the challenge opens the challenger's card", CARD_OF('Fresh'), 12000],
       ['click', 560, 435],
       ['expect', 'CHALLENGE accepts it', `p.frameLabel === 'ChallengeWait' || p.movie.name === 'arena104'`, 5000],
-      ['expect', 'after the swap Regress plays as player 2, against the empty robot', `p.movie.name === 'arena104' && String(p.frameScript?.state) === '#idle' && p.globals.gPlayerNumber === 2 && String(p.sprite(20).getProp('state')) === '#move'`, 60000],
+      ['expect', 'after the swap Regress plays as player 2, against the empty robot', `p.movie.name === 'arena104' && String(p.frameScript?.state) === '#idle' && p.globals.gPlayerNumber === 2 && String(p.sprite(20).getProp('state')) === '#move' && p.sprite(15).member.name === 'map-wall-1'`, 60000],
+      ['eval', `(() => { const b = p.sprite(20).scriptInstanceList.find((b) => b.InitRobot); window.__trapPansar = b.damageStatus.prop('pansar'); Object.assign(b, { x: -1120, y: 400, dx: 0, dy: 0, speed: 0 }); return 0; })()`],
+      ['expect', 'the spike trap also damages player 2', `(() => { const b = p.sprite(20).scriptInstanceList.find((b) => b.InitRobot); return b.damageStatus.prop('pansar') < window.__trapPansar; })()`, 6000],
       ['use', 'fresh'],
-      ['expect', 'and Fresh as player 1', `p.movie.name === 'arena104' && String(p.frameScript?.state) === '#idle' && p.globals.gPlayerNumber === 1`, 20000],
+      ['expect', 'and Fresh as player 1, with the transferred map collision', `p.movie.name === 'arena104' && String(p.frameScript?.state) === '#idle' && p.globals.gPlayerNumber === 1 && p.sprite(15).member.name === 'map-wall-1'`, 20000],
+      ['eval', `(() => { const b = p.sprite(10).scriptInstanceList.find((b) => b.InitRobot); window.__trapPansar = b.damageStatus.prop('pansar'); Object.assign(b, { x: -1120, y: 400, dx: 0, dy: 0, speed: 0 }); return 0; })()`],
+      ['expect', 'the custom map spike trap damages a player in a PvP match', `(() => { const b = p.sprite(10).scriptInstanceList.find((b) => b.InitRobot); return b.damageStatus.prop('pansar') < window.__trapPansar; })()`, 6000],
+    ],
+  },
+  {
+    // A local lobby robot: the room list injects practice robots, a card opens without
+    // P2P, and challenging one starts a custom-map match against the house-bot AI. A
+    // bot has no peer to report to, so its death is detected locally; the rounds pay
+    // credits only, and the match ends without changing ranking scores or GameStats.
+    name: 'lobby-bot-match',
+    url: '/lobby-dev.html?email=regress@home.lan&password=rage2005&robot=Regress&trace',
+    setup: ensureRegressAccount,
+    slow: true,
+    steps: [
+      ['expect', 'Regress reached the lobby', `p.movie.name === 'lobby060_' && p.frame >= 10`, 30000],
+      ['eval', `(() => { const g = p.globals; const sid = String(g.gLobby.getaProp(sym('session'))); const rid = String(g.gUserData.getaProp(sym('robotid')));
+        const post = async (fields) => (await (await fetch('/api/main.asp', { method: 'POST', body: new URLSearchParams(fields) })).text());
+        const pick = (t, k) => { const i = t.indexOf('#' + k + ': '); return i < 0 ? '' : t.slice(i + k.length + 3).split(/[,\\]} ]/)[0]; };
+        window.__readBotStats = async () => { const card = await post({ action: 'getrobotall', robotid: rid });
+          const own = await post({ action: 'getrobot', sessionid: sid, robotid: rid });
+          return { rank: ['score', 'Win', 'lose', 'draw'].map((k) => pick(card, k)), money: Number(pick(own, 'money')) }; };
+      })()`],
+      ['eval', `(async () => { window.__botBefore = await window.__readBotStats(); return 1; })()`],
+      ['eval', `(() => { window.__clientBefore = Number(p.globals.gUserData.getaProp(sym('propertyList')).getaProp(sym('money'))); return 1; })()`],
+      ['wait', 1500],
+      ['click', 50, 350],
+      ['wait', 2000],
+      ['click', 40, 107],
+      ['expect', 'the room lists a practice robot', `String(p.globals.gRoom.pRoom) === 'rw11e' && /(^|\\r)Dagger Bot\\t/.test(p.member('rvtext').text)`, 10000],
+      ['clickAt', LINE_OF('Dagger Bot')],
+      ['expect', 'the bot card opens locally, with no address or P2P lookup', CARD_OF('Dagger Bot') + ` && p.globals.gRobotData.getaProp(sym('bot')) === 1`, 15000],
+      ['click', 560, 435],
+      ['expect', 'challenging it enters the arena on a custom map', `p.movie.name === 'arena104' && p.globals.gBotMatch === 1 && !!p.globals.gCustomMap && p.globals.gLobbyBot === 1`, 60000],
+      ['expect', 'the local bot is ready to drive', `String(p.frameScript?.state) === '#idle' && String(p.sprite(20).getProp('state')) === '#move'`, 30000],
+      ['eval', `(() => { const b = p.sprite(20).scriptInstanceList.find((b) => b.InitRobot); window.__botAt = [b.x, b.y]; })()`],
+      ['wait', 1500],
+      ['expect', 'the bot moves on the map', `(() => { const b = p.sprite(20).scriptInstanceList.find((b) => b.InitRobot); return Math.hypot(b.x - window.__botAt[0], b.y - window.__botAt[1]) > 5; })()`, 5000],
+      ['eval', `p.sendSprite(20, 'damage', 9999)`],
+      ['expect', 'killing the bot wins round one', `p.globals.gWonGames === 1 && p.globals.gLostGames === 0`, 5000],
+      ['expect', 'a bot round ends with PLAY AGAIN and NO REVENGE', `String(p.frameScript?.state) === '#wait' && p.sprite(208).visible && p.sprite(206).visible`, 10000],
+      ['clickAt', `(() => { const b = p.sprite(208).bounds; return [(b.left + b.right) / 2, (b.top + b.bottom) / 2]; })()`],
+      ['expect', 'PLAY AGAIN starts the next bot round', `String(p.frameScript?.state) === '#idle' && String(p.globals.gMatchResult) === '#nada' && String(p.sprite(10).getProp('state')) === '#move' && p.globals.gWonGames === 1 && p.globals.gLostGames === 0`, 40000],
+      ['eval', `p.sendSprite(10, 'damage', 9999)`],
+      ['expect', 'the bot can win a round too', `p.globals.gWonGames === 1 && p.globals.gLostGames === 1`, 5000],
+      ['expect', 'the lost round also offers PLAY AGAIN', `String(p.frameScript?.state) === '#wait' && p.sprite(208).visible`, 10000],
+      ['clickAt', `(() => { const b = p.sprite(208).bounds; return [(b.left + b.right) / 2, (b.top + b.bottom) / 2]; })()`],
+      ['expect', 'and the match continues', `String(p.frameScript?.state) === '#idle' && String(p.globals.gMatchResult) === '#nada' && String(p.sprite(10).getProp('state')) === '#move' && p.globals.gWonGames === 1 && p.globals.gLostGames === 1`, 40000],
+      ['eval', `p.sendSprite(20, 'damage', 9999)`],
+      ['expect', 'round three goes to the player', `p.globals.gWonGames === 2`, 5000],
+      ['expect', 'PLAY AGAIN is offered after round three too', `String(p.frameScript?.state) === '#wait' && p.sprite(208).visible`, 10000],
+      ['clickAt', `(() => { const b = p.sprite(208).bounds; return [(b.left + b.right) / 2, (b.top + b.bottom) / 2]; })()`],
+      ['expect', 'the fourth round starts', `String(p.frameScript?.state) === '#idle' && String(p.globals.gMatchResult) === '#nada' && String(p.sprite(10).getProp('state')) === '#move' && p.globals.gWonGames === 2 && p.globals.gLostGames === 1`, 40000],
+      ['eval', `p.sendSprite(20, 'damage', 9999)`],
+      ['expect', 'the third win ends the bot match', `p.globals.gWonGames === 3`, 5000],
+      ['expect', 'the match is cleaned up after its credit claim', `p.globals.gBotMatch === 0`, 15000],
+      ['expect', 'the client shows all 30 credits', `Number(p.globals.gUserData.getaProp(sym('propertyList')).getaProp(sym('money'))) >= window.__clientBefore + 30`, 10000],
+      ['expect', 'credits are paid, with no score or GameStats change', `(async () => { const r = await window.__readBotStats();
+        return r.rank.join() === window.__botBefore.rank.join() && r.money >= window.__botBefore.money + 30; })()`, 10000],
+    ],
+  },
+  {
+    // The NO REVENGE button after a bot round leaves the match early. The rounds already
+    // won are still paid (10 credits each), and leaving changes no ranking score or stats.
+    name: 'lobby-bot-leave',
+    url: '/lobby-dev.html?email=regress@home.lan&password=rage2005&robot=Regress&trace',
+    setup: ensureRegressAccount,
+    slow: true,
+    steps: [
+      ['expect', 'Regress reached the lobby', `p.movie.name === 'lobby060_' && p.frame >= 10`, 30000],
+      ['eval', `(() => { const g = p.globals; const sid = String(g.gLobby.getaProp(sym('session'))); const rid = String(g.gUserData.getaProp(sym('robotid')));
+        const post = async (fields) => (await (await fetch('/api/main.asp', { method: 'POST', body: new URLSearchParams(fields) })).text());
+        const pick = (t, k) => { const i = t.indexOf('#' + k + ': '); return i < 0 ? '' : t.slice(i + k.length + 3).split(/[,\\]} ]/)[0]; };
+        window.__readBotStats = async () => { const card = await post({ action: 'getrobotall', robotid: rid });
+          const own = await post({ action: 'getrobot', sessionid: sid, robotid: rid });
+          return { rank: ['score', 'Win', 'lose', 'draw'].map((k) => pick(card, k)), money: Number(pick(own, 'money')) }; };
+      })()`],
+      ['eval', `(async () => { window.__botBefore = await window.__readBotStats(); return 1; })()`],
+      ['eval', `(() => { window.__clientBefore = Number(p.globals.gUserData.getaProp(sym('propertyList')).getaProp(sym('money'))); return 1; })()`],
+      ['wait', 1500],
+      ['click', 50, 350],
+      ['wait', 2000],
+      ['click', 40, 107],
+      ['expect', 'the room lists a practice robot', `String(p.globals.gRoom.pRoom) === 'rw11e' && /(^|\\r)Dagger Bot\\t/.test(p.member('rvtext').text)`, 10000],
+      ['clickAt', LINE_OF('Dagger Bot')],
+      ['expect', 'the bot card opens locally', CARD_OF('Dagger Bot') + ` && p.globals.gRobotData.getaProp(sym('bot')) === 1`, 15000],
+      ['click', 560, 435],
+      ['expect', 'challenging it enters the arena', `p.movie.name === 'arena104' && p.globals.gBotMatch === 1`, 60000],
+      ['expect', 'the local bot is ready to drive', `String(p.frameScript?.state) === '#idle' && String(p.sprite(20).getProp('state')) === '#move'`, 30000],
+      ['eval', `p.sendSprite(20, 'damage', 9999)`],
+      ['expect', 'round one goes to the player', `p.globals.gWonGames === 1`, 5000],
+      ['expect', 'NO REVENGE is offered between bot rounds', `String(p.frameScript?.state) === '#wait' && p.sprite(206).visible`, 10000],
+      ['clickAt', `(() => { const b = p.sprite(206).bounds; return [(b.left + b.right) / 2, (b.top + b.bottom) / 2]; })()`],
+      ['expect', 'leaving ends the bot match', `p.globals.gBotMatch === 0`, 15000],
+      ['expect', 'and returns to the lobby', `p.movie.name === 'lobby060_' && p.frame >= 10`, 30000],
+      ['expect', 'the client sees the 10-credit payout', `Number(p.globals.gUserData.getaProp(sym('propertyList')).getaProp(sym('money'))) >= window.__clientBefore + 10`, 10000],
+      ['expect', 'the won round paid credits without changing rank or GameStats', `(async () => { const r = await window.__readBotStats();
+        return r.rank.join() === window.__botBefore.rank.join() && r.money >= window.__botBefore.money + 10; })()`, 10000],
+    ],
+  },
+  {
+    // Closing the page is not a #goLobby click. A won bot round is banked as it happens,
+    // so the next login still pays it even if the arena never reaches its save frame.
+    name: 'lobby-bot-page-exit',
+    url: '/lobby-dev.html?email=regress@home.lan&password=rage2005&robot=Regress&trace',
+    setup: ensureRegressAccount,
+    slow: true,
+    steps: [
+      ['expect', 'Regress reached the lobby', `p.movie.name === 'lobby060_' && p.frame >= 10`, 30000],
+      ['eval', `(() => { localStorage.setItem('bot-before', String(p.globals.gUserData.getaProp(sym('propertyList')).getaProp(sym('money')))); return 1; })()`],
+      ['wait', 1500],
+      ['click', 50, 350],
+      ['wait', 2000],
+      ['click', 40, 107],
+      ['expect', 'the room lists a practice robot', `String(p.globals.gRoom.pRoom) === 'rw11e' && /(^|\\r)Dagger Bot\\t/.test(p.member('rvtext').text)`, 10000],
+      ['clickAt', LINE_OF('Dagger Bot')],
+      ['expect', 'the bot card opens locally', CARD_OF('Dagger Bot') + ` && p.globals.gRobotData.getaProp(sym('bot')) === 1`, 15000],
+      ['click', 560, 435],
+      ['expect', 'challenging it enters the arena', `p.movie.name === 'arena104' && p.globals.gBotMatch === 1`, 60000],
+      ['expect', 'the local bot is ready to drive', `String(p.frameScript?.state) === '#idle' && String(p.sprite(20).getProp('state')) === '#move'`, 30000],
+      ['eval', `p.sendSprite(20, 'damage', 9999)`],
+      ['expect', 'round one goes to the player', `p.globals.gWonGames === 1`, 5000],
+      ['wait', 1500],
+      ['close'],
+      ['open', 'main', '/lobby-dev.html?email=regress@home.lan&password=rage2005&robot=Regress&trace'],
+      ['expect', 'the next login reaches the lobby with the robot loaded', `p.movie.name === 'lobby060_' && p.frame >= 10 && p.globals.gUserData?.getaProp(sym('propertyList'))`, 30000],
+      ['expect', 'the banked bot win is paid on the next login', `Number(p.globals.gUserData.getaProp(sym('propertyList')).getaProp(sym('money'))) >= Number(localStorage.getItem('bot-before')) + 10`, 10000],
     ],
   },
   {
@@ -1347,13 +1387,6 @@ async function ensureAccount(email, password, robot) {
   if (!new RegExp(`robotname: "${robot}"`).test(await mainAsp({ action: 'getmyrobots', sessionid: sid }))) await mainAsp({ action: 'createrobot', robotname: robot, sessionid: sid });
 }
 
-/** Deletes an account's robot by name, if it has one. */
-async function deleteRobotNamed(email, password, robot) {
-  const sid = JSON.parse(lingoField(await mainAsp({ action: 'loginmember', membername: email, password }), 'sid'));
-  const m = (await mainAsp({ action: 'getmyrobots', sessionid: sid })).match(new RegExp(`#robotid: (\\d+), #robotname: "${robot}"`, 'i'));
-  if (m) await mainAsp({ action: 'deleterobot', robotid: m[1], sessionid: sid });
-}
-
 async function ensureRegressAccount() {
   const email = 'regress@home.lan';
   let login = await mainAsp({ action: 'loginmember', membername: email, password: 'rage2005' });
@@ -1495,6 +1528,8 @@ async function flow(check) {
       const [kind, ...a] = step;
       if (kind === 'wait') await sleep(a[0]);
       else if (kind === 'tab') await openTab(a[0], a[1]);
+      else if (kind === 'open') await openTab(a[0], a[1]);
+      else if (kind === 'close') await page.close();
       else if (kind === 'use') {
         page = pages[a[0]];
         await page.bringToFront();
@@ -1557,23 +1592,6 @@ async function flow(check) {
           await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [...points] });
         }
         await sleep(a[1]);
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-        await cdp.detach();
-        await sleep(100);
-      } else if (kind === 'touchdrag') {
-        // ['touchdrag', selector, [dx, dy], [dx, dy], ms]: a finger down at one point and moved to
-        // the other (offsets from the element's centre in its widths, both read before), held, lifted.
-        const cdp = await ctx.newCDPSession(page);
-        const r = await page.$eval(a[0], (e) => e.getBoundingClientRect().toJSON());
-        const at = ([dx, dy]) => ({ x: r.left + r.width * (0.5 + dx), y: r.top + r.height * (0.5 + dy), id: 1, radiusX: 5, radiusY: 5, force: 1 });
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at(a[1])] });
-        await sleep(50);
-        for (let i = 1; i <= 5; i++) {
-          const t = i / 5;
-          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [at([a[1][0] + (a[2][0] - a[1][0]) * t, a[1][1] + (a[2][1] - a[1][1]) * t])] });
-          await sleep(16);
-        }
-        await sleep(a[3]);
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         await cdp.detach();
         await sleep(100);

@@ -35,57 +35,6 @@ export interface FontMetrics {
   descent: number;
 }
 
-/**
- * A glyph the game's fonts don't have, drawn as lines in the text's colour: the circled
- * cross (U+2297) that marks an unranked robot in the lobby's list (movies/presets.ts).
- * The fonts are Windows-1252, which has no such symbol; no original text contains it.
- */
-export const DRAWN_MARK = '\u2297';
-
-/** The drawn mark's size for a style: as tall as a capital (at least MARK_PIXELS), and its advance. */
-function markBox(style: TextStyle) {
-  const d = Math.max(MARK_PIXELS.length, Math.round(metrics(style).ascent * 0.8));
-  return { d, advance: d + 2 };
-}
-
-/** The mark at the stage's own resolution, pixel by pixel: lines that thin blur when drawn smooth. */
-const MARK_PIXELS = ['..#####..', '.#.....#.', '#.#...#.#', '#..#.#..#', '#...#...#', '#..#.#..#', '#.#...#.#', '.#.....#.', '..#####..'];
-
-/** The drawn mark at stage point (x, y), the run's top-left (its baseline is `ascent` below). */
-function drawMark(ctx: CanvasRenderingContext2D, style: TextStyle, x: number, y: number, color: string) {
-  const { d, advance } = markBox(style);
-  const k = deviceScale(ctx);
-  const base = y + metrics(style).ascent;
-  const c = ctx.getTransform().transformPoint(new DOMPoint(x + advance / 2, base - d / 2));
-  const r = (d / 2) * k;
-  // About one stage pixel, as thin as the pixel pattern's lines.
-  const w = Math.max(0.9, d * 0.11) * k;
-  ctx.save();
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  if (k >= 0.75 && k < 1.5) {
-    // Near 1:1, the pixel pattern, one device pixel per stage pixel (lines elsewhere, so a shrunk stage shrinks it too).
-    const n = MARK_PIXELS.length;
-    const p = 1;
-    const left = Math.round(c.x - (n * p) / 2);
-    const top = Math.round(c.y - (n * p) / 2);
-    ctx.fillStyle = color;
-    MARK_PIXELS.forEach((row, j) => [...row].forEach((ch, i) => ch === '#' && ctx.fillRect(left + i * p, top + j * p, p, p)));
-    ctx.restore();
-    return;
-  }
-  ctx.strokeStyle = color;
-  ctx.lineWidth = w;
-  ctx.beginPath();
-  ctx.arc(c.x, c.y, r - w / 2, 0, Math.PI * 2);
-  const e = (r - w / 2) * Math.SQRT1_2;
-  ctx.moveTo(c.x - e, c.y - e);
-  ctx.lineTo(c.x + e, c.y + e);
-  ctx.moveTo(c.x + e, c.y - e);
-  ctx.lineTo(c.x - e, c.y + e);
-  ctx.stroke();
-  ctx.restore();
-}
-
 /** Windows-1252, the encoding of the game's text and its glyph grids. */
 export function charCode(ch: string): number {
   const c = ch.charCodeAt(0);
@@ -402,12 +351,6 @@ export function positions(style: TextStyle, text: string, kern = false, hinted =
     let pen = 0;
     let prev = -1;
     for (const ch of text) {
-      if (ch === DRAWN_MARK) {
-        pen += markBox(style).advance;
-        out.push(pen);
-        prev = -1;
-        continue;
-      }
       const c = ch === '\t' ? -1 : charCode(ch);
       if (kern && prev >= 0 && c >= 0) {
         pen += s.kern(prev, c, style.size);
@@ -426,8 +369,7 @@ export function positions(style: TextStyle, text: string, kern = false, hinted =
       out.push(pen);
       continue;
     }
-    if (ch === DRAWN_MARK) pen += markBox(style).advance;
-    else if (f) pen += f.advance(ch, style.size);
+    if (f) pen += f.advance(ch, style.size);
     else {
       measureCtx.font = cssFont(style, style.size);
       pen += measureCtx.measureText(ch).width;
@@ -441,7 +383,7 @@ export function positions(style: TextStyle, text: string, kern = false, hinted =
 export function measure(style: TextStyle, text: string, kern = false, hinted = false): number {
   const s = systemFor(style);
   const f = embeddedFor(style);
-  if (s || f || text.includes(DRAWN_MARK)) {
+  if (s || f) {
     const p = positions(style, text, kern, hinted);
     return p[p.length - 1];
   }
@@ -515,19 +457,6 @@ function browserRun(style: TextStyle, text: string, pos: number[], k: number, co
  */
 export function drawRun(ctx: CanvasRenderingContext2D, style: TextStyle, text: string, x: number, y: number, color: string, antialias = true, kern = false, hinted = false) {
   if (!text) return;
-  if (text.includes(DRAWN_MARK)) {
-    // The text either side of each drawn mark as runs of their own, at their pen positions.
-    const pos = positions(style, text, kern, hinted);
-    const chars = [...text];
-    let start = 0;
-    for (let i = 0; i <= chars.length; i++) {
-      if (i < chars.length && chars[i] !== DRAWN_MARK) continue;
-      if (i > start) drawRun(ctx, style, chars.slice(start, i).join(''), x + pos[start], y, color, antialias, kern, hinted);
-      if (i < chars.length) drawMark(ctx, style, x + pos[i], y, color);
-      start = i + 1;
-    }
-    return;
-  }
   const s = systemFor(style);
   const f = s ? undefined : embeddedFor(style);
   if (f) {

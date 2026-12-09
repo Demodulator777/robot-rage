@@ -7,12 +7,14 @@ import { reportErrors } from './error-report';
 import { onTouchMode, placeBesideStage } from './mobile';
 import './movies';
 import { installSettings } from './settings-panel';
+import { installPaintshopUpload } from './paintshop-upload';
 
 const query = new URLSearchParams(location.search);
 await loadSystemFonts('/assets');
 const player = boot(document.getElementById('stage') as HTMLDivElement, '/assets');
 if (query.get('reporterrors') !== '0') reportErrors(player);
 installSettings(player);
+installPaintshopUpload();
 onTouchMode(() =>
   placeBesideStage(() => {
     const a = player.toPage(0, 0);

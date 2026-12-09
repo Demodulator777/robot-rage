@@ -16,4 +16,4 @@ export { registerCast, type CastScripts, type ScriptClass } from './registry';
 export { INK, remap } from './render';
 export { intersects } from './intersects';
 export { Sprite } from './sprite';
-export { DRAWN_MARK, measure, metrics, preloadStyle, loadSystemFonts, type TextStyle } from './fonts';
+export { measure, metrics, preloadStyle, loadSystemFonts, type TextStyle } from './fonts';

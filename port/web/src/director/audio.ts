@@ -12,13 +12,10 @@ function audio(): AudioContext {
     ctx = new AudioContext();
     master = ctx.createGain();
     master.connect(ctx.destination);
-    // Browsers start audio suspended until the player presses something. Heard on the
-    // way down (capture), as the arena's touch controls keep their touches from
-    // bubbling; and on a touch's lifting too, as a phone lets audio start only then.
-    const resume = () => {
-      if (ctx!.state !== 'running') void ctx!.resume();
-    };
-    for (const t of ['keydown', 'pointerdown', 'pointerup', 'touchend']) addEventListener(t, resume, { capture: true, passive: true });
+    // Browsers start audio suspended until the player presses something.
+    const resume = () => void ctx!.resume();
+    addEventListener('keydown', resume);
+    addEventListener('pointerdown', resume);
   }
   return ctx;
 }

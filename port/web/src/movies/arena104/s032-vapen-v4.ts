@@ -52,7 +52,10 @@ export class VapenV4 {
         this.robot2Sp = 10;
     }
     let suffix = '1';
-    if (rn === 2) {
+    if (rsp === 30) {
+      // The custom map's second house robot is robot 2's data on a robot3 group.
+      suffix = '3';
+    } else if (rn === 2) {
       suffix = '2';
     }
     this.weaponNumber = n;

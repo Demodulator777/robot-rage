@@ -113,20 +113,23 @@ export function text2image(im: DImage, txt: LValue) {
   // tmpImage.paletteRef = member("map palette")
   const pal = member('map palette');
   if (pal?.colors) tmpImage.palette = pal.colors;
-  let n = 0;
+  // Index the text directly (1-based in Lingo) instead of char(), which is O(n) per
+  // call and makes decoding a large map O(n^2).
+  const len = txt.length;
+  let n = 0; // 0-based cursor into txt
   let c = -1;
   let dcounter = -1;
   let x = 0;
   let y = 0;
-  while (y < h) {
-    n = n + 1;
-    const ch = char(txt, n);
+  while (y < h && n < len) {
+    const ch = txt.charAt(n);
+    n++;
     if (ch === '(') {
-      n = n + 1;
-      c = charToNum(char(txt, n)) - 42;
-      n = n + 1;
-      dcounter = charToNum(char(txt, n)) - 40;
-      for (let i = 1; i <= dcounter; i++) {
+      c = charToNum(txt.charAt(n)) - 42;
+      n++;
+      dcounter = charToNum(txt.charAt(n)) - 40;
+      n++;
+      for (let i = 1; i <= dcounter && y < h; i++) {
         tmpImage.setPixel(x, y, c);
         x = x + 1;
         if (x >= w) {

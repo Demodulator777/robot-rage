@@ -288,7 +288,7 @@ server.on("upgrade", (req, socket, head) => {
           send: (line) => ws.readyState === ws.OPEN && ws.send(line),
           close: () => ws.close(),
           clientAddress: address,
-          admit: (nick, pass) => handleMainAsp.ircRefused(robotNameOfNick(nick), pass, /^_r/i.test(nick ?? "") ? nick[2] : undefined),
+          admit: (nick, pass) => handleMainAsp.ircRefused(robotNameOfNick(nick), pass),
         });
         // The emulator's Multiuser Xtra writes text-mode messages as UTF-8.
         ws.on("message", (data) => session.receive(data.toString("utf8")));

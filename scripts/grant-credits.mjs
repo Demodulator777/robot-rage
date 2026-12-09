@@ -49,10 +49,6 @@ if (!robot) {
   console.error(`no robot ${robotArg} in ${dataFile}`);
   process.exit(1);
 }
-if (robot.preset) {
-  console.error(`${robot.robotname} is unranked (preset ${robot.preset}): its money is fixed by its preset, no grants`);
-  process.exit(1);
-}
 const value = queueCredit(robot, amount, "admin grant", { set });
 writeFileSync(`${dataFile}.tmp`, JSON.stringify(db, null, 1));
 renameSync(`${dataFile}.tmp`, dataFile);

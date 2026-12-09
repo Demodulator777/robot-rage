@@ -1,0 +1,684 @@
+// The custom arenas: their pieces, the built-in maps, and where saved maps live.
+//
+// The map builder (editor.ts) edits this data and saves it in the browser; the arena
+// builds the 3D world and the hidden collision bitmaps from it (custommap.ts). A map is
+// played with ?map=<name>; ?map=test is the port's test arena and ?map=arena the local
+// arena's own layout, both built in below.
+//
+import { LPropList, LList, sym, num, lingoString } from './lingo';
+
+// Coordinates are the hidden collision maps' own pixels (locH/locV), the same units the
+// arena's sprites use: MONDO's left/top/right/bottom are map pixels, and the 3D world is
+// (locH - 1200) * 20 on x, (locV - 200) * 20 on z. A wall's height is in world units.
+
+/** The hidden maps' stage rectangle: the pixel area a robot can be in. */
+export const MAP = { left: 822, top: -180, right: 1582, bottom: 578, width: 488, height: 487 };
+/** The arena floor's edge: the behavior's own fall bounds (robots fall off past these). */
+export const FLOOR = { left: 820, top: -200, right: 1580, bottom: 600 };
+
+/** The area a map is played on: the arena's floor, or the bigger area it is extended to. */
+export function mapExtents(map: GameMap): Rect {
+  return map.extents ?? FLOOR;
+}
+
+export interface Rect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** An obstacle. A kerb is low enough to see over; a wall stops the robot as well. */
+export interface Wall extends Rect {
+  height: number;
+}
+
+/** The fire pit (one per map: the arena has a single fire particle system). */
+export interface FirePit {
+  h: number;
+  v: number;
+  /** Grate radius in map pixels. */
+  radius: number;
+}
+
+/** A fence: a collision line at map h, from v top to v bottom. */
+export interface Fence {
+  h: number;
+  top: number;
+  bottom: number;
+}
+
+/** Paint on the floor: drawn, never collided with. */
+export interface Decal extends Rect {
+  color: string;
+}
+
+/** How an image layer is used: a floor texture, an upright panel, or a skin for every wall/kerb. */
+export type ImageLayerMode = 'floor' | 'wall' | 'walls' | 'kerbs';
+
+/**
+ * An image over the arena: a floor texture or an upright background/decoration. The image
+ * itself is a data URL (an imported file) or a remote URL, so a saved map travels with it.
+ */
+export interface ImageLayer {
+  src: string;
+  name: string;
+  mode: ImageLayerMode;
+  /** The layer's centre, in map pixels. Ignored by the all-walls/kerbs texture modes. */
+  h: number;
+  v: number;
+  /** Width and height in map pixels (20 world units each); for texture modes, one tile. */
+  width: number;
+  height: number;
+  /** Bottom edge above the floor, in world units. Ignored by the all-walls/kerbs modes. */
+  elevation: number;
+  /** Rotation about the vertical axis, in degrees. Ignored by the all-walls/kerbs modes. */
+  rotation: number;
+  /** 0 is invisible, 1 is solid. */
+  opacity: number;
+  /**
+   * Floor layers only: cover the whole floor and repeat the image once per width x height
+   * map pixels, instead of drawing one stretched copy at h/v.
+   */
+  tile?: boolean;
+  /**
+   * Tiled floor layers only: how many tiles the image repeats across and down the floor.
+   * A grid a map can set, so a small image covers the whole floor at the size wanted.
+   * Absent falls back to width/height, one tile of that many map pixels.
+   */
+  tileCols?: number;
+  tileRows?: number;
+}
+
+/**
+ * One of the local arena's models, as the map places it (only on a map with
+ * `base: 'arena'`): its position in map pixels, how high it stands above the floor in
+ * world units, its turn about the vertical axis in degrees, and its size.
+ */
+export interface Prop {
+  /** The arena model's name, e.g. 'barrel' or 'stolpe.4'. */
+  model: string;
+  h: number;
+  v: number;
+  elevation: number;
+  rotation: number;
+  scale: number;
+  /** false hides the arena's own copy of the model. */
+  visible: boolean;
+  /** An image this prop wears (rust, soot, moss), drawn by props3d.ts. */
+  skin?: string;
+  /** World units one repeat of the skin covers (default 400). */
+  skinTile?: number;
+}
+
+/** The sky and distant scenery drawn behind a map (props3d.ts). */
+export type MapBackground = 'none' | 'city-night' | 'sunset' | 'industrial' | 'desert' | 'space' | 'grid';
+
+/** Every background a map may choose, for validation and the editor's menu. */
+export const MAP_BACKGROUNDS: readonly MapBackground[] = [
+  'none',
+  'city-night',
+  'sunset',
+  'industrial',
+  'desert',
+  'space',
+  'grid',
+];
+
+/**
+ * What stands under the arena's floor. The arena is a rooftop: these are the building it
+ * tops and the city below it, so a robot that drives off the edge falls past walls and
+ * roofs instead of into empty black (props3d.ts).
+ */
+export type MapBelow = 'none' | 'plain' | 'city' | 'neon' | 'industrial' | 'space';
+
+/** Every under-the-arena option a map may choose, for validation and the editor's menu. */
+export const MAP_BELOW: readonly MapBelow[] = ['none', 'plain', 'city', 'neon', 'industrial', 'space'];
+
+/** A replacement image for one of the arena's textures, by the texture's own name. */
+export interface TextureSwap {
+  name: string;
+  src: string;
+}
+
+export interface GameMap {
+  version: 1;
+  name: string;
+  walls: Wall[];
+  /** The floor pit (one per map: the arena tips a robot through sprite 6). */
+  pit: Rect | null;
+  /**
+   * Extra holes cut out of the floor: they remove the floor slab and its textures, and a
+   * robot that drives over one tips into it. The map's own floor only (an arena map keeps
+   * the arena's floor); floor textures are always cut around them.
+   */
+  floorHoles?: Rect[];
+  firePit: FirePit | null;
+  /** Spike traps: a plate that raises spikes under a robot that stays on it. */
+  traps: Rect[];
+  fences: Fence[];
+  decals: Decal[];
+  /** Textures, backdrops and decoration drawn over the arena. */
+  images: ImageLayer[];
+  /**
+   * A world the map is built on: 'arena' keeps the local arena's own 3D world, its floor
+   * and its collisions, and the map adds pieces on top of it. Without it the map builds
+   * its own floor and walls from scratch.
+   */
+  base?: 'arena';
+  /** The arena's models this map moves, raises, turns, resizes or hides. */
+  props?: Prop[];
+  /** Images that replace the arena's textures, one asset at a time. */
+  textures?: TextureSwap[];
+  /** Sky and distant scenery around the arena. Absent means the arena's own. */
+  background?: MapBackground;
+  /** The building and city under the rooftop. Absent means the map's default. */
+  below?: MapBelow;
+  /** The drivable area, when the arena has been extended: default FLOOR. */
+  extents?: Rect;
+}
+
+/** A low kerb: knee height, reads as an edge and still stops the robot. */
+export const KERB_HEIGHT = 150;
+/** A full wall. */
+export const WALL_HEIGHT = 600;
+
+const rect = (left: number, top: number, right: number, bottom: number): Rect => ({ left, top, right, bottom });
+
+/** The built-in test map: the arena this port has been testing on. */
+export function defaultMap(): GameMap {
+  const gap = { left: 1050, right: 1200 };
+  return {
+    version: 1,
+    name: 'test',
+    walls: [
+      // The boundary: low kerbs, with a gap in the top wall to drive off the edge.
+      { left: MAP.left, top: MAP.top, right: gap.left, bottom: MAP.top + 32, height: KERB_HEIGHT },
+      { left: gap.right, top: MAP.top, right: MAP.right, bottom: MAP.top + 32, height: KERB_HEIGHT },
+      { left: MAP.left, top: MAP.bottom - 32, right: MAP.right, bottom: MAP.bottom, height: KERB_HEIGHT },
+      { left: MAP.left, top: MAP.top, right: MAP.left + 32, bottom: MAP.bottom, height: KERB_HEIGHT },
+      { left: MAP.right - 32, top: MAP.top, right: MAP.right, bottom: MAP.bottom, height: KERB_HEIGHT },
+      // A central block and two barriers.
+      { left: 1150, top: 150, right: 1250, bottom: 250, height: WALL_HEIGHT },
+      { left: 1000, top: 270, right: 1030, bottom: 400, height: WALL_HEIGHT },
+      { left: 1370, top: 0, right: 1400, bottom: 130, height: WALL_HEIGHT },
+    ],
+    pit: rect(1179, 47, 1223, 139),
+    firePit: { h: 960, v: 439, radius: 35 },
+    traps: [rect(865, 245, 975, 355)],
+    fences: [{ h: 1386, top: 299, bottom: 468 }],
+    decals: [],
+    images: [],
+  };
+}
+
+/**
+ * The local arena's own layout, traced from its assets: the four hidden collision bitmaps
+ * (sprites 15-18 of arena104, members KROCKM~2/~3/~4 and KR9B90~1) give the walls, the pit
+ * is its sprite 6 (44 x 92 centred at 1200, 91), the fire pit its sprite 5 (centred at
+ * 960, 439) and the fence its sprites 25/26 (at h 1386, v 296 to 466). The collision maps
+ * are face bands, so their holes are filled: what is wall in the arena is solid here.
+ *
+ * The arena keeps its own collisions and props when it is played, so this is not part of
+ * a map: the builder draws it as a guide under an arena map's own pieces (editor.ts).
+ */
+export const ARENA_LAYOUT: { walls: Wall[]; pit: Rect; firePit: FirePit; fence: Fence } = {
+  walls: [
+    // The arena's boundary: thick on every side, with the gaps its own maps leave open.
+    { left: 822, top: -180, right: 1582, bottom: -160, height: WALL_HEIGHT },
+    { left: 822, top: -160, right: 842, bottom: -90, height: WALL_HEIGHT },
+    { left: 1562, top: -160, right: 1582, bottom: 200, height: WALL_HEIGHT },
+    { left: 822, top: 90, right: 842, bottom: 210, height: WALL_HEIGHT },
+    { left: 822, top: 380, right: 842, bottom: 580, height: WALL_HEIGHT },
+    { left: 1562, top: 380, right: 1582, bottom: 580, height: WALL_HEIGHT },
+    { left: 842, top: 560, right: 1562, bottom: 580, height: WALL_HEIGHT },
+    // The crates across the top: two blocks and the open-topped one between them.
+    { left: 1002, top: 0, right: 1112, bottom: 200, height: WALL_HEIGHT },
+    { left: 1292, top: 0, right: 1392, bottom: 200, height: WALL_HEIGHT },
+    { left: 1142, top: 30, right: 1252, bottom: 50, height: WALL_HEIGHT },
+    { left: 1142, top: 50, right: 1162, bottom: 110, height: WALL_HEIGHT },
+    { left: 1232, top: 50, right: 1252, bottom: 110, height: WALL_HEIGHT },
+  ],
+  pit: rect(1178, 50, 1222, 142),
+  firePit: { h: 960, v: 439, radius: 35 },
+  fence: { h: 1386, top: 296, bottom: 466 },
+};
+
+/**
+ * The local arena as a map: its own world and its own collisions (see GameMap.base), with
+ * an empty map on top, so the builder starts from the arena itself and a saved version
+ * adds pieces to it without replacing anything.
+ */
+export function arenaMap(): GameMap {
+  return {
+    version: 1,
+    name: 'arena',
+    base: 'arena',
+    walls: [],
+    pit: null,
+    firePit: null,
+    traps: [],
+    fences: [],
+    decals: [],
+    images: [],
+  };
+}
+
+/** The maps that ship with the port: the test arena and the local arena's layout. */
+export const BUILT_IN_MAPS: readonly string[] = ['test', 'arena'];
+
+/** Whether a name is one of the built-in maps (a saved map cannot take it). */
+export function isBuiltInMap(name: string): boolean {
+  return BUILT_IN_MAPS.includes(name.trim().toLowerCase());
+}
+
+// ---------------------------------------------------------------- saved maps
+
+const STORAGE_KEY = 'robotrage.maps';
+
+/** What an image layer must have; old maps have none at all. */
+function isImageLayer(v: unknown): v is ImageLayer {
+  if (!v || typeof v !== 'object') return false;
+  const i = v as ImageLayer;
+  return (
+    typeof i.src === 'string' &&
+    typeof i.name === 'string' &&
+    (i.mode === 'floor' || i.mode === 'wall' || i.mode === 'walls' || i.mode === 'kerbs') &&
+    [i.h, i.v, i.width, i.height, i.elevation, i.rotation, i.opacity].every((n) => typeof n === 'number' && Number.isFinite(n)) &&
+    (i.tile === undefined || typeof i.tile === 'boolean') &&
+    [i.tileCols, i.tileRows].every(
+      (n) => n === undefined || (typeof n === 'number' && Number.isFinite(n) && n > 0),
+    ) &&
+    i.width > 0 &&
+    i.height > 0
+  );
+}
+
+/** What a saved map must have; a corrupt entry is dropped rather than drawn. */
+function isMap(v: unknown): v is GameMap {
+  if (!v || typeof v !== 'object') return false;
+  const m = v as GameMap;
+  const images = (v as { images?: unknown }).images;
+  return (
+    m.version === 1 &&
+    typeof m.name === 'string' &&
+    (m.base === undefined || m.base === 'arena') &&
+    Array.isArray(m.walls) &&
+    m.walls.every((w) => w && [w.left, w.top, w.right, w.bottom, w.height].every((n) => typeof n === 'number')) &&
+    (m.pit === null || (typeof m.pit === 'object' && [m.pit.left, m.pit.top, m.pit.right, m.pit.bottom].every((n) => typeof n === 'number'))) &&
+    (m.floorHoles === undefined ||
+      (Array.isArray(m.floorHoles) &&
+        m.floorHoles.every((h) => h && [h.left, h.top, h.right, h.bottom].every((n) => typeof n === 'number')))) &&
+    (m.firePit === null || (typeof m.firePit === 'object' && [m.firePit.h, m.firePit.v, m.firePit.radius].every((n) => typeof n === 'number'))) &&
+    Array.isArray(m.traps) &&
+    m.traps.every((t) => t && [t.left, t.top, t.right, t.bottom].every((n) => typeof n === 'number')) &&
+    Array.isArray(m.fences) &&
+    m.fences.every((f) => f && [f.h, f.top, f.bottom].every((n) => typeof n === 'number')) &&
+    Array.isArray(m.decals) &&
+    m.decals.every((d) => d && typeof d.color === 'string' && [d.left, d.top, d.right, d.bottom].every((n) => typeof n === 'number')) &&
+    (images === undefined || (Array.isArray(images) && images.every(isImageLayer))) &&
+    (m.props === undefined ||
+      (Array.isArray(m.props) &&
+        m.props.every(
+          (p) =>
+            p &&
+            typeof p.model === 'string' &&
+            typeof p.visible === 'boolean' &&
+            [p.h, p.v, p.elevation, p.rotation, p.scale].every((n) => typeof n === 'number' && Number.isFinite(n)) &&
+            (p.skin === undefined || typeof p.skin === 'string') &&
+            (p.skinTile === undefined || (typeof p.skinTile === 'number' && Number.isFinite(p.skinTile))),
+        ))) &&
+    (m.textures === undefined ||
+      (Array.isArray(m.textures) && m.textures.every((t) => t && typeof t.name === 'string' && typeof t.src === 'string'))) &&
+    (m.background === undefined || MAP_BACKGROUNDS.includes(m.background)) &&
+    (m.below === undefined || MAP_BELOW.includes(m.below)) &&
+    (m.extents === undefined ||
+      (typeof m.extents === 'object' &&
+        [m.extents.left, m.extents.top, m.extents.right, m.extents.bottom].every((n) => typeof n === 'number')))
+  );
+}
+
+/** Every saved map, by name (lower case), newest name order as saved. */
+export function savedMaps(): GameMap[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return [];
+    const all: unknown = JSON.parse(raw);
+    if (!all || typeof all !== 'object') return [];
+    return Object.values(all as Record<string, unknown>)
+      .filter(isMap)
+      .map((m) => ({ ...m, images: m.images ?? [] }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The map called name: one of the built-in maps, or a saved one. The local arena always
+ * wins its own name; the test arena can be edited, and a saved map called "test" is what
+ * the game then plays in its place.
+ */
+export function findMap(name: string): GameMap | undefined {
+  const lower = name.toLowerCase();
+  if (lower === 'arena') return arenaMap();
+  const saved = savedMaps().find((m) => m.name.toLowerCase() === lower);
+  if (saved) return saved;
+  if (lower === 'test') return defaultMap();
+  return undefined;
+}
+
+/** Save a map under its name; the name is the key, so saving again replaces it. */
+export function saveMap(map: GameMap) {
+  const all: Record<string, GameMap> = {};
+  for (const m of savedMaps()) all[m.name.toLowerCase()] = m;
+  all[map.name.toLowerCase()] = map;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+}
+
+export function deleteMap(name: string) {
+  const all: Record<string, GameMap> = {};
+  for (const m of savedMaps()) if (m.name.toLowerCase() !== name.toLowerCase()) all[m.name.toLowerCase()] = m;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
+}
+
+/** An empty arena: only the boundary, so a new map starts from a clean floor. */
+export function blankMap(name: string): GameMap {
+  return {
+    version: 1,
+    name,
+    walls: defaultMap().walls.slice(0, 5),
+    pit: null,
+    floorHoles: [],
+    firePit: null,
+    traps: [],
+    fences: [],
+    decals: [],
+    images: [],
+  };
+}
+
+/** Return a random map name from the built-in test map and all saved custom maps. */
+export function getRandomMapName(): string {
+  const maps: string[] = ['test', 'arena'];
+  // A saved map that overrides the test arena is that same choice, so it is not added twice.
+  const builtIn = (name: string) => maps.some((s) => s.toLowerCase() === name.toLowerCase());
+  for (const m of savedMaps()) if (!builtIn(m.name)) maps.push(m.name);
+  return maps[Math.floor(Math.random() * maps.length)];
+}
+
+/** Serialize a GameMap into a prop-list suitable for P2P transfer. */
+export function serializeMap(map: GameMap): LPropList {
+  const pl = new LPropList();
+  pl.addProp(sym('version'), map.version);
+  pl.addProp(sym('name'), map.name);
+  pl.addProp(sym('base'), map.base ?? '');
+  // walls
+  const wallList = new LList();
+  for (const w of map.walls) {
+    const wl = new LPropList();
+    wl.addProp(sym('left'), w.left);
+    wl.addProp(sym('top'), w.top);
+    wl.addProp(sym('right'), w.right);
+    wl.addProp(sym('bottom'), w.bottom);
+    wl.addProp(sym('height'), w.height);
+    wallList.append(wl);
+  }
+  pl.addProp(sym('walls'), wallList);
+  // pit
+  if (map.pit) {
+    const pitL = new LPropList();
+    pitL.addProp(sym('left'), map.pit.left);
+    pitL.addProp(sym('top'), map.pit.top);
+    pitL.addProp(sym('right'), map.pit.right);
+    pitL.addProp(sym('bottom'), map.pit.bottom);
+    pl.addProp(sym('pit'), pitL);
+  }
+  // floor holes
+  const holeList = new LList();
+  for (const hole of map.floorHoles ?? []) {
+    const hl = new LPropList();
+    hl.addProp(sym('left'), hole.left);
+    hl.addProp(sym('top'), hole.top);
+    hl.addProp(sym('right'), hole.right);
+    hl.addProp(sym('bottom'), hole.bottom);
+    holeList.append(hl);
+  }
+  pl.addProp(sym('floorHoles'), holeList);
+  // firePit
+  if (map.firePit) {
+    const fpL = new LPropList();
+    fpL.addProp(sym('h'), map.firePit.h);
+    fpL.addProp(sym('v'), map.firePit.v);
+    fpL.addProp(sym('radius'), map.firePit.radius);
+    pl.addProp(sym('firePit'), fpL);
+  }
+  // traps
+  const trapList = new LList();
+  for (const t of map.traps) {
+    const tl = new LPropList();
+    tl.addProp(sym('left'), t.left);
+    tl.addProp(sym('top'), t.top);
+    tl.addProp(sym('right'), t.right);
+    tl.addProp(sym('bottom'), t.bottom);
+    trapList.append(tl);
+  }
+  pl.addProp(sym('traps'), trapList);
+  // fences
+  const fenceList = new LList();
+  for (const f of map.fences) {
+    const fl = new LPropList();
+    fl.addProp(sym('h'), f.h);
+    fl.addProp(sym('top'), f.top);
+    fl.addProp(sym('bottom'), f.bottom);
+    fenceList.append(fl);
+  }
+  pl.addProp(sym('fences'), fenceList);
+  // decals
+  const decalList = new LList();
+  for (const d of map.decals) {
+    const dl = new LPropList();
+    dl.addProp(sym('left'), d.left);
+    dl.addProp(sym('top'), d.top);
+    dl.addProp(sym('right'), d.right);
+    dl.addProp(sym('bottom'), d.bottom);
+    dl.addProp(sym('color'), d.color);
+    decalList.append(dl);
+  }
+  pl.addProp(sym('decals'), decalList);
+  // images
+  const imgList = new LList();
+  for (const img of map.images) {
+    const il = new LPropList();
+    il.addProp(sym('tile'), img.tile ? 1 : 0);
+    if (img.tileCols) il.addProp(sym('tileCols'), img.tileCols);
+    if (img.tileRows) il.addProp(sym('tileRows'), img.tileRows);
+    il.addProp(sym('src'), img.src);
+    il.addProp(sym('name'), img.name);
+    il.addProp(sym('mode'), img.mode);
+    il.addProp(sym('h'), img.h);
+    il.addProp(sym('v'), img.v);
+    il.addProp(sym('width'), img.width);
+    il.addProp(sym('height'), img.height);
+    il.addProp(sym('elevation'), img.elevation);
+    il.addProp(sym('rotation'), img.rotation);
+    il.addProp(sym('opacity'), img.opacity);
+    imgList.append(il);
+  }
+  pl.addProp(sym('images'), imgList);
+  // props
+  const propList = new LList();
+  for (const p of map.props ?? []) {
+    const pl2 = new LPropList();
+    pl2.addProp(sym('model'), p.model);
+    pl2.addProp(sym('h'), p.h);
+    pl2.addProp(sym('v'), p.v);
+    pl2.addProp(sym('elevation'), p.elevation);
+    pl2.addProp(sym('rotation'), p.rotation);
+    pl2.addProp(sym('scale'), p.scale);
+    pl2.addProp(sym('visible'), p.visible ? 1 : 0);
+    propList.append(pl2);
+  }
+  pl.addProp(sym('props'), propList);
+  // textures
+  const swapList = new LList();
+  for (const t of map.textures ?? []) {
+    const tl = new LPropList();
+    tl.addProp(sym('name'), t.name);
+    tl.addProp(sym('src'), t.src);
+    swapList.append(tl);
+  }
+  pl.addProp(sym('textures'), swapList);
+  if (map.background) pl.addProp(sym('background'), map.background);
+  if (map.below) pl.addProp(sym('below'), map.below);
+  if (map.extents) {
+    const el2 = new LPropList();
+    el2.addProp(sym('left'), map.extents.left);
+    el2.addProp(sym('top'), map.extents.top);
+    el2.addProp(sym('right'), map.extents.right);
+    el2.addProp(sym('bottom'), map.extents.bottom);
+    pl.addProp(sym('extents'), el2);
+  }
+  return pl;
+}
+
+/** Deserialize a GameMap from a prop-list received via P2P. */
+export function deserializeMap(pl: LPropList): GameMap | undefined {
+  try {
+    const version = pl.getaProp(sym('version'));
+    if (version !== 1) return undefined;
+    const name = lingoString(pl.getaProp(sym('name')));
+    const base = lingoString(pl.getaProp(sym('base')));
+    const map: GameMap = { version: 1, name, walls: [], pit: null, firePit: null, traps: [], fences: [], decals: [], images: [] };
+    if (base === 'arena') map.base = 'arena';
+
+    // walls
+    const wallList = pl.getaProp(sym('walls')) as LList | undefined;
+    if (wallList && wallList.count > 0) {
+      for (let i = 1; i <= wallList.count; i++) {
+        const wl = wallList.getAt(i) as LPropList;
+        map.walls.push({ left: num(wl.getaProp(sym('left'))), top: num(wl.getaProp(sym('top'))), right: num(wl.getaProp(sym('right'))), bottom: num(wl.getaProp(sym('bottom'))), height: num(wl.getaProp(sym('height'))) });
+      }
+    }
+
+    // pit
+    const pitL = pl.getaProp(sym('pit')) as LPropList | undefined;
+    if (pitL) {
+      map.pit = { left: num(pitL.getaProp(sym('left'))), top: num(pitL.getaProp(sym('top'))), right: num(pitL.getaProp(sym('right'))), bottom: num(pitL.getaProp(sym('bottom'))) };
+    }
+
+    // floor holes
+    const holeList = pl.getaProp(sym('floorHoles')) as LList | undefined;
+    if (holeList && holeList.count > 0) {
+      map.floorHoles = [];
+      for (let i = 1; i <= holeList.count; i++) {
+        const hl = holeList.getAt(i) as LPropList;
+        map.floorHoles.push({ left: num(hl.getaProp(sym('left'))), top: num(hl.getaProp(sym('top'))), right: num(hl.getaProp(sym('right'))), bottom: num(hl.getaProp(sym('bottom'))) });
+      }
+    }
+
+    // firePit
+    const fpL = pl.getaProp(sym('firePit')) as LPropList | undefined;
+    if (fpL) {
+      map.firePit = { h: num(fpL.getaProp(sym('h'))), v: num(fpL.getaProp(sym('v'))), radius: num(fpL.getaProp(sym('radius'))) };
+    }
+
+    // traps
+    const trapList = pl.getaProp(sym('traps')) as LList | undefined;
+    if (trapList && trapList.count > 0) {
+      for (let i = 1; i <= trapList.count; i++) {
+        const tl = trapList.getAt(i) as LPropList;
+        map.traps.push({ left: num(tl.getaProp(sym('left'))), top: num(tl.getaProp(sym('top'))), right: num(tl.getaProp(sym('right'))), bottom: num(tl.getaProp(sym('bottom'))) });
+      }
+    }
+
+    // fences
+    const fenceList = pl.getaProp(sym('fences')) as LList | undefined;
+    if (fenceList && fenceList.count > 0) {
+      for (let i = 1; i <= fenceList.count; i++) {
+        const fl = fenceList.getAt(i) as LPropList;
+        map.fences.push({ h: num(fl.getaProp(sym('h'))), top: num(fl.getaProp(sym('top'))), bottom: num(fl.getaProp(sym('bottom'))) });
+      }
+    }
+
+    // decals
+    const decalList = pl.getaProp(sym('decals')) as LList | undefined;
+    if (decalList && decalList.count > 0) {
+      for (let i = 1; i <= decalList.count; i++) {
+        const dl = decalList.getAt(i) as LPropList;
+        map.decals.push({ left: num(dl.getaProp(sym('left'))), top: num(dl.getaProp(sym('top'))), right: num(dl.getaProp(sym('right'))), bottom: num(dl.getaProp(sym('bottom'))), color: lingoString(dl.getaProp(sym('color'))) });
+      }
+    }
+
+    // images
+    const imgList = pl.getaProp(sym('images')) as LList | undefined;
+    if (imgList && imgList.count > 0) {
+      for (let i = 1; i <= imgList.count; i++) {
+        const il = imgList.getAt(i) as LPropList;
+        const cols = num(il.getaProp(sym('tileCols')));
+        const rows = num(il.getaProp(sym('tileRows')));
+        map.images.push({
+          tile: num(il.getaProp(sym('tile'))) !== 0 ? true : undefined,
+          ...(cols > 0 ? { tileCols: cols } : {}),
+          ...(rows > 0 ? { tileRows: rows } : {}),
+          src: lingoString(il.getaProp(sym('src'))),
+          name: lingoString(il.getaProp(sym('name'))),
+          mode: lingoString(il.getaProp(sym('mode'))) as ImageLayerMode,
+          h: num(il.getaProp(sym('h'))),
+          v: num(il.getaProp(sym('v'))),
+          width: num(il.getaProp(sym('width'))),
+          height: num(il.getaProp(sym('height'))),
+          elevation: num(il.getaProp(sym('elevation'))),
+          rotation: num(il.getaProp(sym('rotation'))),
+          opacity: num(il.getaProp(sym('opacity'))),
+        });
+      }
+    }
+
+    const props = pl.getaProp(sym('props')) as LList | undefined;
+    if (props && props.count > 0) {
+      map.props = [];
+      for (let i = 1; i <= props.count; i++) {
+        const p = props.getAt(i) as LPropList;
+        map.props.push({
+          model: lingoString(p.getaProp(sym('model'))),
+          h: num(p.getaProp(sym('h'))),
+          v: num(p.getaProp(sym('v'))),
+          elevation: num(p.getaProp(sym('elevation'))),
+          rotation: num(p.getaProp(sym('rotation'))),
+          scale: num(p.getaProp(sym('scale'))),
+          visible: num(p.getaProp(sym('visible'))) !== 0,
+        });
+      }
+    }
+
+    const swaps = pl.getaProp(sym('textures')) as LList | undefined;
+    if (swaps && swaps.count > 0) {
+      map.textures = [];
+      for (let i = 1; i <= swaps.count; i++) {
+        const t = swaps.getAt(i) as LPropList;
+        map.textures.push({ name: lingoString(t.getaProp(sym('name'))), src: lingoString(t.getaProp(sym('src'))) });
+      }
+    }
+
+    const background = lingoString(pl.getaProp(sym('background')));
+    if ((MAP_BACKGROUNDS as readonly string[]).includes(background)) map.background = background as MapBackground;
+
+    const below = lingoString(pl.getaProp(sym('below')));
+    if ((MAP_BELOW as readonly string[]).includes(below)) map.below = below as MapBelow;
+
+    const ex = pl.getaProp(sym('extents')) as LPropList | undefined;
+    if (ex) {
+      map.extents = {
+        left: num(ex.getaProp(sym('left'))),
+        top: num(ex.getaProp(sym('top'))),
+        right: num(ex.getaProp(sym('right'))),
+        bottom: num(ex.getaProp(sym('bottom'))),
+      };
+    }
+
+    return map;
+  } catch {
+    return undefined;
+  }
+}

@@ -4,7 +4,6 @@
 import { G, dot, member, sendAllSprites, sendSprite, setDot, the } from '../../director';
 import { LList, RETURN, float, integer, lingoString, mul, num, voidp, type LValue } from '../../lingo';
 import { getaPropOf } from './util';
-import { myPreset } from '../presets';
 
 // The script declares properties (state, Amount, withdraw, cash) though it is a movie
 // script; they live on the script itself.
@@ -95,10 +94,7 @@ export function RegisterSale(part: LValue) {
   const n = G.gPartDescription.getProp(part);
   checkInfo1();
   sendAllSprites('UpdateAll');
-  // An unranked robot (movies/presets.ts) sells back at the full price; the server's reply
-  // to the save that follows has the exact amount (server/presets.mjs worthOf).
-  const rate = myPreset() ? 1 : 0.90000000000000002;
-  setDot(G.gUserData, 'propertyList', 'money', num(dot(G.gUserData, 'propertyList', 'money')) + (integer(mul(float(dot(n, 'pris')), rate)) ?? 0));
+  setDot(G.gUserData, 'propertyList', 'money', num(dot(G.gUserData, 'propertyList', 'money')) + (integer(mul(float(dot(n, 'pris')), 0.90000000000000002)) ?? 0));
   // u = 11 * 55 * sin(2.0): unused.
   setDot(G.gUserData, 'propertyList', 'info1', 1112 - num(dot(G.gUserData, 'propertyList', 'money')));
   member('Money Stats').text = lingoString(dot(G.gUserData, 'propertyList', 'money'));

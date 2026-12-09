@@ -118,6 +118,21 @@ export interface MapSprites {
   pit: MapSprite;
 }
 
+/**
+ * The arena's floor for this map: a robot that leaves it falls. custommap.ts sets it from
+ * the map (the arena's own floor, or the area the map extends it to).
+ */
+let fallBounds = { left: 820, top: -200, right: 1580, bottom: 600 };
+
+export function setFallBounds(rect: { left: number; top: number; right: number; bottom: number }) {
+  fallBounds = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+}
+
+/** The floor the current map's robots may drive on; extended maps move it outward. */
+export function getFallBounds() {
+  return fallBounds;
+}
+
 export type RobotState = 'init' | 'move' | 'battery' | 'broken' | 'stop' | 'tip' | 'fall';
 
 export interface RobotEvents {
@@ -267,7 +282,9 @@ export class RobotBehavior {
     const ht = 1;
     let krock = 0;
     if (this.state !== 'fall' && this.state !== 'stop') {
-      if (sp.locH < 820 || sp.locH > 1580 || sp.locV < -200 || sp.locV > 600) this.fall();
+      if (sp.locH < fallBounds.left || sp.locH > fallBounds.right || sp.locV < fallBounds.top || sp.locV > fallBounds.bottom) {
+        this.fall();
+      }
     }
     const [w15, w16, w17, w18] = this.sprites.walls;
     const [f25, f26] = this.sprites.fences;

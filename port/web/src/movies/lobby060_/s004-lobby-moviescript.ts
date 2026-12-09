@@ -15,8 +15,10 @@ import { isBehindRouter } from '../robotwars/s005-changes';
 import { getMyIP } from '../robotwars/s034-get-my-ip';
 import { getranking } from '../robotwars/s240-getranking';
 import { gameFixes } from '../fixes';
-import { myPreset, presetById } from '../presets';
 import { eq, setMU } from './util';
+import { deserializeMap, type GameMap } from '../../mapdata';
+import { useMap } from '../../custommap';
+import { lobbyBotCard, lobbyBotFromName } from '../../lobbybots';
 
 // global SMUSmuInstance, P2PmuInstanceListen, P2PmuInstanceConnect, gLobbydata, gOnline,
 // gUserData, gVersionList, gPinglist, gRoom, getOpponentState, gopponentdata,
@@ -122,6 +124,16 @@ export function P2PMessageHandler(me: unknown, message: LPropList) {
   } else if (eq(subject, 'P2P_ConnectedOK')) {
     put('received: P2P_ConnectedOK');
     sendSprite(0, 'ConnectedOK', senderID);
+  } else if (eq(subject, 'P2P_MapData')) {
+    put('received: P2P_MapData');
+    // The content is a serialized GameMap prop list
+    const mapPl = content as LPropList;
+    const map = deserializeMap(mapPl);
+    if (map) {
+      handleP2PMapData(me, map);
+    } else {
+      put('Failed to deserialize map data');
+    }
   }
   return undefined;
 }
@@ -146,7 +158,7 @@ export function OpenP2PConnection(_me?: unknown) {
 export function DeclineChallenge(_me?: unknown) {
   const cl = G.ChallengeList as LList;
   if (cl.count > 0) {
-    G.gIRC.sendMessage(dot(cl.getAt(1), 'ircrobotname'), 'SMUS_DeclineChallenge');
+    if (!lobbyBotFromName(dot(cl.getAt(1), 'ircrobotname'))) G.gIRC.sendMessage(dot(cl.getAt(1), 'ircrobotname'), 'SMUS_DeclineChallenge');
     cl.deleteAt(1);
     sendAllSprites('updateChallengeList');
   }
@@ -190,17 +202,22 @@ export function getOnlineRobotId(_me: unknown, who: LValue): LPropList | undefin
   for (let i = 1; i <= tempList.count; i++) {
     const u = tempList.getAt(i);
     if (eq(item(lingoString(dot(u, 'displayName')), 1), who)) {
-      opdata = new LPropList();
-      opdata.addProp(sym('robotname'), FormatUserName(lingoString(dot(u, 'name'))));
-      opdata.addProp(sym('ircrobotname'), dot(u, 'name'));
-      opdata.addProp(sym('robotid'), integer(dot(u, 'id')));
-      opdata.addProp(sym('Userip'), undefined);
-      opdata.addProp(sym('rank'), 5);
-      opdata.addProp(sym('firewall'), 0);
-      opdata.addProp(sym('FWuserip'), undefined);
-      opdata.addProp(sym('ping'), 0);
-      const userstring = lingoString(dot(u, 'name'));
-      opdata.addProp(sym('ipcode'), getUserIpCode(userstring));
+      const bot = lobbyBotFromName(dot(u, 'name')) ?? lobbyBotFromName(dot(u, 'displayName'));
+      if (bot) {
+        opdata = lobbyBotCard(bot);
+      } else {
+        opdata = new LPropList();
+        opdata.addProp(sym('robotname'), FormatUserName(lingoString(dot(u, 'name'))));
+        opdata.addProp(sym('ircrobotname'), dot(u, 'name'));
+        opdata.addProp(sym('robotid'), integer(dot(u, 'id')));
+        opdata.addProp(sym('Userip'), undefined);
+        opdata.addProp(sym('rank'), 5);
+        opdata.addProp(sym('firewall'), 0);
+        opdata.addProp(sym('FWuserip'), undefined);
+        opdata.addProp(sym('ping'), 0);
+        const userstring = lingoString(dot(u, 'name'));
+        opdata.addProp(sym('ipcode'), getUserIpCode(userstring));
+      }
     }
   }
   return opdata;
@@ -250,23 +267,8 @@ export function ReplaceWord(txt: LValue, src?: LValue, dst?: LValue): string {
   return t;
 }
 
-/**
- * Whether a match with this robot plays for points and credits (#rankgame), and the
- * card's sentence saying so. `tPreset`: the other robot's #preset; an unranked robot on
- * either side (movies/presets.ts) never plays a ranked match.
- */
-export function getRankClass(tScore: LValue, tPreset?: LValue): string {
+export function getRankClass(tScore: LValue): string {
   const gl = G.gLobbydata as LPropList;
-  // Whatever ?quirks says: the server decides the same (results.mjs).
-  const theirs = presetById(tPreset);
-  const mine = myPreset();
-  // Two robots of one preset record their wins and losses (#presetgame: the arena reports the rounds).
-  gl.setaProp(sym('presetgame'), theirs && mine && theirs.id === mine.id ? 1 : 0);
-  if (theirs || mine) {
-    gl.setaProp(sym('rankgame'), 0);
-    if (theirs && mine && theirs.id === mine.id) return 'Same preset as yours: wins and losses are recorded.';
-    return theirs ? 'This robot is unranked. You will only fight for glory.' : 'Your robot is unranked. You will only fight for glory.';
-  }
   if (getranking(num(tScore)) === getranking(num(dot(G.gUserData, 'score')))) {
     gl.setaProp(sym('rankgame'), 1);
     return ReplaceWord(member('rankclassok_text').text);
@@ -296,4 +298,10 @@ export function getrankingfromindex(tIndex: LValue): LValue {
 export function getrankingfromindex2(tIndex: LValue): LValue {
   if (voidp(integer(tIndex))) tIndex = 0;
   return RANKS().getAt(num(tIndex) + 1);
+}
+
+/** Handle P2P map data received from host: deserialize and install the map on both sides. */
+export function handleP2PMapData(_me: unknown, map: GameMap) {
+  useMap(map);
+  G.gCustomMap = map.name;
 }

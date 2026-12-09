@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node server/index.mjs",
+    "start": "node scripts/start.mjs",
+    "start:server": "node server/index.mjs",
     "test": "node scripts/test-multiplayer.mjs && node port/tools/regress.mjs",
     "test:full": "node scripts/test-multiplayer.mjs && node port/tools/regress.mjs --full",
     "test:server": "node scripts/test-multiplayer.mjs",

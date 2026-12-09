@@ -39,7 +39,10 @@ export class VapenV11 {
         this.robot2Sp = 10;
     }
     this.suffix = '1';
-    if (rn === 2) {
+    if (this.robotSp === 30) {
+      // The custom map's second house robot is robot 2's data on a robot3 group.
+      this.suffix = '3';
+    } else if (rn === 2) {
       this.suffix = '2';
     }
     sprite(this.sp).ink = 8;

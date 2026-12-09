@@ -6,6 +6,10 @@
 //   index.html?user=rival@home.lan&pass=rage2005 another account (its first robot, or &robot=Name)
 //   index.html?parts=r1,h2,ma1,b1,v6&pos=f&pansar=50&name=Crusher
 //                                                Training with a robot from part ids, no server
+//   index.html?map=test                         Training on the built-in test map
+//   index.html?map=arena                        the local arena, rebuilt as map data
+//   index.html?map=<name>                       Training on a map from the map builder
+//   index.html?editor[&map=<name>]              the map builder (build, save and play maps)
 //   index.html?match=host&opp=1003               a match: this tab hosts (listens), opponent robot 1003
 //   index.html?match=client&host=10.9.9.1&opp=1005&user=rival@home.lan&pass=rage2005
 //                                                ... and joins the host at its tab address
@@ -23,6 +27,9 @@ import { latin1Text } from './director/net';
 import { LList, LPropList, TAB, item, itemCount, lingoString, propList, setItemDelimiter, sym, value, type LValue } from './lingo';
 import './movies';
 import { createPartDescription } from './movies/robotwars/s049-part-description';
+import { installCustomMap2D, useMap } from './custommap';
+import { findMap, type GameMap } from './mapdata';
+import { openMapEditor } from './editor';
 import { createRobotSample2 } from './movies/robotwars/s013-robot-descriptions';
 import { parseTabText } from './movies/robotwars/s011-purl';
 import { parseIniFile } from './movies/loader002/s004-ini';
@@ -94,6 +101,11 @@ function loadMaps(n: 1 | 2, text: string) {
 }
 
 async function main() {
+  // ?editor is the map builder: no game, just the map (editor.ts).
+  if (query.has('editor')) {
+    openMapEditor();
+    return;
+  }
   await loadSystemFonts('/assets');
   const match = query.get('match');
   if (query.get('addr')) sessionStorage.rrAddress = query.get('addr');
@@ -103,7 +115,15 @@ async function main() {
   if (!query.get('parts')) {
     account = await login(query.get('user') ?? 'tester@home.lan', query.get('pass') ?? 'rage2005', query.get('robot'));
   }
-  const ud = account?.robot ?? offlineRobot();
+  let ud = account?.robot ?? offlineRobot();
+  // Guard against a server-stored robot with an empty/invalid propertyList (no parts):
+  // such a setup crashes InitRobot/BuildRobots (rd is not iterable). Fall back to the
+  // offline default robot, which always has a valid setup.
+  const pl = ud ? prop(ud, 'propertyList') : undefined;
+  const rd = pl instanceof LPropList ? pl.getaProp(sym('robotDescription')) : undefined;
+  if (!(rd instanceof LPropList) || rd.count === 0) {
+    ud = offlineRobot();
+  }
   const robotid = prop(ud, 'robotid');
   // ... and, for a match, what the lobby leaves: the opponent's robot (getrobotall).
   let opponent: LPropList | null = null;
@@ -128,7 +148,20 @@ async function main() {
     const other = match === 'host' ? 'client' : 'host';
     for (const [who, robot] of [[match, ud], [other, opponent!]] as const) {
       const ids = query.get(`${who}parts`);
-      if (ids) (prop(robot, 'propertyList') as LPropList).setaProp(sym('robotDescription'), describe(ids, query.get(`${who}pos`) ?? ''));
+      if (ids) {
+        // A robot that was never saved has no property list yet (the server's is an
+        // empty list): give it one, as the garage's first save would, before setting
+        // the test robotDescription.
+        const existing = prop(robot, 'propertyList');
+        let pl: LPropList;
+        if (existing instanceof LPropList) {
+          pl = existing;
+        } else {
+          pl = new LPropList();
+          robot.setaProp(sym('propertyList'), pl);
+        }
+        pl.setaProp(sym('robotDescription'), describe(ids, query.get(`${who}pos`) ?? ''));
+      }
     }
   }
 
@@ -137,7 +170,16 @@ async function main() {
 
   const player = boot(document.getElementById('stage') as HTMLDivElement, '/assets');
   player.paused = true;
+  // ?map=<name> swaps the arena for a map: a saved one from the builder, or the built-in
+  // "test" (mapdata.ts). Its pieces build the 3D world (BuildWorld) and the hidden
+  // collision bitmaps (after the movie starts).
+  const customMap: GameMap | undefined = query.get('map') ? findMap(query.get('map')!) : undefined;
+  if (customMap) {
+    useMap(customMap);
+    G.gCustomMap = customMap.name;
+  }
   await player.start('arena104', match ? 1 : 'backyard');
+  if (G.gCustomMap) installCustomMap2D();
 
   // Globals that need the movie's members.
   G.gShockplay = ini;

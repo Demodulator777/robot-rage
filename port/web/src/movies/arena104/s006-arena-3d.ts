@@ -4,6 +4,7 @@
 
 import { G, member, pass, put, script, sendSprite, sprite, the, warnOnce } from '../../director';
 import { member3d, vector, type Group3D, type Model, type Shockwave3dMember } from '../../director/s3d';
+import { buildCustomMapWorld } from '../../custommap';
 import { LList, LPropList, LVector, TAB, abs, add, contains, div, lingoEquals, lingoString, mul, point, rgb, sub, sym, voidp, type LNum, type LPoint, type LValue } from '../../lingo';
 
 // global world, gRobot1, gRobot2, gCamera, gUserData, gPartDescription, gopponentdata, gPlayerNumber, gArenaStartTime
@@ -62,6 +63,7 @@ export function BuildWorld() {
   }
   world().model('staden').transform.scale.x = 0.97;
   world().model('staden').transform.position.y = -72475;
+  if (G.gCustomMap) buildCustomMapWorld(world());
 }
 
 export function initWeapons(robot: Group3D, rd: LPropList, robotNumber: number, robotSprite: number) {
@@ -118,11 +120,6 @@ export function rankatspel(): number {
     }
   }
   return 0;
-}
-
-/** A match between two unranked robots of one preset (lobby060_ getRankClass): its rounds are reported for their records. */
-export function presetMatch(): boolean {
-  return !voidp(G.gLobbydata) && eq(getaProp(G.gLobbydata, sym('presetgame')), 1);
 }
 
 export function initWheels(robot: Group3D, rd: LPropList, robotNumber: number, robotSprite: number) {

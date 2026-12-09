@@ -3,6 +3,7 @@
 
 import { G, sendSprite, the } from '../../director';
 import { sym } from '../../lingo';
+import { installCustomMap2D } from '../../custommap';
 import { InitMultiUser } from './s008-multiuser-scripts';
 
 export class Script13 {
@@ -12,6 +13,9 @@ export class Script13 {
     sendSprite(1, sym('usedoktor'));
     G.gpingtime = the.milliSeconds;
     InitMultiUser();
+    // ?map= installs before playback in main.ts. A match entered from the lobby arrives
+    // here instead, after the arena's sprites and casts exist and before round 1 starts.
+    if (G.gCustomMap) installCustomMap2D();
     G.gWonGames = 0;
     G.gLostGames = 0;
     G.gTimeDiff = undefined;

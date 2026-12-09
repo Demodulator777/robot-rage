@@ -12,13 +12,6 @@
 //   - installing and removing parts is free (the parts stay the robot's);
 //   - prizes and admin grants come from the server only (`credits`, below).
 //
-// Unranked robots (presets.mjs) earn nothing, so their money never leaks either: it is
-// always their worth (the preset's credits and the starter parts) less the cheapest cost
-// of what they own now (`worth`, below). Selling a part gives back its price, less any
-// pack discount its pack loses (one part of a whole Super Pack: 120 less), and buying the
-// part that completes a pack hands that discount back: no sequence of trades makes or
-// loses a credit.
-//
 // A save whose parts can't be paid for, or whose installed parts break the
 // workshop's rules, is refused. A save claiming more money than the legal
 // maximum keeps the legal maximum instead. Less money than the maximum is the
@@ -84,8 +77,7 @@ export function parseRobot(text) {
     if (!Array.isArray(v)) throw new RobotDataError(`${where} is not a list`);
     return v.map((x) => {
       const id = symName(x);
-      // Own entries only: "constructor" and the like are no parts.
-      if (!id || !Object.hasOwn(PARTS, id)) throw new RobotDataError(`${where}: unknown part ${String(x?.name ?? x)}`);
+      if (!id || !PARTS[id]) throw new RobotDataError(`${where}: unknown part ${String(x?.name ?? x)}`);
       return id;
     });
   };
@@ -197,10 +189,9 @@ export function withMoney(text, money) {
 /**
  * Check a save against the ledger. Returns { ok: false, reason } for a save to
  * refuse, or { ok: true, text, money, ledger, notes } with the text to store
- * (money clamped to what the ledger allows, armour to its limit). `worth` (an unranked
- * robot's, presets.mjs): its money is set to that less the cheapest cost of its parts.
+ * (money clamped to what the ledger allows, armour to its limit).
  */
-export function checkSave(ledger, text, previousText, { worth } = {}) {
+export function checkSave(ledger, text, previousText) {
   let r;
   try {
     r = parseRobot(text);
@@ -226,15 +217,12 @@ export function checkSave(ledger, text, previousText, { worth } = {}) {
     for (let i = 0; i < d; i++) added.push(part);
     for (let i = 0; i < -d; i++) removed.push(part);
   }
-  const allowed =
-    worth === undefined ? ledger.money + removed.reduce((sum, part) => sum + saleValue(part), 0) - cheapestCost(added) : worth - cheapestCost(r.owned);
+  const allowed = ledger.money + removed.reduce((sum, part) => sum + saleValue(part), 0) - cheapestCost(added);
   if (allowed < 0) return { ok: false, reason: `parts worth more than the robot's money (${added.join(" ")})` };
 
   const notes = [];
-  // An unranked robot's money is its worth's rest exactly: a client counting 90% for a sale gets the rest back.
-  const money = worth === undefined ? Math.min(Math.max(r.money, 0), allowed) : allowed;
-  // (An unranked robot's sale refunded in full isn't worth a note: only a claim of more than its worth.)
-  if (money !== r.money && (worth === undefined || r.money > money)) notes.push(`money ${r.money} -> ${money}`);
+  const money = Math.min(Math.max(r.money, 0), allowed);
+  if (money !== r.money) notes.push(`money ${r.money} -> ${money}`);
   const changes = [];
   if (money !== r.money || (r.info1 !== undefined && r.info1 !== 1112 - r.money)) {
     changes.push([r.spans.money, money], [r.spans.info1, 1112 - money]);
@@ -274,11 +262,6 @@ export function queueCredit(robot, amount, reason, { set = false } = {}) {
 /** Pay a robot's queued credits into its saved data. Returns the amount paid (0 when it has none or was never saved). */
 export function payCredits(robot) {
   if (!robot.credits?.length || !isRobotData(robot.propertyList)) return 0;
-  // An unranked robot's money is fixed by its preset (presets.mjs worthOf): credits for it are dropped.
-  if (robot.preset) {
-    robot.credits = [];
-    return 0;
-  }
   const ledger = ledgerOf(robot);
   const total = robot.credits.reduce((sum, c) => sum + c.amount, 0);
   const money = Math.max(0, ledger.money + total);

@@ -107,16 +107,7 @@
 //   ipcode but 0000) sees every room's count halved, rounded up ((n + 1) / 2), on the
 //   country list (lobby060_ 87) and the room buttons (lobby060_ 31). Every port player is
 //   behind the same router (docs/notes.md), so a room of 3 read 2 and a room of 2 read 1,
-//   while the room's own list showed them all. The counts are now the room's players,
-//   and a country's total counts its ranked rooms 4 and 5 too (the original's list has 7 of 9).
-//
-// A new feature rather than a fix, switched the same way:
-// - Unranked robots with presets (?quirks=presets hides them; movies/presets.ts,
-//   server/presets.mjs): the robot list's create box asks first for a ranked robot (the
-//   original's) or an unranked one starting with a preset amount of credits, which never
-//   plays for points or credits and isn't on the highscore. The lobby marks unranked
-//   robots (a circled cross in the room's list; the preset on the robot's card and in a
-//   challenge), and a match with one is never ranked.
+//   while the room's own list showed them all. The counts are now the room's players.
 
 import { G, TextualMember, dot, member, netDone, netError, netTextResult, player, setRelaySession } from '../director';
 import { LPropList, lingoString, sym, value, type LValue } from '../lingo';
@@ -148,7 +139,6 @@ export const gameFixes = {
   touchClick: !quirks.includes('touchclick'),
   doorButtons: !quirks.includes('doorbuttons'),
   roomCount: !quirks.includes('roomcount'),
-  presets: !quirks.includes('presets'),
 };
 
 // The kept login changes only this browser: the player's Settings choose it.
@@ -217,13 +207,7 @@ export function forgetLogin() {
  * stays. info1 follows, and MrDoktor's copy too if it was in step (so the change isn't
  * taken for a cheat). Polled, as some saves never read their reply.
  */
-/** The money corrections taken from save replies so far (watchSave). */
-let corrected = 0;
-
 export function watchSave(id: number, sentMoney: number) {
-  // Corrections taken while this save was on its way are in the server's reply already:
-  // a later save's reply takes only what's new (two sales before the first reply).
-  const correctedBefore = corrected;
   const timer = setInterval(() => {
     if (!netDone(id)) return;
     clearInterval(timer);
@@ -236,14 +220,11 @@ export function watchSave(id: number, sentMoney: number) {
     }
     if (!(reply instanceof LPropList) || reply.getaProp(sym('err')) !== 0) return;
     const kept = reply.getaProp(sym('money'));
-    if (typeof kept !== 'number') return;
-    const delta = kept - sentMoney - (corrected - correctedBefore);
-    if (delta === 0) return;
+    if (typeof kept !== 'number' || kept === sentMoney) return;
     const pl = dot(G.gUserData, 'propertyList');
     if (!(pl instanceof LPropList)) return;
     const inStep = G.gDoktor !== undefined && G.gDoktor === rocket_encrypt(G.gUserData);
-    const money = Number(pl.getaProp(sym('money'))) + delta;
-    corrected += delta;
+    const money = Number(pl.getaProp(sym('money'))) + kept - sentMoney;
     pl.setaProp(sym('money'), money);
     pl.setaProp(sym('info1'), 1112 - money);
     if (inStep) G.gDoktor = rocket_encrypt(G.gUserData);

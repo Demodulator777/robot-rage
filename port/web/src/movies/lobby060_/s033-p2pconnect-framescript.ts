@@ -6,12 +6,16 @@
 // opponent's robot and paint map are loaded, the host posts setrwgames, the chosen
 // P2P instance becomes muInstance and both jump to the arena.
 
-import { Behavior, G, dot, go, member, netDone, netError, netTextResult, postNetText, put, sendAllSprites, sendSprite, the } from '../../director';
+import { Behavior, G, dot, go, member, netDone, netError, netTextResult, newMultiuser, postNetText, put, sendAllSprites, sendSprite, the } from '../../director';
 import { EMPTY, LList, LPropList, TAB, item, itemCount, lingoString, propList, setItemDelimiter, sym, value, voidp, type LSymbol, type LValue } from '../../lingo';
 import { JumpMovie, text2image } from '../robotwars/s007-jump-movie';
 import { ReplaceWord, connectP2P, getRankClass } from './s004-lobby-moviescript';
 import { gameFixes, withRobotDefaults } from '../fixes';
 import { eq, setMU } from './util';
+import { findMap, getRandomMapName, serializeMap } from '../../mapdata';
+import { useMap, resetCustomMap } from '../../custommap';
+import { RobotWarsReceive, RobotWarsSend } from '../robotwars/s019-net-lingo';
+import { lobbyBotFromOpponent } from '../../lobbybots';
 
 // global gopponentdata, gLobbydata, gUrl, gUserData, gGameGlobals, gVersionList,
 // gChallengeGo, gRoom, P2PmuInstanceListen, P2PmuInstanceConnect, SMUSmuInstance, gIRC,
@@ -30,11 +34,17 @@ export class P2PConnectFramescript extends Behavior {
   netId: number | undefined;
   pOpName: LValue;
   pSwitch = 0;
+  pMapData: LPropList | undefined;
+  pMapSent = false;
 
   beginSprite() {
     sendSprite(1, 'usedoktor');
     this.pState = sym('init');
     G.getOpponentState = sym('init');
+    // Don't carry a previous match's arena map into this one: the client side must wait
+    // for the host's P2P_MapData instead of jumping to the arena with a stale map.
+    G.gCustomMap = undefined;
+    resetCustomMap();
     this.pTries = 0;
     const namestring = dot(G.gopponentdata, 'robotname');
     this.pOpName = namestring;
@@ -44,19 +54,66 @@ export class P2PConnectFramescript extends Behavior {
 
   prepareFrame() {
     G.gIRC.checkOutgoingList();
-    if (!voidp(G.P2PmuInstanceListen)) G.P2PmuInstanceListen.checkNetMessages();
-    if (!voidp(G.P2PmuInstanceConnect)) G.P2PmuInstanceConnect.checkNetMessages();
+    if (G.gBotMatch !== 1) {
+      if (!voidp(G.P2PmuInstanceListen)) G.P2PmuInstanceListen.checkNetMessages();
+      if (!voidp(G.P2PmuInstanceConnect)) G.P2PmuInstanceConnect.checkNetMessages();
+    }
     const od = () => pl(G.gopponentdata);
     const ud = () => pl(G.gUserData);
     const st = this.pState;
     if (st === sym('init')) {
-      if (eq(dot(G.gopponentdata, 'datadone'), 0)) {
+      if (G.gBotMatch === 1) {
+        // A local bot: no address, no listener and no P2P handshake. Take the robot data
+        // from the profile and ask the server for a one-use, session-checked prize token.
+        const bot = lobbyBotFromOpponent(G.gopponentdata);
+        if (!bot) {
+          this.pState = sym('abortChallenge');
+          return;
+        }
+        od().setaProp(sym('propertyList'), bot.propertyList.duplicate());
+        od().setaProp(sym('score'), bot.score);
+        od().setaProp(sym('map'), bot.map || '');
+        od().setaProp(sym('datadone'), 1);
+        // Paint the bot's chassis/tower map into map2A/map2B now, so the arena's
+        // InitRobot (which snapshots member('map2A')/('map2B')) sees the right paint
+        // even when the match is started by an incoming challenge (no showrobot).
+        setItemDelimiter(TAB);
+        text2image(member('map2A').image, (bot.map ? item(bot.map, 1) : undefined) as LValue);
+        if (bot.map && itemCount(bot.map) > 1) text2image(member('map2B').image, item(bot.map, 2));
+        else text2image(member('map2B').image, undefined);
+        sendAllSprites('updateTexture', 'map2A', 1);
+        sendAllSprites('updateTexture', 'map2B', 2);
+        G.gPlayer = dot(G.gUserData, 'robotname');
+        G.gOpponent = bot.name;
+        G.gPlayerNumber = 1;
+        G.muInstance = newMultiuser();
+        if (G.gLobbydata instanceof LPropList) G.gLobbydata.setaProp(sym('rankgame'), 0);
+        const infoList = new LPropList();
+        infoList.addProp(sym('action'), 'beginbotmatch');
+        infoList.addProp(sym('botid'), bot.key);
+        this.netId = RobotWarsSend(lingoString(dot(G.gVersionList, 'mainasp', 'version')), infoList);
+        this.pState = sym('botToken');
+      } else if (eq(dot(G.gopponentdata, 'datadone'), 0)) {
         const infoList = new LPropList();
         infoList.addProp(sym('action'), 'getrobotall');
         infoList.addProp(sym('robotid'), dot(G.gopponentdata, 'robotid'));
         this.netId = postNetText(mainasp(), infoList);
       }
-      this.pState = sym('Connect');
+      if (G.gBotMatch !== 1) this.pState = sym('Connect');
+    } else if (st === sym('botToken')) {
+      const r = RobotWarsReceive(this.netId!);
+      if (r !== sym('waiting')) {
+        if (r instanceof LPropList && eq(r.getaProp(sym('err')), 0)) G.gBotToken = lingoString(r.getaProp(sym('token')));
+        this.pState = sym('botMap');
+      }
+    } else if (st === sym('botMap')) {
+      const map = findMap(getRandomMapName()) ?? findMap('test');
+      if (map) {
+        useMap(map);
+        G.gCustomMap = map.name;
+      }
+      this.pTimer = the.milliSeconds;
+      this.pState = sym('mapTransfer');
     } else if (st === sym('waitGoFromToServer')) {
       this.waitForConnection();
       if (eq(G.gChallengeGo, 1)) {
@@ -130,7 +187,7 @@ export class P2PConnectFramescript extends Behavior {
             const tList = value(netTextResult(this.netId)) as LPropList;
             // A never-saved opponent fights as the empty robot (movies/fixes.ts).
             if (gameFixes.emptyRobot) tList.setaProp(sym('propertyList'), withRobotDefaults(dot(tList, 'propertyList')));
-            getRankClass(dot(tList, 'score'), dot(tList, 'preset'));
+            getRankClass(dot(tList, 'score'));
             G.gOpponentProplist = dot(tList, 'propertyList');
             od().setaProp(sym('propertyList'), dot(tList, 'propertyList'));
             od().setaProp(sym('score'), dot(tList, 'score'));
@@ -144,6 +201,8 @@ export class P2PConnectFramescript extends Behavior {
               sendAllSprites('updateTexture', 'map2B', 2);
             }
             od().setaProp(sym('datadone'), 1);
+            // Stay in #connected for one more frame so the handoff below assigns
+            // muInstance and the player number before the host's map can arrive.
           } else {
             this.pState = sym('abortChallenge');
           }
@@ -180,9 +239,43 @@ export class P2PConnectFramescript extends Behavior {
         setMU('P2PmuInstanceConnect', undefined);
         setMU('SMUSmuInstance', undefined);
         setMU('gMultiuserInstanceIRC', undefined);
-        this.pState = sym('arena');
+        this.pState = sym('mapSelect');
       }
-    } else if (st === sym('abortChallenge')) {
+    } else if (st === sym('mapSelect')) {
+      // Host selects a random map and sends it to client
+      if (eq(dot(G.gUserData, 'server'), 1) && !this.pMapSent) {
+        const mapName = getRandomMapName();
+        const map = findMap(mapName);
+        if (map) {
+          const serialized = serializeMap(map);
+          // The connection the match kept is muInstance: on the host that is the
+          // listener (both P2PmuInstance globals are cleared above), on the client
+          // the outgoing connection.
+          useMap(map);
+          G.gCustomMap = map.name;
+          G.muInstance.sendNetMessage(dot(G.gopponentdata, 'ircrobotname'), 'P2P_MapData', serialized);
+          put('Sent map: ' + mapName);
+          this.pMapSent = true;
+          this.pTimer = the.milliSeconds;
+          this.pState = sym('mapTransfer');
+        }
+      } else if (!eq(dot(G.gUserData, 'server'), 1)) {
+        // Client: immediately transition to mapTransfer to wait for data
+        this.pTimer = the.milliSeconds;
+        this.pState = sym('mapTransfer');
+      } else if (this.pMapSent) {
+        // Host already sent map, now waiting for client to install it
+        this.pState = sym('mapTransfer');
+      }
+    } else if (st === sym('mapTransfer')) {
+      // Wait for map to be installed by P2P message handler (s004)
+      // The handler sets G.gCustomMap when map data is received and deserialized
+      if (G.gCustomMap) {
+        put('Map installed: ' + G.gCustomMap);
+        // Leave #mapTransfer in place: exitFrame sees the installed map and
+        // jumps to the arena. Switching to #online here aborts the match first.
+      }
+    } else if (st === sym('online')) {
       G.gIRC.sendMessage(dot(G.gopponentdata, 'ircrobotname'), 'SMUS_AbortP2P', EMPTY);
       this.pState = sym('online');
       put('nu går vi till online');
@@ -208,6 +301,18 @@ export class P2PConnectFramescript extends Behavior {
       G.ChallengeList = new LList();
       this.pState = sym('waiting');
       JumpMovie('arena');
+    } else if (st === sym('mapSelect') || st === sym('mapTransfer')) {
+      // If we have map data and it's installed, proceed to arena
+      if (G.gCustomMap) {
+        G.gRoom.LeaveRoom();
+        G.gIRC.closeConnection();
+        G.ChallengeList = new LList();
+        this.pState = sym('waiting');
+        JumpMovie('arena');
+      } else {
+        // Not ready yet, stay in current state
+        if (the.milliSeconds - this.pTimer > 15000) this.pState = sym('online');
+      }
     }
   }
 

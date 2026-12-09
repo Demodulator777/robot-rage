@@ -8,7 +8,6 @@ import { FormatUserName, getUserIpCode } from '../robotwars/s004-new-init';
 import { challengerData, gameFixes } from '../fixes';
 import { DeclineChallenge, ReplaceWord } from './s004-lobby-moviescript';
 import { eq, setWordsBold } from './util';
-import { myPreset, presetOfNick } from '../presets';
 
 export class IncommingChallenge extends Behavior {
   sp = 0;
@@ -65,13 +64,9 @@ export class IncommingChallenge extends Behavior {
       const namestring = FormatUserName(lingoString(dot(first, 'ircrobotname')));
       let sx: string;
       const rank = dot(first, 'rank');
-      // An unranked robot on either side (movies/presets.ts): the challenger's preset is in its nick.
-      const theirs = presetOfNick(dot(first, 'ircrobotname'));
-      const mine = myPreset();
-      if (theirs && mine && theirs.id === mine.id) sx = `Unranked robot: ${theirs.name}, as yours. Wins and losses are recorded.`;
-      else if (theirs) sx = `Unranked robot: ${theirs.name}. You will only fight for glory.`;
-      else if (mine) sx = 'Your robot is unranked. You will only fight for glory.';
-      else if (voidp(rank)) sx = EMPTY;
+      if (voidp(rank)) sx = EMPTY;
+      else if (eq(dot(first, 'bot'), 1) && eq(dot(first, 'ranked'), 1)) sx = 'This is a ranked bot. Matches affect your score and stats.';
+      else if (eq(dot(first, 'bot'), 1)) sx = 'This is a practice robot. You fight for credits only; no ranking points or match stats.';
       else if (eq(rank, dot(G.gUserData, 'rank'))) sx = 'You are in the same ranking class. You will fight for points and credits.';
       else sx = 'You are NOT in the same ranking class. You will only fight for glory.';
       const opname = namestring;

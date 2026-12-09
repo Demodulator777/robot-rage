@@ -1,0 +1,1940 @@
+// The map builder: a top-down editor over the arena's own map pixels (mapdata.ts).
+//
+//   index.html?editor            start a new map
+//   index.html?editor&map=name   edit a saved one (?map=test or ?map=arena edits a copy of
+//                                a built-in: the test arena, or the local arena's layout)
+//
+// Pieces are drawn where the game puts them: walls, the floor pit, the fire pit, spike
+// traps, fences and floor paint. Save keeps the map in this browser; Play reloads the
+// arena with it (?map=name). The 3D view previews the same data and adds image layers
+// (editor3d.ts); the arena builds that world from the same map when it is played
+// (custommap.ts, mapscene.ts).
+
+import {
+  ARENA_LAYOUT,
+  FLOOR,
+  KERB_HEIGHT,
+  MAP,
+  WALL_HEIGHT,
+  blankMap,
+  deleteMap,
+  findMap,
+  isBuiltInMap,
+  saveMap,
+  savedMaps,
+  type GameMap,
+  mapExtents,
+  type ImageLayer,
+  type Prop,
+  type TextureSwap,
+  type ImageLayerMode,
+  type Rect,
+  type MapBackground,
+  MAP_BACKGROUNDS,
+  type MapBelow,
+  MAP_BELOW,
+} from './mapdata';
+import { createMapPreview, type MapPreview } from './editor3d';
+import { ARENA_MODELS, ARENA_TEXTURES } from './arenaworld';
+import { BACKGROUNDS, BELOW_OPTIONS, PROP_CATALOG, PROP_CATEGORIES, isGeneratedProp, propDefaults } from './props3d';
+
+/** The generated props (props3d.ts), grouped by category for the model menu. */
+const GENERATED_PROPS = PROP_CATEGORIES.map((category) => ({
+  category,
+  props: PROP_CATALOG.filter((p) => p.category === category),
+}));
+
+/** The arena's models a map can place as props: its scenery, not its weapon effects. */
+const PROP_MODELS = ARENA_MODELS.map((m) => m.name)
+  .filter((n) => !/^(olja|lim|pang|granat|mina|spik|laserray|pitsmoke|pitfire|explosion|dummy)/.test(n))
+  .sort();
+
+type Tool =
+  | 'select'
+  | 'kerb'
+  | 'wall'
+  | 'spikes'
+  | 'pit'
+  | 'cut'
+  | 'firepit'
+  | 'fence'
+  | 'paint'
+  | 'prop'
+  | 'extend'
+  | 'erase';
+
+const TOOLS: [Tool, string, string][] = [
+  ['select', 'Select', 'Click a piece to check it; Ctrl+Z undoes.'],
+  ['kerb', 'Kerb', 'Low wall: stops a robot, low enough to see over. Drag a rectangle.'],
+  ['wall', 'Wall', 'Full wall. Drag a rectangle.'],
+  ['spikes', 'Spike trap', 'Raises spikes under a robot that stays on it a second. Drag a rectangle.'],
+  ['pit', 'Floor pit', 'A hole a robot falls into. Drag a rectangle (one per map).'],
+  ['cut', 'Floor hole', 'Cut a hole in the floor: floor textures are cut away and a robot falls in. Drag a rectangle.'],
+  ['firepit', 'Fire pit', 'Burns robots that stop on it. Click to place (one per map).'],
+  ['fence', 'Fence', 'Collision line only: robots bounce off it; drag along the line. Place a fence texture prop on it for the visible fence. It is a dashed marker, not 3D geometry.'],
+  ['paint', 'Paint', 'Floor paint: looks only. Drag a rectangle.'],
+  ['prop', 'Prop', 'Click to place the chosen arena model; drag a prop to move it.'],
+  ['extend', 'Extend', 'Drag out floor beyond the arena: robots can drive there, and the edge moves out. On a map with its own floor; erase any old edge walls that would block the way.'],
+  ['erase', 'Erase', 'Click a piece to remove it.'],
+];
+
+/** Paint colours offered for decals. */
+const PALETTE = ['#d8a72c', '#b0452f', '#4aa09a', '#7d8895', '#e6e6e6', '#2e6fd0'];
+
+/** How an image layer can be used, in the order the menus offer them. */
+const IMAGE_MODES: [ImageLayerMode, string][] = [
+  ['floor', 'Floor texture'],
+  ['wall', 'Upright panel'],
+  ['walls', 'Wall texture (all walls)'],
+  ['kerbs', 'Kerb texture (all kerbs)'],
+];
+
+const isSkin = (mode: ImageLayerMode) => mode === 'walls' || mode === 'kerbs';
+
+/** The built-in maps offered in the list, with the note shown beside each. */
+const BUILT_INS: [name: string, note: string][] = [
+  ['test', 'test arena (Save writes over it)'],
+  ['arena', 'the local arena (edits make a copy)'],
+];
+
+/**
+ * The name a loaded map is edited under. The test arena keeps its own name, so saving it
+ * replaces the built-in test map (a saved map called "test" is found first); the local
+ * arena keeps its own collisions, so it is only ever edited as a copy.
+ */
+function copyName(name: string): string {
+  return name.toLowerCase() === 'arena' ? 'arena copy' : name;
+}
+
+/** Whether saving under this name replaces the built-in test arena. */
+const isTestMap = (name: string) => name.trim().toLowerCase() === 'test';
+
+const CSS = `
+#mapeditor { position: fixed; inset: 0; display: flex; background: #0b0d10; color: #ccc; font: 13px/1.35 system-ui, sans-serif; user-select: none; }
+#mapeditor canvas { flex: 1; min-width: 0; height: 100%; display: block; cursor: crosshair; touch-action: none; }
+#mapeditor aside { width: 300px; box-sizing: border-box; padding: 14px 16px; overflow-y: auto; background: #14171b; border-left: 1px solid #262c34; }
+#mapeditor h1 { margin: 0 0 2px; font-size: 16px; color: #fff; }
+#mapeditor .sub { margin: 0 0 12px; color: #7c8794; font-size: 12px; }
+#mapeditor h2 { margin: 16px 0 6px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #7c8794; }
+#mapeditor input[type=text], #mapeditor input[type=number], #mapeditor select { width: 100%; box-sizing: border-box; background: #1d222a; color: #eee; border: 1px solid #333c47; border-radius: 4px; padding: 5px 7px; font: inherit; }
+#mapeditor input[type=range] { width: 100%; accent-color: #6f8aa6; }
+#mapeditor .viewbar { display: flex; gap: 6px; margin-top: 8px; }
+#mapeditor .viewbar button { flex: 1; text-align: center; }
+#mapeditor .tools { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#mapeditor button { font: inherit; color: #ddd; background: #1d222a; border: 1px solid #333c47; border-radius: 4px; padding: 6px 8px; cursor: pointer; text-align: left; }
+#mapeditor button:hover { border-color: #4b5968; }
+#mapeditor button.on { background: #26313d; border-color: #6f8aa6; color: #fff; }
+#mapeditor .row { display: flex; gap: 6px; margin-top: 8px; }
+#mapeditor .row button { flex: 1; text-align: center; }
+#mapeditor .swatches { display: flex; gap: 6px; margin-top: 8px; }
+#mapeditor .swatches button { width: 26px; height: 22px; padding: 0; border-radius: 3px; border: 2px solid transparent; }
+#mapeditor .swatches button.on { border-color: #fff; }
+#mapeditor .maps { display: flex; flex-direction: column; gap: 4px; }
+#mapeditor .maps button { display: flex; justify-content: space-between; gap: 8px; }
+#mapeditor .maps .n { color: #7c8794; font-size: 11px; }
+#mapeditor .hint { margin: 8px 0 0; color: #7c8794; font-size: 12px; min-height: 34px; }
+#mapeditor .status { margin: 10px 0 0; color: #8fb98f; font-size: 12px; min-height: 16px; white-space: pre-wrap; }
+#mapeditor .field { display: flex; flex-direction: column; gap: 3px; color: #7c8794; font-size: 11px; }
+#mapeditor .check { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: #7c8794; font-size: 11px; }
+#mapeditor .check input { width: auto; margin: 0; accent-color: #6f8aa6; }
+#mapeditor .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+#mapeditor .image-row { display: flex; gap: 6px; margin-top: 8px; }
+#mapeditor .image-row input[type=text] { flex: 1; min-width: 0; }
+#mapeditor .image-row button { flex: none; }
+#mapeditor .layers { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+#mapeditor .layers .empty { margin: 0; color: #7c8794; font-size: 12px; }
+#mapeditor .layer { display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px; text-align: left; }
+#mapeditor .layer img { width: 42px; height: 30px; flex: none; object-fit: cover; border-radius: 3px; background: #0b0d10; }
+#mapeditor .layer-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#mapeditor .layer-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#mapeditor .layer-controls { margin-top: 8px; padding-top: 8px; border-top: 1px solid #262c34; }
+#mapeditor .bar { display: flex; gap: 6px; margin-top: 8px; }
+#mapeditor .bar button { flex: 1; text-align: center; }
+#mapeditor .viewnote { margin: 6px 0 0; color: #7c8794; font-size: 11px; overflow-wrap: anywhere; }
+`;
+
+interface Point {
+  h: number;
+  v: number;
+}
+
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
+const snap = (n: number) => Math.round(n / 10) * 10;
+
+/** A rectangle from two drag corners, snapped but not clamped (the Extend tool uses it). */
+function rawRect(a: Point, b: Point): Rect {
+  return {
+    left: snap(Math.min(a.h, b.h)),
+    top: snap(Math.min(a.v, b.v)),
+    right: snap(Math.max(a.h, b.h)),
+    bottom: snap(Math.max(a.v, b.v)),
+  };
+}
+
+/** A rectangle from two drag corners, snapped and kept inside the driveable floor. */
+function rectOf(ext: Rect, a: Point, b: Point): Rect {
+  return {
+    left: clamp(snap(Math.min(a.h, b.h)), ext.left, ext.right),
+    top: clamp(snap(Math.min(a.v, b.v)), ext.top, ext.bottom),
+    right: clamp(snap(Math.max(a.h, b.h)), ext.left, ext.right),
+    bottom: clamp(snap(Math.max(a.v, b.v)), ext.top, ext.bottom),
+  };
+}
+
+const inside = (r: Rect, p: Point) => p.h >= r.left && p.h <= r.right && p.v >= r.top && p.v <= r.bottom;
+
+/** Whether two map rects overlap (touching edges do not count). */
+const overlaps = (a: Rect, b: Rect) =>
+  a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  Object.assign(node, props);
+  node.append(...kids);
+  return node;
+}
+
+export function openMapEditor() {
+  const params = new URLSearchParams(location.search);
+  const wanted = params.get('map');
+  const start = (wanted && findMap(wanted)) ?? null;
+  let map: GameMap = start
+    ? { ...structuredClone(start), name: copyName(start.name) }
+    : blankMap('my map');
+  map.images ??= [];
+  map.props ??= [];
+  map.textures ??= [];
+  map.floorHoles ??= [];
+  let tool: Tool = 'kerb';
+  let propModel = PROP_CATALOG[0]?.name ?? PROP_MODELS[0] ?? '';
+  let selectedProp = -1;
+  let draggingProp: Prop | null = null;
+  let pan: { x: number; y: number; ox: number; oy: number } | null = null;
+  let spaceDown = false;
+  let paintColor = PALETTE[0];
+  let dragFrom: Point | null = null;
+  let dragTo: Point | null = null;
+  let hover: Point | null = null;
+  let view: '2d' | '3d' = '2d';
+  let imageMode: ImageLayerMode = 'floor';
+  let selectedImage = map.images.length ? 0 : -1;
+  let selectedAsset = -1;
+  let preview: MapPreview | null = null;
+  const history: string[] = [];
+
+  if (!document.getElementById('mapeditor-style')) {
+    document.head.append(el('style', { id: 'mapeditor-style', textContent: CSS }));
+  }
+
+  const canvas = el('canvas');
+  const canvas3d = el('canvas');
+  canvas3d.style.display = 'none';
+  canvas3d.style.cursor = 'grab';
+  const nameInput = el('input', { type: 'text', value: map.name, spellcheck: false });
+  const view2dButton = el('button', { textContent: '2D', title: 'Top-down map editing' });
+  const view3dButton = el('button', { textContent: '3D', title: 'Preview the arena and place image layers' });
+  const viewBar = el('div', { className: 'viewbar' }, view2dButton, view3dButton);
+  const piecesHeading = el('h2', { textContent: 'Pieces' });
+  const toolButtons = TOOLS.map(([id, label]) => {
+    const b = el('button', { textContent: label, title: '' });
+    b.dataset.tool = id;
+    return b;
+  });
+  const toolsRow = el('div', { className: 'tools' }, ...toolButtons);
+  const paintHeading = el('h2', { textContent: 'Paint colour' });
+  const swatchButtons = PALETTE.map((c) => {
+    const b = el('button', { title: c });
+    b.style.background = c;
+    b.dataset.color = c;
+    return b;
+  });
+  const swatchesRow = el('div', { className: 'swatches' }, ...swatchButtons);
+  const hint = el('p', { className: 'hint' });
+  const status = el('p', { className: 'status' });
+  const mapsList = el('div', { className: 'maps' });
+
+  // The 3D view's image-layer controls: import or link an image, then position it.
+  const modeSelect = (value: ImageLayerMode) => {
+    const select = el(
+      'select',
+      {},
+      ...IMAGE_MODES.map(([id, label]) => el('option', { value: id, textContent: label })),
+    );
+    select.value = value;
+    return select;
+  };
+  const imageModeSelect = modeSelect(imageMode);
+  const fileInput = el('input', { type: 'file', accept: 'image/*' });
+  fileInput.style.display = 'none';
+  const importButton = el('button', { textContent: 'Import image…' });
+  const urlInput = el('input', { type: 'text', placeholder: 'https://… image URL', spellcheck: false });
+  const addUrlButton = el('button', { textContent: 'Add' });
+  const layersList = el('div', { className: 'layers' });
+  const layerEditor = el('div', { className: 'layer-controls' });
+  // Props: the arena's own models this map places (arena maps only).
+  const propModelSelect = el('select');
+  for (const { category, props } of GENERATED_PROPS) {
+    const groupEl = el('optgroup', { label: category });
+    for (const def of props) groupEl.append(el('option', { value: def.name, textContent: def.label }));
+    propModelSelect.append(groupEl);
+  }
+  const arenaModels = el('optgroup', { label: 'Arena models' });
+  for (const n of PROP_MODELS) arenaModels.append(el('option', { value: n, textContent: n }));
+  propModelSelect.append(arenaModels);
+  propModelSelect.value = propModel;
+  propModelSelect.addEventListener('change', () => {
+    propModel = propModelSelect.value;
+    setTool('prop');
+  });
+  const propsList = el('div', { className: 'maps' });
+  const propEditor = el('div', { className: 'layer-controls' });
+  // Placement is a mode of its own: it stays on while placing several props, and can be
+  // switched off so a click on the map only selects, while a drag orbits.
+  const placeButton = el('button', { textContent: 'Place on floor: on' });
+  placeButton.addEventListener('click', () => setTool(tool === 'prop' ? 'select' : 'prop'));
+  const propsSection = el(
+    'div',
+    {},
+    el('h2', { textContent: 'Props' }),
+    el('p', {
+      className: 'viewnote',
+      textContent:
+                  'Generated props work on any arena; the arena models are the local arena\u2019s own scenery. Pick one, then click the floor (or press the Prop tool in 2D) to place it. Textures lie flat on the floor, pit pieces hang down the opening, and fences are panels you turn and line up; a new piece starts at its own scale, so floor textures are ready to cover ground. Drag a prop to move it, here or in the 3D view, or Shift-drag it to turn it about its own axis (Q/E turn the selected prop 15\u00b0 at a time); H and V are map pixels, elevation and scale are world units. A selected generated prop can also wear an image of its own: rust over a chain fence, soot up a chimney.',
+    }),
+    el('label', { className: 'field' }, 'Model to place', propModelSelect),
+    el('div', { className: 'bar' }, placeButton),
+    propsList,
+    propEditor,
+  );
+  propsSection.style.display = 'none';
+
+  // The arena's assets: every texture, the models that use it, and a replacement per asset.
+  // The 3D view's backdrop: the sky and distant scenery around the arena.
+  const backgroundSelect = el(
+    'select',
+    {},
+    ...BACKGROUNDS.map(({ id, label }) => el('option', { value: id, textContent: label })),
+  );
+  backgroundSelect.value = map.background ?? 'none';
+  backgroundSelect.addEventListener('change', () => {
+    pushHistory();
+    const next = backgroundSelect.value as MapBackground;
+    if (!MAP_BACKGROUNDS.includes(next) || next === (map.background ?? 'none')) return;
+    if (next === 'none') delete map.background;
+    else map.background = next;
+    previewImage();
+    say(`backdrop: ${BACKGROUNDS.find((b) => b.id === next)?.label ?? next}`);
+  });
+  const backdropSection = el(
+    'div',
+    {},
+    el('h2', { textContent: 'Sky & backdrop' }),
+    el('p', {
+      className: 'viewnote',
+      textContent: 'A sky and distant skyline drawn around the arena. It is saved with the map and shown in the game too.',
+    }),
+    el('label', { className: 'field' }, 'Backdrop', backgroundSelect),
+  );
+  backdropSection.style.display = 'none';
+
+  // What the rooftop stands on: the building's walls and the city below the floor's edge.
+  const belowSelect = el(
+    'select',
+    {},
+    ...BELOW_OPTIONS.map(({ id, label }) => el('option', { value: id, textContent: label })),
+  );
+  const belowDefault = (): MapBelow => map.below ?? (map.base === 'arena' ? 'none' : 'city');
+  belowSelect.value = belowDefault();
+  belowSelect.addEventListener('change', () => {
+    pushHistory();
+    const next = belowSelect.value as MapBelow;
+    if (!MAP_BELOW.includes(next) || next === belowDefault()) return;
+    map.below = next;
+    previewImage();
+    say(`below the arena: ${BELOW_OPTIONS.find((b) => b.id === next)?.label ?? next}`);
+  });
+  const belowSection = el(
+    'div',
+    {},
+    el('h2', { textContent: 'Under the arena' }),
+    el('p', {
+      className: 'viewnote',
+      textContent:
+        'The roof is the top of a building: this draws its walls and the city below, so a robot driving off the edge falls past windows and rooftops instead of into black. It is saved with the map and shown in the game too.',
+    }),
+    el('label', { className: 'field' }, 'Below', belowSelect),
+  );
+  belowSection.style.display = 'none';
+
+  const assetsList = el('div', { className: 'layers' });
+  const assetEditor = el('div', { className: 'layer-controls' });
+  const assetsSection = el(
+    'div',
+    {},
+    el('h2', { textContent: 'Arena assets' }),
+    el('p', {
+      className: 'viewnote',
+      textContent: 'Every texture the arena draws with and the models that use it. Pick one to change that asset on its own; it is saved with the map.',
+    }),
+    assetsList,
+    assetEditor,
+  );
+  assetsSection.style.display = 'none';
+
+  const imageSection = el(
+    'div',
+    { className: 'image-section' },
+    el('h2', { textContent: 'Image layers' }),
+    el('p', { className: 'viewnote', textContent: 'Floor textures lie flat; upright panels stand at their map position; wall and kerb textures skin every wall or kerb. Remote images must allow cross-origin loading.' }),
+    el('label', { className: 'field' }, 'New layer', imageModeSelect),
+    el('div', { className: 'row' }, importButton),
+    el('div', { className: 'image-row' }, urlInput, addUrlButton),
+    layersList,
+    layerEditor,
+    fileInput,
+  );
+  imageSection.style.display = 'none';
+
+  const root = el(
+    'div',
+    { id: 'mapeditor' },
+    canvas,
+    canvas3d,
+    el(
+      'aside',
+      {},
+      el('h1', { textContent: 'Map builder' }),
+      el('p', { className: 'sub', textContent: 'Pieces are placed in the arena\u2019s own map pixels. Save keeps the map in this browser.' }),
+      nameInput,
+      viewBar,
+      piecesHeading,
+      toolsRow,
+      paintHeading,
+      swatchesRow,
+      el(
+        'div',
+        { className: 'row' },
+        (() => {
+          const b = el('button', { textContent: 'Undo', title: 'Ctrl+Z' });
+          b.addEventListener('click', () => undo());
+          return b;
+        })(),
+        (() => {
+          const b = el('button', { textContent: 'New', title: 'Start an empty arena' });
+          b.addEventListener('click', () => {
+            if (!confirm('Start a new map? Unsaved changes to this one are lost.')) return;
+            pushHistory();
+            map = blankMap('my map');
+            nameInput.value = map.name;
+            selectedImage = -1;
+            selectedProp = -1;
+            refresh();
+          });
+          return b;
+        })(),
+        (() => {
+          const b = el('button', { textContent: 'Fit', title: 'Frame the whole arena' });
+          b.addEventListener('click', () => {
+            fitView();
+            draw();
+          });
+          return b;
+        })(),
+      ),
+      propsSection,
+      imageSection,
+      backdropSection,
+      belowSection,
+      assetsSection,
+      el('h2', { textContent: 'Saved maps' }),
+      mapsList,
+      el(
+        'div',
+        { className: 'row' },
+        (() => {
+          const b = el('button', { textContent: 'Save' });
+          b.addEventListener('click', () => save());
+          return b;
+        })(),
+        (() => {
+          const b = el('button', { textContent: 'Delete' });
+          b.addEventListener('click', () => {
+            if (!confirm(`Delete the saved map "${map.name}"?`)) return;
+            deleteMap(map.name);
+            say(isTestMap(map.name) ? `deleted ${map.name}: the built-in test arena is back` : `deleted ${map.name}`);
+            refresh();
+          });
+          return b;
+        })(),
+        (() => {
+          const b = el('button', { textContent: 'Play' });
+          b.title = 'Save and play this map in the arena';
+          b.addEventListener('click', () => {
+            if (!save()) return;
+            const p = new URLSearchParams(location.search);
+            p.delete('editor');
+            p.set('map', map.name);
+            // The builder has no account behind it: unless the address says which robot to
+            // play (user= or parts=), play with the test robot, as ?parts= does, rather than
+            // running into the login screen's default account.
+            if (!p.has('parts') && !p.has('user')) {
+              p.set('parts', 'r1,h2,ma1,b1,v6');
+              p.set('pos', 'f');
+            }
+            location.href = `index.html?${p.toString()}`;
+          });
+          return b;
+        })(),
+      ),
+      hint,
+      status,
+    ),
+  );
+  document.body.append(root);
+  document.title = 'Robot Rage: map builder';
+
+  function say(text: string) {
+    status.textContent = text;
+  }
+
+  function pushHistory() {
+    history.push(JSON.stringify(map));
+    if (history.length > 60) history.shift();
+  }
+
+  function undo() {
+    const prev = history.pop();
+    if (!prev) return say('nothing to undo');
+    map = JSON.parse(prev) as GameMap;
+    map.images ??= [];
+    map.props ??= [];
+    map.textures ??= [];
+    map.floorHoles ??= [];
+    selectedImage = map.images.length ? 0 : -1;
+    selectedProp = -1;
+    nameInput.value = map.name;
+    refresh();
+    say('undone');
+  }
+
+  function save(): boolean {
+    const name = (nameInput.value || '').trim();
+    if (!name) {
+      say('give the map a name first');
+      return false;
+    }
+    // The test arena can be saved over; the local arena cannot (its own world is not a map).
+    if (isBuiltInMap(name) && !isTestMap(name)) {
+      say(`"${name}" is a built-in map: pick another name`);
+      return false;
+    }
+    map.name = name;
+    try {
+      saveMap(map);
+    } catch (e) {
+      say(`could not save "${name}": ${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    }
+    refresh();
+    say(isTestMap(name) ? `saved "${name}": the game now plays this test arena` : `saved "${name}"`);
+    return true;
+  }
+
+  function load(name: string) {
+    const found = findMap(name);
+    if (!found) return;
+    pushHistory();
+    map = { ...structuredClone(found), name: copyName(found.name) };
+    map.images ??= [];
+    map.props ??= [];
+    map.textures ??= [];
+    map.floorHoles ??= [];
+    selectedImage = map.images.length ? 0 : -1;
+    selectedProp = -1;
+    nameInput.value = map.name;
+    refresh();
+    say(`editing ${found.name}`);
+  }
+
+  function setTool(t: Tool) {
+    tool = t;
+    dragFrom = dragTo = null;
+    refresh();
+  }
+
+  // ------------------------------------------------------------- the 3D view
+
+  function previewImage() {
+    if (view !== '3d' || !preview) return;
+    preview.setMap(map);
+    preview.setSelected(selectedProp);
+  }
+
+  function ensurePreview(): MapPreview {
+    if (!preview) {
+      const p = createMapPreview(canvas3d);
+      p.onPick = (index) => {
+        selectedProp = index;
+        refresh();
+      };
+      p.onPlace = (h, v) => {
+        pushHistory();
+        const defaults = propDefaults(propModel);
+        map.props!.push({
+          model: propModel,
+          h,
+          v,
+          elevation: defaults.elevation,
+          rotation: 0,
+          scale: defaults.scale,
+          visible: true,
+        });
+        selectedProp = map.props!.length - 1;
+        refresh();
+        say(`added ${propModel}`);
+      };
+      p.onMove = (index, h, v) => {
+        const prop = map.props?.[index];
+        if (!prop || (prop.h === h && prop.v === v)) return;
+        pushHistory();
+        prop.h = h;
+        prop.v = v;
+        refresh();
+      };
+      p.onRotate = (index, degrees) => {
+        const prop = map.props?.[index];
+        if (!prop) return;
+        const next = ((Math.round(degrees) % 360) + 360) % 360;
+        if (prop.rotation === next) return;
+        pushHistory();
+        prop.rotation = next;
+        refresh();
+        say(`rotated ${prop.model} to ${next}\u00b0`);
+      };
+      preview = p;
+    }
+    return preview;
+  }
+
+  function setView(next: '2d' | '3d') {
+    if (view === next) return;
+    view = next;
+    canvas.style.display = view === '2d' ? 'block' : 'none';
+    canvas3d.style.display = view === '3d' ? 'block' : 'none';
+    if (view === '3d') {
+      try {
+        const p = ensurePreview();
+        p.resize();
+        p.setMap(map);
+        p.frame();
+        p.start();
+      } catch (e) {
+        // No WebGL (or a lost context): keep the builder usable in 2D.
+        view = '2d';
+        canvas.style.display = 'block';
+        canvas3d.style.display = 'none';
+        say(`3D view is not available: ${e instanceof Error ? e.message : String(e)}`);
+        refresh();
+        return;
+      }
+    } else {
+      preview?.stop();
+    }
+    refresh();
+  }
+
+  function defaultImageLayer(src: string, name: string, mode: ImageLayerMode): ImageLayer {
+    if (isSkin(mode)) {
+      // A tile-sized square: walls (600 high) get a 640-unit tile, kerbs (150) a 160-unit one.
+      const tile = mode === 'walls' ? 32 : 8;
+      return {
+        src,
+        name,
+        mode,
+        h: (FLOOR.left + FLOOR.right) / 2,
+        v: (FLOOR.top + FLOOR.bottom) / 2,
+        width: tile,
+        height: tile,
+        elevation: 0,
+        rotation: 0,
+        opacity: 1,
+      };
+    }
+    if (mode === 'wall') {
+      return {
+        src,
+        name,
+        mode,
+        h: (mapExtents(map).left + mapExtents(map).right) / 2,
+        v: mapExtents(map).top + 45,
+        width: 420,
+        height: 230,
+        elevation: 0,
+        rotation: 0,
+        opacity: 1,
+      };
+    }
+    return {
+      src,
+      name,
+      mode,
+      h: (FLOOR.left + FLOOR.right) / 2,
+      v: (FLOOR.top + FLOOR.bottom) / 2,
+      width: FLOOR.right - FLOOR.left,
+      height: FLOOR.bottom - FLOOR.top,
+      elevation: 0,
+      rotation: 0,
+      opacity: 1,
+    };
+  }
+
+  /** A short label for an image source: the URL's file name, or "image" for a data URL. */
+  function imageName(src: string): string {
+    if (src.startsWith('data:')) return 'image';
+    try {
+      const file = new URL(src, location.href).pathname.split('/').pop() ?? '';
+      return decodeURIComponent(file).replace(/\.[^.]+$/, '') || 'image';
+    } catch {
+      return 'image';
+    }
+  }
+
+  /**
+   * Imported pictures live in localStorage with the map, so a big photo can fill it. Scale
+   * raster images down to a texture-friendly size and re-encode them; SVG stays as it is
+   * (small, and it stays sharp at any size). Null means the browser could not decode it.
+   */
+  function prepareImage(src: string): Promise<string | null> {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.addEventListener('load', () => {
+        if (src.startsWith('data:image/svg+xml')) return resolve(src);
+        const max = 1600;
+        const longest = Math.max(1, img.naturalWidth, img.naturalHeight);
+        const scale = Math.min(1, max / longest);
+        if (scale === 1 && src.length < 800_000) return resolve(src);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(src);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const small = canvas.toDataURL('image/webp', 0.9);
+        resolve(small.startsWith('data:image/webp') && small.length < src.length ? small : src);
+      });
+      img.addEventListener('error', () => resolve(null));
+      img.src = src;
+    });
+  }
+
+  function addImage(src: string, name: string, mode: ImageLayerMode) {
+    if (!src) return say('choose an image first');
+    pushHistory();
+    map.images.push(defaultImageLayer(src, name || 'image', mode));
+    selectedImage = map.images.length - 1;
+    refresh();
+    const label = IMAGE_MODES.find(([id]) => id === mode)?.[1].toLowerCase() ?? mode;
+    say(`added "${name || 'image'}" as ${label}`);
+  }
+
+  function rememberInput(input: HTMLElement) {
+    let before: string | null = null;
+    input.addEventListener('focus', () => {
+      before = JSON.stringify(map);
+    });
+    input.addEventListener('change', () => {
+      if (before !== null && before !== JSON.stringify(map)) {
+        history.push(before);
+        if (history.length > 60) history.shift();
+      }
+      before = null;
+    });
+  }
+
+  function numberField(label: string, value: number, step: number, set: (n: number) => void) {
+    const input = el('input', { type: 'number', value: String(Math.round(value * 10) / 10), step: String(step) });
+    input.addEventListener('input', () => {
+      const n = Number(input.value);
+      if (!Number.isFinite(n)) return;
+      set(n);
+      updateLayerSummary();
+      previewImage();
+      if (view === '2d') draw();
+    });
+    // Only remember the change for undo: rebuilding the controls on blur would steal focus
+    // from the next field and make the numbers impossible to type through.
+    rememberInput(input);
+    return el('label', { className: 'field' }, label, input);
+  }
+
+  /** The arena floor's own size in map pixels: a tiled floor layer covers all of it. */
+  const FLOOR_W = FLOOR.right - FLOOR.left;
+  const FLOOR_D = FLOOR.bottom - FLOOR.top;
+
+  /** How many tiles a tiled floor layer repeats across and down the floor. */
+  const tilesAcross = (layer: ImageLayer) =>
+    Math.max(1, Math.round(layer.tileCols ?? FLOOR_W / Math.max(1, layer.width)));
+  const tilesDown = (layer: ImageLayer) =>
+    Math.max(1, Math.round(layer.tileRows ?? FLOOR_D / Math.max(1, layer.height)));
+  /** A grid count: a whole number, small enough to stay a texture. */
+  const clampTiles = (n: number) => Math.max(1, Math.min(200, Math.round(n)));
+  /** Keep the layer's tile size in step with its grid, so the map reads the same elsewhere. */
+  function tileGrid(layer: ImageLayer) {
+    layer.tileCols = clampTiles(tilesAcross(layer));
+    layer.tileRows = clampTiles(tilesDown(layer));
+    layer.width = Math.max(1, FLOOR_W / layer.tileCols);
+    layer.height = Math.max(1, FLOOR_D / layer.tileRows);
+  }
+
+  function layerSummary(layer: ImageLayer): string {
+    const kind =
+      layer.mode === 'floor'
+        ? layer.tile
+          ? 'tiled floor'
+          : 'floor'
+        : layer.mode === 'wall'
+          ? 'upright'
+          : layer.mode === 'walls'
+            ? 'all walls'
+            : 'all kerbs';
+    return layer.mode === 'floor' && layer.tile
+      ? `${kind} · ${tilesAcross(layer)}×${tilesDown(layer)} tiles`
+      : `${kind} · ${Math.round(layer.width)}×${Math.round(layer.height)} px`;
+  }
+
+  function updateLayerSummary() {
+    const layer = map.images[selectedImage];
+    const note = layersList.querySelector<HTMLElement>('.layer.on .n');
+    if (!layer || !note) return;
+    note.textContent = layerSummary(layer);
+  }
+
+  function refreshImages() {
+    layersList.replaceChildren();
+    if (!map.images.length) {
+      selectedImage = -1;
+      layersList.append(el('p', { className: 'empty', textContent: 'No image layers yet.' }));
+    } else {
+      if (selectedImage < 0 || selectedImage >= map.images.length) selectedImage = 0;
+      map.images.forEach((layer, index) => {
+        const b = el('button', { className: 'layer', title: layer.name || 'image layer' });
+        b.classList.toggle('on', index === selectedImage);
+        const thumb = el('img', { src: layer.src, alt: '' });
+        thumb.loading = 'lazy';
+        const info = el(
+          'span',
+          { className: 'layer-info' },
+          el('span', { className: 'layer-name', textContent: layer.name || `layer ${index + 1}` }),
+          el('span', {
+            className: 'n',
+            textContent: layerSummary(layer),
+          }),
+        );
+        b.append(thumb, info);
+        b.addEventListener('click', () => {
+          selectedImage = index;
+          refreshImages();
+        });
+        layersList.append(b);
+      });
+    }
+
+    layerEditor.replaceChildren();
+    const layer = map.images[selectedImage];
+    if (!layer) return;
+
+    const mode = modeSelect(layer.mode);
+    mode.addEventListener('change', () => {
+      const next = mode.value as ImageLayerMode;
+      if (!IMAGE_MODES.some(([id]) => id === next) || next === layer.mode) return;
+      pushHistory();
+      // Each mode uses the layer's size very differently, so start the new mode from its
+      // sensible default instead of turning a floor texture into a huge upright panel.
+      Object.assign(layer, defaultImageLayer(layer.src, layer.name, next), { opacity: layer.opacity });
+      refresh();
+    });
+
+    const skin = isSkin(layer.mode);
+    // A tiled floor layer repeats one tile size over the whole floor, so it takes tile
+    // sizes where a placed floor layer takes a position and a size.
+    const tiled = layer.mode === 'floor' && layer.tile === true;
+    const tileToggle =
+      layer.mode === 'floor'
+        ? (() => {
+            const box = el('input', { type: 'checkbox', checked: tiled });
+            box.addEventListener('change', () => {
+              pushHistory();
+              layer.tile = box.checked;
+              // Turning tiling on starts a grid: at least 2 x 2, so it is a pattern rather
+              // than one stretched copy.
+              if (box.checked) {
+                layer.tileCols = Math.max(2, tilesAcross(layer));
+                layer.tileRows = Math.max(2, tilesDown(layer));
+                tileGrid(layer);
+              }
+              refresh();
+            });
+            return el('label', { className: 'check' }, box, 'Tile over the whole floor');
+          })()
+        : null;
+    const fields = el(
+      'div',
+      { className: 'grid2' },
+      ...(skin
+        ? [
+            numberField('Tile width (map px)', layer.width, 2, (n) => (layer.width = Math.max(1, n))),
+            numberField('Tile height (map px)', layer.height, 2, (n) => (layer.height = Math.max(1, n))),
+          ]
+        : tiled
+          ? [
+              numberField('Tiles across', tilesAcross(layer), 1, (n) => {
+                layer.tileCols = clampTiles(n);
+                tileGrid(layer);
+              }),
+              numberField('Tiles down', tilesDown(layer), 1, (n) => {
+                layer.tileRows = clampTiles(n);
+                tileGrid(layer);
+              }),
+            ]
+          : [
+            numberField('H (map px)', layer.h, 10, (n) => (layer.h = n)),
+            numberField('V (map px)', layer.v, 10, (n) => (layer.v = n)),
+            numberField('Width (map px)', layer.width, 10, (n) => (layer.width = Math.max(1, n))),
+            numberField('Height (map px)', layer.height, 10, (n) => (layer.height = Math.max(1, n))),
+            numberField('Elevation', layer.elevation, 10, (n) => (layer.elevation = n)),
+            numberField('Rotation°', layer.rotation, 5, (n) => (layer.rotation = n)),
+          ]),
+    );
+
+    const opacity = el('input', {
+      type: 'range',
+      min: '0',
+      max: '100',
+      step: '1',
+      value: String(Math.round(layer.opacity * 100)),
+    });
+    opacity.addEventListener('input', () => {
+      layer.opacity = Number(opacity.value) / 100;
+      previewImage();
+    });
+    rememberInput(opacity);
+    const opacityField = el('label', { className: 'field' }, 'Opacity', opacity);
+
+    const orderBar = el(
+      'div',
+      { className: 'bar' },
+      (() => {
+        const b = el('button', { textContent: 'Send back', title: 'Draw this layer under the others' });
+        b.disabled = selectedImage <= 0;
+        b.addEventListener('click', () => {
+          if (selectedImage <= 0) return;
+          pushHistory();
+          const [layerToMove] = map.images.splice(selectedImage, 1);
+          map.images.unshift(layerToMove);
+          selectedImage = 0;
+          refresh();
+        });
+        return b;
+      })(),
+      (() => {
+        const b = el('button', { textContent: 'Bring front', title: 'Draw this layer over the others' });
+        b.disabled = selectedImage >= map.images.length - 1;
+        b.addEventListener('click', () => {
+          if (selectedImage >= map.images.length - 1) return;
+          pushHistory();
+          const [layerToMove] = map.images.splice(selectedImage, 1);
+          map.images.push(layerToMove);
+          selectedImage = map.images.length - 1;
+          refresh();
+        });
+        return b;
+      })(),
+    );
+
+    const editBar = el(
+      'div',
+      { className: 'bar' },
+      (() => {
+        const b = el('button', { textContent: 'Reset placement' });
+        b.addEventListener('click', () => {
+          pushHistory();
+          Object.assign(layer, defaultImageLayer(layer.src, layer.name, layer.mode), { opacity: layer.opacity });
+          refresh();
+        });
+        return b;
+      })(),
+      (() => {
+        const b = el('button', { textContent: 'Delete layer' });
+        b.addEventListener('click', () => {
+          pushHistory();
+          map.images.splice(selectedImage, 1);
+          selectedImage = Math.min(selectedImage, map.images.length - 1);
+          refresh();
+          say('deleted image layer');
+        });
+        return b;
+      })(),
+    );
+
+    layerEditor.append(
+      el('label', { className: 'field' }, 'Placement', mode),
+      ...(tileToggle ? [tileToggle] : []),
+      fields,
+      opacityField,
+      orderBar,
+      editBar,
+    );
+    if (tiled) {
+      layerEditor.append(
+        el('p', {
+          className: 'viewnote',
+          textContent: 'The image repeats in a grid over the whole floor, so a small image covers a big arena; the pit is cut out of it.',
+        }),
+      );
+    }
+    if (skin) {
+      const target = layer.mode === 'walls' ? 'wall' : 'kerb';
+      layerEditor.append(
+        el('p', {
+          className: 'viewnote',
+          textContent: `Applied to every ${target} automatically. If several ${target}-texture layers exist, the topmost one is used.`,
+        }),
+      );
+    }
+    layerEditor.append(
+      el('p', { className: 'viewnote', textContent: layer.src.startsWith('data:') ? 'Imported image (stored with the map).' : layer.src }),
+    );
+  }
+
+  // ------------------------------------------------------------- the drawing
+
+  let scale = 1;
+  let ox = 0;
+  let oy = 0;
+  let fitted = false;
+
+  /** Frame the whole arena: the starting view, and what the Fit button returns to. */
+  function fitView() {
+    const pad = 22;
+    const w = Math.max(1, canvas.clientWidth);
+    const h = Math.max(1, canvas.clientHeight);
+    const ext = mapExtents(map);
+    const viewW = ext.right - ext.left + 60;
+    const viewH = ext.bottom - ext.top + 60;
+    scale = Math.max(0.1, Math.min((w - pad * 2) / viewW, (h - pad * 2) / viewH));
+    ox = (w - viewW * scale) / 2 - (ext.left - 30) * scale;
+    oy = (h - viewH * scale) / 2 - (ext.top - 30) * scale;
+    fitted = true;
+  }
+
+  /** Zoom about a point on the canvas (wheel). */
+  function zoomAt(mx: number, my: number, factor: number) {
+    const h = (mx - ox) / scale;
+    const v = (my - oy) / scale;
+    scale = Math.max(0.15, Math.min(10, scale * factor));
+    ox = mx - h * scale;
+    oy = my - v * scale;
+    draw();
+  }
+
+  const px = (h: number) => ox + h * scale;
+  const py = (v: number) => oy + v * scale;
+
+  function draw() {
+    const dpr = devicePixelRatio || 1;
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    const ctx = canvas.getContext('2d')!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0b0d10';
+    ctx.fillRect(0, 0, w, h);
+
+    if (!fitted) fitView();
+
+    // The floor and its grid: the arena's own rectangle, or the bigger area it has been
+    // extended to with the Extend tool.
+    const ext = mapExtents(map);
+    ctx.fillStyle = '#151b22';
+    ctx.fillRect(px(ext.left), py(ext.top), (ext.right - ext.left) * scale, (ext.bottom - ext.top) * scale);
+    const bands: Rect[] = [];
+    if (ext.top < FLOOR.top) bands.push({ left: ext.left, top: ext.top, right: ext.right, bottom: FLOOR.top });
+    if (ext.bottom > FLOOR.bottom) bands.push({ left: ext.left, top: FLOOR.bottom, right: ext.right, bottom: ext.bottom });
+    if (ext.left < FLOOR.left) bands.push({ left: ext.left, top: FLOOR.top, right: FLOOR.left, bottom: FLOOR.bottom });
+    if (ext.right > FLOOR.right) bands.push({ left: FLOOR.right, top: FLOOR.top, right: ext.right, bottom: FLOOR.bottom });
+    for (const band of bands) {
+      ctx.fillStyle = 'rgba(120, 132, 144, 0.18)';
+      ctx.fillRect(px(band.left), py(band.top), (band.right - band.left) * scale, (band.bottom - band.top) * scale);
+    }
+    ctx.strokeStyle = '#2b333d';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(px(ext.left) + 0.5, py(ext.top) + 0.5, (ext.right - ext.left) * scale, (ext.bottom - ext.top) * scale);
+    for (let hh = ext.left; hh <= ext.right; hh += 25) {
+      ctx.strokeStyle = hh % 100 === 0 ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.03)';
+      ctx.beginPath();
+      ctx.moveTo(Math.round(px(hh)) + 0.5, py(ext.top));
+      ctx.lineTo(Math.round(px(hh)) + 0.5, py(ext.bottom));
+      ctx.stroke();
+    }
+    for (let vv = ext.top; vv <= ext.bottom; vv += 25) {
+      ctx.strokeStyle = vv % 100 === 0 ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.03)';
+      ctx.beginPath();
+      ctx.moveTo(px(ext.left), Math.round(py(vv)) + 0.5);
+      ctx.lineTo(px(ext.right), Math.round(py(vv)) + 0.5);
+      ctx.stroke();
+    }
+
+    const rect = (r: Rect) => [px(r.left), py(r.top), (r.right - r.left) * scale, (r.bottom - r.top) * scale] as const;
+    const fillRect = (r: Rect, color: string, stroke?: string) => {
+      const [x, y, rw, rh] = rect(r);
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, rw, rh);
+      if (stroke) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 0.5, y + 0.5, rw, rh);
+      }
+    };
+
+    // A map built on the local arena plays on the arena's own world and collisions, so
+    // the arena's walls, hole, fire pit and fence are drawn here as a guide: they cannot
+    // be selected or erased, they belong to the arena.
+    if (map.base === 'arena') {
+      ctx.save();
+      ctx.globalAlpha = 0.55;
+      for (const wl of ARENA_LAYOUT.walls) fillRect(wl, '#5b6673');
+      const arenaPit = ARENA_LAYOUT.pit;
+      fillRect({ left: arenaPit.left - 6, top: arenaPit.top - 6, right: arenaPit.right + 6, bottom: arenaPit.bottom + 6 }, '#5f6875');
+      fillRect(arenaPit, '#000');
+      const arenaFire = ARENA_LAYOUT.firePit;
+      ctx.beginPath();
+      ctx.arc(px(arenaFire.h), py(arenaFire.v), arenaFire.radius * scale, 0, Math.PI * 2);
+      ctx.strokeStyle = '#8b95a3';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      const arenaFence = ARENA_LAYOUT.fence;
+      ctx.strokeStyle = '#8b95a3';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(px(arenaFence.h), py(arenaFence.top));
+      ctx.lineTo(px(arenaFence.h), py(arenaFence.bottom));
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Decals, under everything else.
+    for (const d of map.decals) {
+      ctx.globalAlpha = 0.55;
+      fillRect(d, d.color);
+      ctx.globalAlpha = 1;
+    }
+
+    // Floor holes: cut clean through the floor, so show the dark below.
+    for (const hole of map.floorHoles ?? []) {
+      fillRect(hole, '#0b0d10', '#6f8aa6');
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(px(hole.left), py(hole.top), (hole.right - hole.left) * scale, (hole.bottom - hole.top) * scale);
+      ctx.clip();
+      ctx.strokeStyle = 'rgba(111, 138, 166, 0.35)';
+      ctx.lineWidth = 1;
+      const step = 16;
+      for (let k = -h; k < w + h; k += step) {
+        ctx.beginPath();
+        ctx.moveTo(k, 0);
+        ctx.lineTo(k + h, h);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // The floor pit: the hole with its coping.
+    if (map.pit) {
+      const p = map.pit;
+      fillRect({ left: p.left - 6, top: p.top - 6, right: p.right + 6, bottom: p.bottom + 6 }, '#7d8895');
+      fillRect(p, '#000');
+    }
+
+    // The fire pit: the grate circle.
+    if (map.firePit) {
+      const cx = px(map.firePit.h);
+      const cy = py(map.firePit.v);
+      ctx.beginPath();
+      ctx.arc(cx, cy, map.firePit.radius * scale, 0, Math.PI * 2);
+      ctx.fillStyle = '#15181d';
+      ctx.fill();
+      ctx.strokeStyle = '#5a6270';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    // Spike traps.
+    for (const t of map.traps) {
+      fillRect(t, '#2a2f38', '#b3703a');
+      ctx.strokeStyle = '#c8d0dc';
+      ctx.lineWidth = 1;
+      const step = 14;
+      for (let hh = t.left + step / 2; hh < t.right; hh += step) {
+        for (let vv = t.top + step / 2; vv < t.bottom; vv += step) {
+          const x = px(hh);
+          const y = py(vv);
+          ctx.beginPath();
+          ctx.moveTo(x, y - 3);
+          ctx.lineTo(x + 3, y + 3);
+          ctx.lineTo(x - 3, y + 3);
+          ctx.closePath();
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Fences: a thin marker line only (the fence's visible piece is a texture prop placed on
+    // top). The 3D map draws no fence geometry, so this is where we see where to place it.
+    for (const f of map.fences) {
+      ctx.strokeStyle = '#8b95a3';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(px(f.h), py(f.top));
+      ctx.lineTo(px(f.h), py(f.bottom));
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Walls.
+    for (const wl of map.walls) {
+      fillRect(wl, wl.height <= KERB_HEIGHT ? '#8e97a6' : '#4aa09a', '#101418');
+    }
+
+    // Props: the arena's models this map places or hides, with their facing.
+    (map.props ?? []).forEach((prop, index) => {
+      const x = px(prop.h);
+      const y = py(prop.v);
+      const selected = index === selectedProp;
+      // Flat pieces (floor textures, pit linings, fence panels) cover real ground, so the
+      // marker grows with their footprint instead of staying a small cross.
+      const footprint = (propDefaults(prop.model).footprint * prop.scale) / 20;
+      const half = footprint > 14 ? footprint / 2 : 7;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate((prop.rotation * Math.PI) / 180);
+      if (footprint > 14) {
+        ctx.fillStyle = prop.visible ? 'rgba(159, 208, 196, 0.1)' : 'rgba(138, 90, 90, 0.08)';
+        ctx.fillRect(-half, -half, half * 2, half * 2);
+      }
+      ctx.strokeStyle = prop.visible ? (selected ? '#ffd76a' : '#9fd0c4') : '#8a5a5a';
+      ctx.lineWidth = selected ? 2 : 1;
+      ctx.strokeRect(-half, -half, half * 2, half * 2);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(half + 7, 0);
+      ctx.stroke();
+      ctx.restore();
+      if (selected) {
+        ctx.fillStyle = '#ffd76a';
+        ctx.font = '11px ui-monospace, monospace';
+        ctx.fillText(prop.model, x + 11, y - 10);
+      }
+    });
+
+    // The map's driveable area (the collision bitmaps cover this, not just the original MAP).
+    const drive = mapExtents(map);
+    ctx.setLineDash([6, 5]);
+    ctx.strokeStyle = 'rgba(140, 170, 200, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(px(drive.left) + 0.5, py(drive.top) + 0.5, (drive.right - drive.left) * scale, (drive.bottom - drive.top) * scale);
+    ctx.setLineDash([]);
+
+    // The shape being dragged.
+    if (dragFrom && dragTo) {
+      ctx.strokeStyle = '#e8d178';
+      ctx.lineWidth = 1.5;
+      // Fence preview: the line being drawn now, before it is added to the map.
+      if (tool === 'fence') {
+        const hh = snap(dragFrom.h);
+        ctx.beginPath();
+        ctx.moveTo(px(hh), py(Math.min(dragFrom.v, dragTo.v)));
+        ctx.lineTo(px(hh), py(Math.max(dragFrom.v, dragTo.v)));
+        ctx.stroke();
+      } else {
+        // Extend previews the raw drag, so dragging past the current edge still shows it.
+        const r = tool === 'extend' ? rawRect(dragFrom, dragTo) : rectOf(mapExtents(map), dragFrom, dragTo);
+        ctx.strokeRect(px(r.left), py(r.top), (r.right - r.left) * scale, (r.bottom - r.top) * scale);
+        if (tool === 'paint' || tool === 'cut') {
+          ctx.globalAlpha = tool === 'paint' ? 0.35 : 0.6;
+          ctx.fillStyle = tool === 'paint' ? paintColor : '#0b0d10';
+          ctx.fillRect(px(r.left), py(r.top), (r.right - r.left) * scale, (r.bottom - r.top) * scale);
+          ctx.globalAlpha = 1;
+        }
+      }
+    }
+
+    // Where the pointer is, in map pixels.
+    if (hover) {
+      ctx.fillStyle = 'rgba(230, 235, 245, 0.8)';
+      ctx.font = '12px ui-monospace, monospace';
+      ctx.fillText(`${Math.round(hover.h)}, ${Math.round(hover.v)}`, w - 110, h - 12);
+    }
+  }
+
+  // ------------------------------------------------------------- the editing
+
+  /** The map pixel under a pointer event. */
+  function pointAt(ev: PointerEvent): Point {
+    const box = canvas.getBoundingClientRect();
+    return {
+      h: (ev.clientX - box.left - ox) / scale,
+      v: (ev.clientY - box.top - oy) / scale,
+    };
+  }
+
+  /** Put the dragged shape into the map; true when something changed. */
+  function place(from: Point, to: Point): boolean {
+    const r = rectOf(mapExtents(map), from, to);
+    if (tool === 'fence') {
+      const ext = mapExtents(map);
+      const hh = clamp(snap(from.h), ext.left, ext.right);
+      const top = clamp(snap(Math.min(from.v, to.v)), ext.top, ext.bottom);
+      const bottom = clamp(snap(Math.max(from.v, to.v)), ext.top, ext.bottom);
+      if (bottom - top < 20) return false;
+      pushHistory();
+      map.fences.push({ h: hh, top, bottom });
+      say(`fence at h ${hh}`);
+      return true;
+    }
+    if (tool === 'extend') {
+      if (map.base === 'arena') {
+        say('the local arena keeps its own floor: extend needs a map with its own floor');
+        return false;
+      }
+      const ext = mapExtents(map);
+      const raw = rawRect(from, to);
+      if (raw.right - raw.left < 20 || raw.bottom - raw.top < 20) return false;
+      const next: Rect = {
+        left: Math.min(ext.left, raw.left),
+        top: Math.min(ext.top, raw.top),
+        right: Math.max(ext.right, raw.right),
+        bottom: Math.max(ext.bottom, raw.bottom),
+      };
+      // A track can be several arenas across. This cap keeps the 3D preview and the
+      // collision bitmaps sane, and still allows a floor about 5 x 5 arenas.
+      if (next.right - next.left > 4000 || next.bottom - next.top > 4000) {
+        say('that would make the floor too big: keep it under 4000 x 4000 map pixels');
+        return false;
+      }
+      if (next.left === ext.left && next.top === ext.top && next.right === ext.right && next.bottom === ext.bottom) {
+        say('already inside the floor: drag outside the arena edge to extend it');
+        return false;
+      }
+      pushHistory();
+      map.extents = next;
+      fitView();
+      say(`floor extended: ${next.left},${next.top} → ${next.right},${next.bottom}`);
+      return true;
+    }
+    if (r.right - r.left < 10 || r.bottom - r.top < 10) return false;
+    if (tool === 'cut') {
+      // The local arena's floor is part of its own world: a hole here would only cut the
+      // map's textures, not the floor the robot drives on, so use a map with its own floor.
+      if (map.base === 'arena') {
+        say('the local arena keeps its own floor: a floor hole needs a map with its own floor');
+        return false;
+      }
+      const blocked =
+        (map.pit && overlaps(r, expand(map.pit, 14))) ||
+        (map.floorHoles ?? []).some((hole) => overlaps(r, hole));
+      if (blocked) {
+        say('that overlaps the pit or another floor hole: leave a gap or erase the old hole first');
+        return false;
+      }
+      pushHistory();
+      map.floorHoles ??= [];
+      map.floorHoles.push(r);
+      say(`floor hole ${r.left},${r.top} → ${r.right},${r.bottom}`);
+      return true;
+    }
+    pushHistory();
+    if (tool === 'kerb' || tool === 'wall') {
+      map.walls.push({ ...r, height: tool === 'kerb' ? KERB_HEIGHT : WALL_HEIGHT });
+      say(`${tool} ${r.left},${r.top} → ${r.right},${r.bottom}`);
+    } else if (tool === 'spikes') {
+      map.traps.push(r);
+      say(`spike trap ${r.left},${r.top} → ${r.right},${r.bottom}`);
+    } else if (tool === 'pit') {
+      map.pit = r;
+      say(`floor pit ${r.left},${r.top} → ${r.right},${r.bottom}`);
+    } else if (tool === 'paint') {
+      map.decals.push({ ...r, color: paintColor });
+      say(`paint ${r.left},${r.top} → ${r.right},${r.bottom}`);
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  /** Take out whatever piece is under p; true when something went. */
+  function eraseAt(p: Point): boolean {
+    for (let i = map.decals.length - 1; i >= 0; i--) {
+      if (inside(map.decals[i], p)) {
+        pushHistory();
+        map.decals.splice(i, 1);
+        return true;
+      }
+    }
+    const holes = map.floorHoles ?? [];
+    for (let i = holes.length - 1; i >= 0; i--) {
+      if (inside(holes[i], p)) {
+        pushHistory();
+        holes.splice(i, 1);
+        return true;
+      }
+    }
+    if (map.pit && inside(expand(map.pit, 6), p)) {
+      pushHistory();
+      map.pit = null;
+      return true;
+    }
+    if (map.firePit && Math.hypot(map.firePit.h - p.h, map.firePit.v - p.v) <= map.firePit.radius) {
+      pushHistory();
+      map.firePit = null;
+      return true;
+    }
+    for (let i = map.traps.length - 1; i >= 0; i--) {
+      if (inside(map.traps[i], p)) {
+        pushHistory();
+        map.traps.splice(i, 1);
+        return true;
+      }
+    }
+    for (let i = map.fences.length - 1; i >= 0; i--) {
+      const f = map.fences[i];
+      if (Math.abs(p.h - f.h) <= 8 && p.v >= f.top && p.v <= f.bottom) {
+        pushHistory();
+        map.fences.splice(i, 1);
+        return true;
+      }
+    }
+    for (let i = map.walls.length - 1; i >= 0; i--) {
+      if (inside(map.walls[i], p)) {
+        pushHistory();
+        map.walls.splice(i, 1);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  const expand = (r: Rect, n: number): Rect => ({ left: r.left - n, top: r.top - n, right: r.right + n, bottom: r.bottom + n });
+
+  canvas.addEventListener('pointerdown', (ev) => {
+    try {
+      canvas.setPointerCapture(ev.pointerId);
+    } catch {
+      // A pointer the browser no longer tracks: the drag still works without capture.
+    }
+    // Middle or right button, or the space bar held: move the view instead of editing.
+    if (ev.button === 1 || ev.button === 2 || spaceDown) {
+      pan = { x: ev.clientX, y: ev.clientY, ox, oy };
+      return;
+    }
+    const p = pointAt(ev);
+    if (tool === 'prop') {
+      const hit = propAt(p);
+      if (hit >= 0) {
+        selectedProp = hit;
+        draggingProp = map.props![hit];
+      } else {
+        pushHistory();
+        const defaults = propDefaults(propModel);
+        const prop: Prop = {
+          model: propModel,
+          h: snap(p.h),
+          v: snap(p.v),
+          elevation: defaults.elevation,
+          rotation: 0,
+          scale: defaults.scale,
+          visible: true,
+        };
+        map.props!.push(prop);
+        selectedProp = map.props!.length - 1;
+        draggingProp = prop;
+        say(`added ${prop.model}`);
+      }
+      refresh();
+      return;
+    }
+    if (tool === 'erase') {
+      if (eraseAt(p)) {
+        refresh();
+        say('erased');
+      }
+      return;
+    }
+    if (tool === 'select') {
+      const hit = propAt(p);
+      if (hit >= 0) {
+        selectedProp = hit;
+        refresh();
+      }
+      return;
+    }
+    if (tool === 'firepit') {
+      const ext = mapExtents(map);
+      if (p.h < ext.left || p.h > ext.right || p.v < ext.top || p.v > ext.bottom) return;
+      pushHistory();
+      map.firePit = { h: snap(p.h), v: snap(p.v), radius: 35 };
+      refresh();
+      say(`fire pit at ${snap(p.h)}, ${snap(p.v)}`);
+      return;
+    }
+    dragFrom = p;
+    dragTo = p;
+    draw();
+  });
+
+  canvas.addEventListener('pointermove', (ev) => {
+    if (pan) {
+      ox = pan.ox + (ev.clientX - pan.x);
+      oy = pan.oy + (ev.clientY - pan.y);
+      draw();
+      return;
+    }
+    const p = pointAt(ev);
+    hover = p;
+    if (draggingProp) {
+      // No clamp: a prop may sit outside the floor (scenery, a building beside the track).
+      // Clamping to the original arena rect was what dragged an outside prop back in.
+      draggingProp.h = snap(p.h);
+      draggingProp.v = snap(p.v);
+      draw();
+      return;
+    }
+    if (dragFrom) dragTo = p;
+    draw();
+  });
+
+  canvas.addEventListener('pointerup', (ev) => {
+    if (pan) {
+      pan = null;
+      return;
+    }
+    if (draggingProp) {
+      draggingProp = null;
+      refresh();
+      return;
+    }
+    if (!dragFrom) return;
+    const p = pointAt(ev);
+    const from = dragFrom;
+    dragFrom = dragTo = null;
+    if (place(from, p)) refresh();
+    else draw();
+  });
+
+  canvas.addEventListener('pointercancel', () => {
+    dragFrom = dragTo = null;
+    draggingProp = null;
+    pan = null;
+    draw();
+  });
+
+  // Wheel zoom about the pointer, and right-click drag pans (no browser menu).
+  canvas.addEventListener(
+    'wheel',
+    (ev) => {
+      ev.preventDefault();
+      const box = canvas.getBoundingClientRect();
+      zoomAt(ev.clientX - box.left, ev.clientY - box.top, Math.exp(-ev.deltaY * 0.0015));
+    },
+    { passive: false },
+  );
+  canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
+
+  /** The prop under a map point (its marker), or -1. */
+  function propAt(p: Point): number {
+    const props = map.props ?? [];
+    const radius = 14 / Math.max(0.15, scale);
+    let best = -1;
+    let bestD = Infinity;
+    props.forEach((prop, index) => {
+      const d = Math.hypot(prop.h - p.h, prop.v - p.v);
+      const footprint = (propDefaults(prop.model).footprint * prop.scale) / 20;
+      if (d <= Math.max(18, radius, footprint / 2) && d < bestD) {
+        best = index;
+        bestD = d;
+      }
+    });
+    return best;
+  }
+
+  /** Turn the selected prop about its vertical axis (Q/E, in either view). */
+  function rotateSelected(delta: number) {
+    const prop = map.props?.[selectedProp];
+    if (!prop) return;
+    pushHistory();
+    prop.rotation = ((Math.round(prop.rotation + delta) % 360) + 360) % 360;
+    refresh();
+    say(`rotation ${prop.rotation}\u00b0`);
+  }
+
+  nameInput.addEventListener('input', () => {
+    map.name = nameInput.value;
+  });
+
+  document.addEventListener('keydown', (ev) => {
+    const target = ev.target as HTMLElement | null;
+    if (target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName)) return;
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') {
+      ev.preventDefault();
+      undo();
+    } else if (ev.key === 'Escape') {
+      dragFrom = dragTo = null;
+      draw();
+    } else if (ev.code === 'Space') {
+      ev.preventDefault();
+      spaceDown = true;
+    } else if ((ev.key === 'q' || ev.key === 'e' || ev.key === 'Q' || ev.key === 'E') && selectedProp >= 0) {
+      ev.preventDefault();
+      rotateSelected(ev.key.toLowerCase() === 'q' ? -15 : 15);
+    } else if (view === '2d') {
+      if (ev.key === '1') setTool('kerb');
+      else if (ev.key === '2') setTool('wall');
+      else if (ev.key === '3') setTool('spikes');
+      else if (ev.key === '4') setTool('pit');
+      else if (ev.key.toLowerCase() === 'c') setTool('cut');
+      else if (ev.key === '5') setTool('firepit');
+      else if (ev.key === '6') setTool('fence');
+      else if (ev.key === '7') setTool('paint');
+      else if (ev.key === '8') setTool('erase');
+      else if (ev.key === '9') setTool('prop');
+      else if (ev.key === '0') setTool('select');
+    }
+  });
+
+  document.addEventListener('keyup', (ev) => {
+    if (ev.code === 'Space') spaceDown = false;
+  });
+
+  window.addEventListener('resize', () => {
+    if (view === '2d') draw();
+    else preview?.resize();
+  });
+
+  // ------------------------------------------------------------- props and assets
+
+  /** The props list, and the fields of the selected one. */
+  function refreshProps() {
+    propsList.replaceChildren();
+    const props = map.props ?? [];
+    if (!props.length) {
+      propsList.append(el('p', { className: 'empty', textContent: 'No props yet: pick a model and click the floor.' }));
+    } else {
+      if (selectedProp >= props.length) selectedProp = props.length - 1;
+      props.forEach((prop, index) => {
+        const b = el(
+          'button',
+          {},
+          el('span', { textContent: prop.model }),
+          el('span', { className: 'n', textContent: `${Math.round(prop.h)}, ${Math.round(prop.v)}${prop.visible ? '' : ' · hidden'}` }),
+        );
+        b.classList.toggle('on', index === selectedProp);
+        b.addEventListener('click', () => {
+          selectedProp = index;
+          refresh();
+        });
+        propsList.append(b);
+      });
+    }
+
+    propEditor.replaceChildren();
+    const prop = props[selectedProp];
+    if (!prop) return;
+
+    const visibleBox = el('input', { type: 'checkbox', checked: prop.visible });
+    visibleBox.addEventListener('change', () => {
+      pushHistory();
+      prop.visible = visibleBox.checked;
+      refresh();
+    });
+    const remove = el('button', { textContent: 'Remove prop' });
+    remove.addEventListener('click', () => {
+      pushHistory();
+      props.splice(selectedProp, 1);
+      selectedProp = Math.min(selectedProp, props.length - 1);
+      refresh();
+      say('removed prop');
+    });
+
+    propEditor.append(
+      el('label', { className: 'check' }, visibleBox, ' Show it (unticked hides the arena\u2019s own copy)'),
+      el(
+        'div',
+        { className: 'grid2' },
+        numberField('H (map px)', prop.h, 10, (n) => (prop.h = n)),
+        numberField('V (map px)', prop.v, 10, (n) => (prop.v = n)),
+        numberField('Elevation', prop.elevation, 10, (n) => (prop.elevation = n)),
+        numberField('Rotation\u00b0', prop.rotation, 15, (n) => (prop.rotation = n)),
+        numberField('Scale', prop.scale, 0.1, (n) => (prop.scale = Math.max(0.1, n))),
+      ),
+      el('div', { className: 'bar' }, remove),
+      ...propSkinFields(prop),
+    );
+  }
+
+  /**
+   * A texture layer for one generated prop: the image repeats over it, so rust, soot or
+   * moss covers it. Arena models keep their own textures, so they get no controls.
+   */
+  function propSkinFields(prop: Prop): HTMLElement[] {
+    if (!isGeneratedProp(prop.model)) return [];
+    const set = (src: string) => {
+      pushHistory();
+      if (src) prop.skin = src;
+      else delete prop.skin;
+      refresh();
+      previewImage();
+      say(src ? 'prop texture applied' : 'prop texture removed');
+    };
+    const url = el('input', { type: 'text', placeholder: 'https://\u2026 texture image', spellcheck: false });
+    url.value = prop.skin ?? '';
+    const use = el('button', { textContent: 'Use' });
+    use.addEventListener('click', () => {
+      const src = url.value.trim();
+      if (!src) return say('paste an image URL first');
+      set(src);
+    });
+    const removeSkin = el('button', { textContent: 'Remove texture' });
+    removeSkin.disabled = !prop.skin;
+    removeSkin.addEventListener('click', () => set(''));
+    const file = el('input', { type: 'file', accept: 'image/*' });
+    file.style.display = 'none';
+    const pick = el('button', { textContent: 'Import image\u2026' });
+    pick.addEventListener('click', () => file.click());
+    file.addEventListener('change', () => {
+      const chosen = file.files?.[0];
+      file.value = '';
+      if (!chosen) return;
+      const target = map;
+      const reader = new FileReader();
+      reader.addEventListener('load', () => {
+        const src = String(reader.result ?? '');
+        if (!src) return say('could not read that image');
+        void prepareImage(src).then((prepared) => {
+          if (!prepared) return say('could not read that image');
+          if (map !== target) return; // the map was changed while the picture loaded
+          set(prepared);
+        });
+      });
+      reader.addEventListener('error', () => say('could not read that image'));
+      reader.readAsDataURL(chosen);
+    });
+    return [
+      el('h3', { textContent: 'Texture layer' }),
+      el('label', { className: 'field' }, 'Image', url),
+      el('div', { className: 'bar' }, use, pick, removeSkin, file),
+      ...(prop.skin
+        ? [numberField('Texture size (world units)', prop.skinTile ?? 400, 50, (n) => (prop.skinTile = Math.max(60, n)))]
+        : []),
+      el('p', {
+        className: 'viewnote',
+        textContent: prop.skin
+          ? 'The image repeats over the prop. A part with its own drawn texture, like chain links, keeps its shape and takes the image\u2019s colour.'
+          : 'Give this prop an image to wear: rust over a fence, soot up a chimney, moss on a roof. Leave it empty for flat colours.',
+      }),
+    ];
+  }
+
+  /** Change one of the arena's textures, or put the original back. */
+  function setTexture(name: string, src: string | null) {
+    map.textures ??= [];
+    const lower = name.toLowerCase();
+    map.textures = map.textures.filter((t) => t.name.toLowerCase() !== lower);
+    if (src) map.textures.push({ name, src });
+    refresh();
+    previewImage();
+  }
+
+  /** The arena's textures, with their thumbnails and the models that use them. */
+  function refreshAssets() {
+    const swaps = new Map((map.textures ?? []).map((t) => [t.name.toLowerCase(), t.src]));
+    assetsList.replaceChildren();
+    ARENA_TEXTURES.forEach((tex, index) => {
+      const override = swaps.get(tex.name.toLowerCase());
+      const thumb = el('img', { src: override ?? tex.src, alt: '' });
+      thumb.loading = 'lazy';
+      const b = el(
+        'button',
+        { className: 'layer', title: override ? `changed: ${override}` : tex.src },
+        thumb,
+        el(
+          'span',
+          { className: 'layer-info' },
+          el('span', { className: 'layer-name', textContent: tex.name + (override ? ' (changed)' : '') }),
+          el('span', { className: 'n', textContent: tex.models.length ? tex.models.join(', ') : 'unused' }),
+        ),
+      );
+      b.classList.toggle('on', index === selectedAsset);
+      b.addEventListener('click', () => {
+        selectedAsset = index;
+        refresh();
+      });
+      assetsList.append(b);
+    });
+
+    assetEditor.replaceChildren();
+    const tex = ARENA_TEXTURES[selectedAsset];
+    if (!tex) {
+      assetEditor.append(el('p', { className: 'viewnote', textContent: 'Pick a texture above to change it.' }));
+      return;
+    }
+    const override = swaps.get(tex.name.toLowerCase());
+    const url = el('input', { type: 'text', placeholder: 'https://\u2026 image URL', spellcheck: false });
+    url.value = override ?? '';
+    const set = el('button', { textContent: 'Use' });
+    set.addEventListener('click', () => setTexture(tex.name, url.value.trim() || null));
+    const reset = el('button', { textContent: 'Original' });
+    reset.disabled = !override;
+    reset.addEventListener('click', () => setTexture(tex.name, null));
+    assetEditor.append(
+      el('label', { className: 'field' }, `${tex.name} (${tex.models.length} models)`, url),
+      el('div', { className: 'bar' }, set, reset),
+      el('p', { className: 'viewnote', textContent: override ? `Replaced with ${override}` : tex.src }),
+    );
+  }
+
+  /** Redraw, and refresh the selected tool, the palette and the list of saved maps. */
+  function refresh() {
+    const is2d = view === '2d';
+    // An arena map keeps the arena's own floor, so it has no floor hole to cut.
+    if (tool === 'cut' && map.base === 'arena') tool = 'kerb';
+    view2dButton.classList.toggle('on', is2d);
+    view3dButton.classList.toggle('on', !is2d);
+    for (const b of toolButtons) {
+      const holeTool = b.dataset.tool === 'cut';
+      b.style.display = holeTool && map.base === 'arena' ? 'none' : '';
+      b.classList.toggle('on', b.dataset.tool === tool);
+      b.disabled = !is2d;
+    }
+    for (const b of swatchButtons) {
+      b.classList.toggle('on', b.dataset.color === paintColor);
+      b.disabled = !is2d;
+    }
+    piecesHeading.style.display = is2d ? '' : 'none';
+    toolsRow.style.display = is2d ? '' : 'none';
+    paintHeading.style.display = is2d ? '' : 'none';
+    swatchesRow.style.display = is2d ? '' : 'none';
+    imageSection.style.display = is2d ? 'none' : '';
+    backdropSection.style.display = is2d ? 'none' : '';
+    assetsSection.style.display = !is2d && map.base === 'arena' ? '' : 'none';
+    // Props work on every map: generated props are built from the map, arena models are
+    // moved where the arena provides them.
+    propsSection.style.display = '';
+    propModelSelect.value = propModel;
+    placeButton.classList.toggle('on', tool === 'prop');
+    placeButton.textContent = tool === 'prop' ? 'Place on floor: on' : 'Place on floor: off';
+    backgroundSelect.value = map.background ?? 'none';
+    belowSelect.value = belowDefault();
+    belowSection.style.display = is2d ? 'none' : '';
+    imageModeSelect.value = imageMode;
+    if (!is2d && preview) {
+      preview.setTool(tool === 'prop' ? 'prop' : null);
+      preview.setSelected(selectedProp);
+    }
+    hint.textContent = is2d
+      ? `${TOOLS.find(([id]) => id === tool)?.[2] ?? ''} ${
+          map.base === 'arena' ? 'The grey pieces are the local arena\u2019s own; only what you add is saved with the map. ' : ''
+        }Middle or right drag (or space) moves the view; the wheel zooms.`
+      : map.base === 'arena'
+        ? 'The local arena\u2019s own world is shown; your pieces are drawn on top. Drag to orbit, right-drag to pan, wheel to zoom. With Place on floor switched on, click (not drag) to place a prop; drag a prop to move it, Shift-drag to rotate it, Q/E turn it 15\u00b0. Switch it off to only select and orbit.'
+        : 'Drag to orbit, right-drag to pan, wheel to zoom. With Place on floor switched on, click (not drag) to place a prop; drag a prop to move it, Shift-drag to rotate it, Q/E turn it 15\u00b0. Switch it off to only select and orbit. Image layers and the backdrop are saved with the map.';
+    mapsList.replaceChildren();
+    const saved = savedMaps();
+    const savedByName = new Map(saved.map((m) => [m.name.toLowerCase(), m]));
+    // A built-in name is listed once: when a saved map overrides it (the test arena), its own
+    // pieces are shown on the same line, not as a second copy of the same name.
+    for (const [name, note] of BUILT_INS) {
+      const mine = savedByName.get(name);
+      const b = el(
+        'button',
+        {},
+        el('span', { textContent: name }),
+        el('span', {
+          className: 'n',
+          textContent: mine ? `your arena: ${mine.walls.length} walls · ${mine.images?.length ?? 0} images` : note,
+        }),
+      );
+      b.addEventListener('click', () => load(name));
+      mapsList.append(b);
+    }
+    for (const m of saved) {
+      if (isBuiltInMap(m.name)) continue;
+      const b = el(
+        'button',
+        {},
+        el('span', { textContent: m.name }),
+        el('span', {
+          className: 'n',
+          textContent: `${m.walls.length} walls · ${m.images?.length ?? 0} images`,
+        }),
+      );
+      b.addEventListener('click', () => load(m.name));
+      mapsList.append(b);
+    }
+    refreshImages();
+    refreshProps();
+    refreshAssets();
+    if (is2d) draw();
+    else previewImage();
+  }
+
+  view2dButton.addEventListener('click', () => setView('2d'));
+  view3dButton.addEventListener('click', () => setView('3d'));
+  imageModeSelect.addEventListener('change', () => {
+    const next = imageModeSelect.value as ImageLayerMode;
+    if (IMAGE_MODES.some(([id]) => id === next)) imageMode = next;
+  });
+  importButton.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (!file) return;
+    const name = file.name.replace(/\.[^.]+$/, '');
+    const target = map;
+    const reader = new FileReader();
+    reader.addEventListener('load', () => {
+      const src = String(reader.result ?? '');
+      if (!src) return say('could not read that image');
+      void prepareImage(src).then((prepared) => {
+        if (!prepared) return say('could not read that image');
+        if (map !== target) return; // the map was changed while the picture loaded
+        addImage(prepared, name, imageMode);
+      });
+    });
+    reader.addEventListener('error', () => say('could not read that image'));
+    reader.readAsDataURL(file);
+  });
+  const addUrl = () => {
+    const src = urlInput.value.trim();
+    if (!src) return say('paste an image URL first');
+    urlInput.value = '';
+    addImage(src, imageName(src), imageMode);
+  };
+  addUrlButton.addEventListener('click', addUrl);
+  urlInput.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') addUrl();
+  });
+
+  for (const b of toolButtons) b.addEventListener('click', () => setTool(b.dataset.tool as Tool));
+  for (const b of swatchButtons) {
+    b.addEventListener('click', () => {
+      paintColor = b.dataset.color!;
+      setTool('paint');
+    });
+  }
+
+  refresh();
+  say(
+    `editing "${map.name}" — ${map.walls.length} walls, ${map.floorHoles?.length ?? 0} floor holes, ${map.decals.length} paint patches, ${map.images.length} image layers`,
+  );
+}

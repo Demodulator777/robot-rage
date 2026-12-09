@@ -1,8 +1,6 @@
 // login013_ behaviors 81-87: the login, use, create, new-robot, name and quit buttons.
 
 import { Behavior, keyPressed, sendSprite, sprite, the } from '../../director';
-import { gameFixes } from '../fixes';
-import { toggleCreateBox } from './presets';
 
 /** 81 "loginbtn": click, or Return. */
 export class Loginbtn extends Behavior {
@@ -28,16 +26,9 @@ export class Createbtn extends Behavior {
   }
 }
 
-/**
- * 84 "newbtn": slides the new-robot panel (sprites 24-29) in or out. With unranked
- * robots (gameFixes.presets) the box asks first what kind of robot (presets.ts).
- */
+/** 84 "newbtn": slides the new-robot panel (sprites 24-29) in or out. */
 export class Newbtn extends Behavior {
   mouseUp() {
-    if (gameFixes.presets) {
-      toggleCreateBox();
-      return;
-    }
     if (sprite(24).locV < 0) {
       for (let i = 24; i <= 29; i++) {
         sprite(i).locV = sprite(i).locV + 390;

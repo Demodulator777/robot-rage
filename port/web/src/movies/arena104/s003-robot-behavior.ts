@@ -15,6 +15,7 @@ import {
   LList, LPropList, LSymbol, PI, abs, add, char, chars, div, duplicate, integer, lf, lingoString, mul, propList, random, rgb, sub, sym, value, voidp,
   type LValue,
 } from '../../lingo';
+import { getFallBounds } from '../../robot';
 import { calculateMaxSpeed } from '../robotwars/s013-robot-descriptions';
 import { playsound } from '../robotwars/s030-soundscript';
 import { updateRobotTexture } from '../robotwars/s006-3d-scripts';
@@ -29,6 +30,7 @@ import { eq, n, pget, pset, sp as spProp, setSp, world } from './util';
 
 const s = (name: string) => sym(name);
 const rad = (deg: number) => (deg * PI) / 180;
+const botMatch = () => G.gBotMatch === 1;
 
 export class RobotBehavior extends Behavior {
   sp: number = undefined as unknown as number;
@@ -82,6 +84,11 @@ export class RobotBehavior extends Behavior {
   pFire: number = undefined as unknown as number;
   hoppmove: number = undefined as unknown as number;
   minisp: number = undefined as unknown as number;
+  /**
+   * The number its 3D models are suffixed with: 1 (robot1), 2 (robot2) or 3 (the custom
+   * map's second house robot, which is robot 2's data painted onto a robot3 group).
+   */
+  texNum: number = 1;
 
   beginSprite() {
     this.sp = the.currentSpriteNum;
@@ -110,10 +117,12 @@ export class RobotBehavior extends Behavior {
     this.anglez = 0;
     this.acceleration = 0.6;
     this.slip = 0.9;
-    this.slip = spProp(this.sp + 1, 'slip');
+    // sprite+1 is a weapon in a match and on the first house robot; the second house
+    // robot has none there, so keep the defaults.
+    this.slip = spProp(this.sp + 1, 'slip') ?? 0.9;
     this.friction = 0.95;
     this.turnRadius = 2.5;
-    this.turnRadius = spProp(this.sp + 1, 'turnRadius');
+    this.turnRadius = spProp(this.sp + 1, 'turnRadius') ?? 2.5;
     this.dangle = 0.0;
     this.torque = 0.0;
     this.counter = 0;
@@ -134,13 +143,14 @@ export class RobotBehavior extends Behavior {
       this.suffix = '2';
       this.x = -1200;
       this.sp2 = 10;
-      this.sp = 20;
+      // The sprite number is kept: a match's opponent is on sprite 20, and the custom
+      // map's second house robot is the same robot on sprite 30 with its own 3D group.
       this.angle = 90;
       this.y = -1200;
-      this.pRobot = G.gRobot2;
+      this.pRobot = this.sp === 30 ? (G.gRobot3 as Group3D) : G.gRobot2;
       this.robotNumber = 2;
     }
-    if (eq(G.gPlayerNumber, 2)) {
+    if (eq(G.gPlayerNumber, 2) && this.sp !== 30) {
       this.robotNumber = 2;
       this.pRobot = G.gRobot2;
       if (this.sp === 20) {
@@ -152,6 +162,7 @@ export class RobotBehavior extends Behavior {
     if (this.robotNumber === 2) {
       this.suffix = '2';
     }
+    this.texNum = this.sp === 30 ? 3 : this.robotNumber;
     let srcMap: DImage = memberImage('map' + this.robotNumber + 'A');
     this.mapA = new DImage(srcMap.width, srcMap.height, 8);
     this.mapA.copyPixels(srcMap, srcMap.rect, srcMap.rect);
@@ -188,9 +199,9 @@ export class RobotBehavior extends Behavior {
     else if (ram === s('r2')) this.battkonst = 1.2 * this.battkonst;
     else if (ram === s('r3')) this.battkonst = 1.7 * this.battkonst;
     this.motorkonst = 0.001 * n(pget((G.gPartDescription as LPropList).getProp(motor.getAt(1)), 'kwh'));
-    updateRobotTexture(world(), this.pRobot, 'map' + this.robotNumber + 'A', this.robotRD, 1, this.robotNumber, this.mapA);
+    updateRobotTexture(world(), this.pRobot, 'map' + this.robotNumber + 'A', this.robotRD, 1, this.texNum, this.mapA);
     if ((pget(this.robotRD, 'torn') as LList).count > 0) {
-      updateRobotTexture(world(), this.pRobot, 'map' + this.robotNumber + 'B', this.robotRD, 2, this.robotNumber, this.mapB);
+      updateRobotTexture(world(), this.pRobot, 'map' + this.robotNumber + 'B', this.robotRD, 2, this.texNum, this.mapB);
     }
     this.keyQueue = new LList();
     this.pRobot.parent!.worldPosition = vector(this.x * 5, this.z, this.y * 5);
@@ -232,7 +243,7 @@ export class RobotBehavior extends Behavior {
         // arenaFixes.batteryTie: this robot counts once per round (bit 1), and tells the opponent once.
         if (arenaFixes.batteryTie && n(G.gBatt) & 1) return;
         G.gBatt = arenaFixes.batteryTie ? n(G.gBatt) | 1 : n(G.gBatt) + 1;
-        if (G.gGamePlace !== s('backyard')) {
+        if (G.gGamePlace !== s('backyard') && !botMatch()) {
           G.muInstance.sendNetMessage(
             propList(s('recipients'), G.gOpponent, s('subject'), 'nobatt', s('content'), propList(s('checksum'), random(10000)), s('udp'), G.gUseUDP),
           );
@@ -246,6 +257,18 @@ export class RobotBehavior extends Behavior {
   damage(Amount: LValue, how?: LValue, pt?: LValue) {
     sendAllSprites('lightup', this.robotNumber);
     const ds = this.damageStatus!;
+    // The custom map's house robot (houserobot.ts) and a local lobby bot: unlike a
+    // match's opponent, whose armour is its own arena's, these have no network to take
+    // their damage, so they take it here. A lobby bot also has no remote arena to report
+    // its loss, so its death ends the round here.
+    const localBot = this.robotNumber === 2 && botMatch();
+    if (this.robotNumber === 2 && (localBot || (eq(G.gHouseRobot, 1) && G.gGamePlace === s('backyard')))) {
+      if (n(pget(ds, 'pansar')) > 0) {
+        pset(ds, 'pansar', sub(pget(ds, 'pansar'), Amount));
+        if (n(pget(ds, 'pansar')) < 0) pset(ds, 'pansar', 0);
+      }
+      if (localBot && n(pget(ds, 'pansar')) <= 0) this.MakeLoser();
+    }
     if (this.robotNumber === 1) {
       if (eq(G.gShield, 1)) {
         Amount = mul(Amount, 0.8);
@@ -276,43 +299,43 @@ export class RobotBehavior extends Behavior {
       const p = pt as { locH: LValue; locV: LValue };
       dstRect = offsetDRect(dstRect, 90 - n(p.locH), 100 + n(p.locV));
       copyInk(this.mapA, 'bucklaB', dstRect, ink39);
-      updateRobotTexture(world(), this.pRobot, name + 'A', this.robotRD, 1, this.robotNumber, this.mapA);
+      updateRobotTexture(world(), this.pRobot, name + 'A', this.robotRD, 1, this.texNum, this.mapA);
     } else if (how === s('torn')) {
       let dstRect = duplicate(this.mapB.rect);
       dstRect = offsetDRect(dstRect, random(120) - 40, random(180) - 40);
       copyInk(this.mapB, 'bucklaA', dstRect, ink39);
-      updateRobotTexture(world(), this.pRobot, name + 'B', this.robotRD, 2, this.robotNumber, this.mapB);
+      updateRobotTexture(world(), this.pRobot, name + 'B', this.robotRD, 2, this.texNum, this.mapB);
     } else if (how === s('dirt')) {
       let dstRect = duplicate(this.mapA.rect);
       dstRect = offsetDRect(dstRect, random(120) - 20, random(200) - 40);
       copyInk(this.mapA, 'bucklaA', dstRect, ink39);
-      updateRobotTexture(world(), this.pRobot, name + 'A', this.robotRD, 1, this.robotNumber, this.mapA);
+      updateRobotTexture(world(), this.pRobot, name + 'A', this.robotRD, 1, this.texNum, this.mapA);
       dstRect = duplicate(this.mapB.rect);
       dstRect = offsetDRect(dstRect, random(120) - 20, random(200) - 40);
       copyInk(this.mapB, 'bucklaA', dstRect, ink39);
-      updateRobotTexture(world(), this.pRobot, name + 'B', this.robotRD, 2, this.robotNumber, this.mapB);
+      updateRobotTexture(world(), this.pRobot, name + 'B', this.robotRD, 2, this.texNum, this.mapB);
     } else if (how === s('splitter')) {
       let dstRect = duplicate(this.mapA.rect);
       dstRect = offsetDRect(dstRect, random(80) - 40, random(100));
       copyInk(this.mapA, 'splitter', dstRect, ink39);
-      updateRobotTexture(world(), this.pRobot, name + 'A', this.robotRD, 1, this.robotNumber, this.mapA);
+      updateRobotTexture(world(), this.pRobot, name + 'A', this.robotRD, 1, this.texNum, this.mapA);
       dstRect = duplicate(this.mapB.rect);
       dstRect = offsetDRect(dstRect, random(80) - 40, random(100));
       copyInk(this.mapB, 'splitter', dstRect, ink39);
-      updateRobotTexture(world(), this.pRobot, name + 'B', this.robotRD, 2, this.robotNumber, this.mapB);
+      updateRobotTexture(world(), this.pRobot, name + 'B', this.robotRD, 2, this.texNum, this.mapB);
     } else if (how === s('bomb')) {
       let dstRect = duplicate(this.mapA.rect);
       dstRect = offsetDRect(dstRect, random(80) - 40, random(100));
       copyInk(this.mapA, 'bomb', dstRect, ink39);
       dstRect = offsetDRect(dstRect, random(80) - 40, random(100));
       copyInk(this.mapA, 'bomb', dstRect, ink39);
-      updateRobotTexture(world(), this.pRobot, name + 'A', this.robotRD, 1, this.robotNumber, this.mapA);
+      updateRobotTexture(world(), this.pRobot, name + 'A', this.robotRD, 1, this.texNum, this.mapA);
       dstRect = duplicate(this.mapB.rect);
       dstRect = offsetDRect(dstRect, random(80) - 40, random(100));
       copyInk(this.mapB, 'bomb', dstRect, ink39);
       dstRect = offsetDRect(dstRect, random(80) - 40, random(100));
       copyInk(this.mapB, 'bomb', dstRect, ink39);
-      updateRobotTexture(world(), this.pRobot, name + 'B', this.robotRD, 2, this.robotNumber, this.mapB);
+      updateRobotTexture(world(), this.pRobot, name + 'B', this.robotRD, 2, this.texNum, this.mapB);
     }
   }
 
@@ -417,7 +440,9 @@ export class RobotBehavior extends Behavior {
     const spr = sprite(this.sp);
     let krock = 0;
     if (this.state !== s('fall') && this.state !== s('stop')) {
-      if (spr.locH < 820 || spr.locH > 1580 || spr.locV < -200 || spr.locV > 600) {
+      // The map's floor, not the original arena's: an extended map moves this outward.
+      const floor = getFallBounds();
+      if (spr.locH < floor.left || spr.locH > floor.right || spr.locV < floor.top || spr.locV > floor.bottom) {
         this.fall();
       }
     }
@@ -644,10 +669,14 @@ export class RobotBehavior extends Behavior {
     return this.dx * this.dx + this.dy * this.dy;
   }
 
-  tip() {
+  tip(holeH?: LValue, holeV?: LValue) {
     put('tip');
-    this.dx = 0.45 * (sprite(6).locH - sprite(this.sp).locH);
-    this.dy = 0.45 * (sprite(6).locV - sprite(this.sp).locV);
+    // The primary pit is sprite 6, but the map builder's floor holes pass their own
+    // centre so the robot falls toward the hole it actually crossed.
+    const th = holeH === undefined ? sprite(6).locH : n(holeH);
+    const tv = holeV === undefined ? sprite(6).locV : n(holeV);
+    this.dx = 0.45 * (th - sprite(this.sp).locH);
+    this.dy = 0.45 * (tv - sprite(this.sp).locV);
     this.dz = 0.0;
     this.state = s('tip');
   }
@@ -738,6 +767,43 @@ export class RobotBehavior extends Behavior {
     } else {
       this.prestate = s('broken');
     }
+    if (botMatch()) {
+      // In a bot match both robots are simulated locally, so either can die here.
+      // The local player's robot number is G.gPlayerNumber; the other is the bot.
+      if (this.robotNumber === n(G.gPlayerNumber)) {
+        // The local player's robot broke: player loses the round.
+        G.gWinnerID = pget(G.gopponentdata, 'robotid');
+        G.gWinnerName = pget(G.gopponentdata, 'robotname');
+        G.gMatchResult = s('lost');
+        G.gLostGames = n(G.gLostGames) + 1;
+        if (rankatspel()) {
+          if (n(G.gWonGames) < n(G.gLostGames)) {
+            const diff = abs(sub(dot(G.gopponentdata, 'score'), dot(G.gUserData, 'score')));
+            if (n(dot(G.gopponentdata, 'score')) < n(dot(G.gUserData, 'score'))) {
+              const mresult = integer(sub(mul(-0.25, diff), 10));
+              G.gMatchscore = mresult;
+            } else {
+              G.gMatchscore = -10;
+            }
+          }
+        } else {
+          G.gMatchscore = 0;
+        }
+        this.breakdown();
+        sendSprite(0, 'gameover');
+        sendSprite(211, 'addChatLine', lingoString(G.gPlayer) + ' (' + lingoString(G.gWonGames) + ') - ' + lingoString(G.gOpponent) + '(' + lingoString(G.gLostGames) + ')');
+        return;
+      } else {
+        // The bot broke: player wins the round.
+        G.gWinnerID = pget(G.gUserData, 'robotid');
+        G.gWinnerName = pget(G.gUserData, 'robotname');
+        this.breakdown();
+        // Let the arena record the win: it sets #won, counts the round and shows the
+        // result. Setting #gMatchResult here would make makeWinner() return early.
+        sendSprite(0, 'makeWinner', s('nosmoke'));
+        return;
+      }
+    }
     if (this.robotNumber === 1) {
       G.gWinnerID = pget(G.gopponentdata, 'robotid');
       G.gWinnerName = pget(G.gopponentdata, 'robotname');
@@ -756,7 +822,7 @@ export class RobotBehavior extends Behavior {
       } else {
         G.gMatchscore = 0;
       }
-      if (G.gGamePlace !== s('backyard')) {
+      if (G.gGamePlace !== s('backyard') && !botMatch()) {
         G.muInstance.sendNetMessage(
           propList(s('recipients'), G.gOpponent, s('subject'), 'lost', s('content'), propList(s('checksum'), random(10000), s('sp'), this.sp2), s('udp'), G.gUseUDP),
         );

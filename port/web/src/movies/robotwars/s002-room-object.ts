@@ -10,8 +10,7 @@ import {
 import { FormatUserName, GetDistance, SearchAndReplace, formatInternalUserName, getUserIpCode } from './s004-new-init';
 import { formatIncomingText, formatOutgoingText } from './s003-mac-pc';
 import { callMovie, eq } from './util';
-import { presetOfNick, UNRANKED_MARK } from '../presets';
-import { gameFixes } from '../fixes';
+import { ensureLobbyBotUsers } from '../../lobbybots';
 
 const EMPTY_PL = () => new LPropList();
 
@@ -250,6 +249,7 @@ export class RoomObject {
     const tStart = the.milliSeconds;
     let NameList = EMPTY;
     let tUserLine = 0;
+    ensureLobbyBotUsers(this.pUserList);
     const myCode = dot(G.gIRC, 'ipcode');
     for (let i = 1; i <= this.pUserList.count; i++) {
       const user = this.pUserList.getAt(i) as LPropList;
@@ -266,9 +266,7 @@ export class RoomObject {
           this.pUserList.setAt(i, EMPTY_PL());
         } else {
           const name = lingoString(dot(user, 'name'));
-          // An unranked robot (movies/presets.ts) has a circled cross for a ranking.
-          const unranked = gameFixes.presets && !!presetOfNick(name);
-          const namestring = FormatUserName(name) + TAB + (unranked ? UNRANKED_MARK : lingoString(callMovie('getrankingfromindex2', char(name, 3))));
+          const namestring = FormatUserName(name) + TAB + lingoString(callMovie('getrankingfromindex2', char(name, 3)));
           NameList = NameList + namestring;
         }
         continue;

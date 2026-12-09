@@ -38,11 +38,15 @@ export class ThrowfireBehavior {
     if (rsp === 10) {
       this.robot2Sp = 20;
       this.suffix = '1';
+    } else if (rsp === 30) {
+      // The custom map's second house robot is robot 2's data on a robot3 group.
+      this.robot2Sp = 10;
+      this.suffix = '3';
     } else {
       this.robot2Sp = 10;
       this.suffix = '2';
     }
-    if (G.gPlayerNumber === 2) {
+    if (G.gPlayerNumber === 2 && rsp !== 30) {
       if (rsp === 10) {
         this.suffix = '2';
       } else {

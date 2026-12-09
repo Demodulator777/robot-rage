@@ -1,5 +1,5 @@
 // arena104 behavior 167 "update m", the frame script of frame 27 after a match: a
-// ranked match the player didn't lose pays 10 money per round won (info1 is the
+// ranked match pays 10 money per round won, even if the match was lost (info1 is the
 // money's check value: 1112 - money).
 
 import { G, dot, go, sendAllSprites, the } from '../../director';
@@ -11,7 +11,7 @@ export class UpdateM {
   exitFrame() {
     // global gMatchResult, gGamePlace, gWonGames, gUserData, gLostGames
     if (rankatspel()) {
-      if (n(G.gWonGames) >= n(G.gLostGames)) {
+      if (n(G.gWonGames) > 0) {
         sendAllSprites(sym('usedoktor'));
         const pl = dot(G.gUserData, 'propertyList') as LPropList;
         if (n(pl.getaProp(sym('info1'))) !== 1112 - n(pl.getaProp(sym('money')))) {

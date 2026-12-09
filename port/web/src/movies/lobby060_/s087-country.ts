@@ -54,12 +54,8 @@ export class Country extends Behavior {
   UpdateUserCount() {
     let tCount = 0;
     const c = lingoString(this.pCountry);
-    if (gameFixes.roomCount) {
-      // The port's fix: every room counted whole, the ranked rooms 4 and 5 (Master and
-      // Elite) too. The original halves the counts for a player behind a router (every
-      // port player) and leaves 4 and 5 out of pRooms.
-      for (const r of ['e', 'w', 'n', 's', '1', '2', '3', '4', '5']) tCount = tCount + num(G.gRoom.GetNumUsers(c + r));
-    } else if (eq(G.gIRC.ipcode, '0000')) {
+    // gameFixes.roomCount: the original halves the counts for a player behind a router.
+    if (eq(G.gIRC.ipcode, '0000') || gameFixes.roomCount) {
       for (let i = 1; i <= 7; i++) tCount = tCount + num(G.gRoom.GetNumUsers(c + lingoString(this.pRooms.getAt(i))));
     } else {
       for (let i = 1; i <= 7; i++) tCount = tCount + Math.trunc((num(G.gRoom.GetNumUsers(c + lingoString(this.pRooms.getAt(i)))) + 1) / 2);

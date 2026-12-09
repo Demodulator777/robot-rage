@@ -16,19 +16,27 @@ export class FireBehavior {
   state: unknown = undefined;
 
   initFire() {
-    if (Number(world().modelResource('pitfire').emitter.loop) === 0) {
-      world().modelResource('pitfire').emitter.loop = 1;
-      world().modelResource('pitfire').blendRange.start = 100;
-      world().modelResource('pitfire').emitter.numParticles = 50;
-      world().modelResource('pitsmoke').emitter.loop = 0;
+    const fire = world().modelResource('pitfire');
+    const smoke = world().modelResource('pitsmoke');
+    // A custom map without a fire pit (or a world rebuilt after the pit was removed) has
+    // no pit resources: the robot behavior still broadcasts initFire/stopFire, so ignore.
+    if (!fire?.emitter || !smoke?.emitter) return;
+    if (Number(fire.emitter.loop) === 0) {
+      fire.emitter.loop = 1;
+      fire.blendRange.start = 100;
+      fire.emitter.numParticles = 50;
+      smoke.emitter.loop = 0;
     }
   }
 
   stopFire() {
-    if (Number(world().modelResource('pitsmoke').emitter.loop) === 0) {
-      world().modelResource('pitsmoke').emitter.loop = 1;
-      world().modelResource('pitsmoke').emitter.numParticles = 50;
-      world().modelResource('pitfire').emitter.loop = 0;
+    const fire = world().modelResource('pitfire');
+    const smoke = world().modelResource('pitsmoke');
+    if (!fire?.emitter || !smoke?.emitter) return;
+    if (Number(smoke.emitter.loop) === 0) {
+      smoke.emitter.loop = 1;
+      smoke.emitter.numParticles = 50;
+      fire.emitter.loop = 0;
     }
   }
 }
