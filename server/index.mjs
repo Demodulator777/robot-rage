@@ -48,6 +48,7 @@ const GAME_DIR = resolve(process.env.GAME_DIR || join(PUBLIC_DIR, "game"));
 // bad-language list (port/web/src/director/net.ts). The movies are translated.
 const GAME_FILES = new Set(["badlanguage.txt"]);
 
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
 const log = createLog();
 const store = new Store(join(DATA_DIR, "db.json"));
 const handleMainAsp = createApi(store, log, {
@@ -167,7 +168,9 @@ function isLocal(req) {
 }
 
 function send(res, status, body, type = "text/plain; charset=utf-8") {
-  res.writeHead(status, { "Content-Type": type, "Cache-Control": "no-store" });
+  const headers = typeof type === "string" ? { "Content-Type": type } : { ...type };
+  if (!headers["Cache-Control"]) headers["Cache-Control"] = "no-store";
+  res.writeHead(status, headers);
   res.end(body);
 }
 
@@ -242,6 +245,11 @@ const server = createServer(async (req, res) => {
           return send(res, 200, "[#err: 0]");
       }
     }
+    if (pathname === "/admin/check") {
+      if (!ADMIN_TOKEN) return send(res, 503, "admin token not configured");
+      const token = req.headers["x-admin-token"] || url.searchParams.get("token") || "";
+      return token === ADMIN_TOKEN ? send(res, 200, "ok") : send(res, 401, "unauthorized");
+    }
     if (pathname === "/maps") {
       const file = join(DATA_DIR, "maps.json");
       if (req.method === "GET") {
@@ -252,6 +260,9 @@ const server = createServer(async (req, res) => {
         }
       }
       if (req.method === "POST") {
+        if (!ADMIN_TOKEN) return send(res, 503, "admin token not configured");
+        const token = req.headers["x-admin-token"] || url.searchParams.get("token") || "";
+        if (token !== ADMIN_TOKEN) return send(res, 401, "unauthorized");
         const body = await readBody(req, 10 * 1024 * 1024);
         writeFileSync(file, body, "utf8");
         return send(res, 200, "ok");

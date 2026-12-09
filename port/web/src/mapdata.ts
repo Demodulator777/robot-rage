@@ -278,6 +278,46 @@ const STORAGE_KEY = 'robotrage.maps';
 
 let mapsCache: Record<string, GameMap> = readLocalMaps();
 
+const ADMIN_TOKEN_KEY = 'robotrage.adminToken';
+
+/** The admin token stored for this tab, if any. */
+export function adminToken(): string | null {
+  try { return sessionStorage.getItem(ADMIN_TOKEN_KEY); } catch { return null; }
+}
+
+/** Ask the server whether this token may save maps. */
+async function verifyAdminToken(token: string): Promise<boolean> {
+  try {
+    const res = await fetch('/admin/check', { headers: { 'X-Admin-Token': token } });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Make sure this tab has a working admin token: reuse a stored one, or ask for it and
+ * check it against the server. Returns the token, or null if the user cancelled or it
+ * was rejected.
+ */
+export async function ensureAdminToken(): Promise<string | null> {
+  let token = adminToken();
+  if (token && (await verifyAdminToken(token))) return token;
+  if (token) {
+    try { sessionStorage.removeItem(ADMIN_TOKEN_KEY); } catch { /* ignore */ }
+  }
+  token = window.prompt('Admin token required for the map editor:');
+  if (!token) return null;
+  token = token.trim();
+  if (!token) return null;
+  if (!(await verifyAdminToken(token))) {
+    window.alert('Invalid admin token.');
+    return null;
+  }
+  try { sessionStorage.setItem(ADMIN_TOKEN_KEY, token); } catch { /* ignore */ }
+  return token;
+}
+
 function readLocalMaps(): Record<string, GameMap> {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -403,14 +443,24 @@ export function saveMap(map: GameMap) {
   if (!mapsCache) mapsCache = readLocalMaps();
   mapsCache[map.name.toLowerCase()] = map;
   writeLocalMaps(mapsCache);
-  fetch('/maps', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(mapsCache) }).catch(() => {});
+  const token = adminToken();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers['X-Admin-Token'] = token;
+  fetch('/maps', { method: 'POST', headers, body: JSON.stringify(mapsCache) })
+    .then((res) => { if (!res.ok) console.warn('saveMap: server rejected the save', res.status); })
+    .catch(() => {});
 }
 
 export function deleteMap(name: string) {
   if (!mapsCache) mapsCache = readLocalMaps();
   delete mapsCache[name.toLowerCase()];
   writeLocalMaps(mapsCache);
-  fetch('/maps', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(mapsCache) }).catch(() => {});
+  const token = adminToken();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers['X-Admin-Token'] = token;
+  fetch('/maps', { method: 'POST', headers, body: JSON.stringify(mapsCache) })
+    .then((res) => { if (!res.ok) console.warn('deleteMap: server rejected the save', res.status); })
+    .catch(() => {});
 }
 
 /** An empty arena: only the boundary, so a new map starts from a clean floor. */

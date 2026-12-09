@@ -24,6 +24,8 @@ export default defineConfig({
       '/api': { target: server, changeOrigin: false },
       '^/game/': { target: server, changeOrigin: false },
       '/ws': { target: server, ws: true, changeOrigin: false },
+      '/maps': { target: server, changeOrigin: false },
+      '/admin': { target: server, changeOrigin: false },
     },
   },
   // The production build is the game (game.html, from the loader), served by the game
