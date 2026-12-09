@@ -249,7 +249,34 @@ export class RoomObject {
     const tStart = the.milliSeconds;
     let NameList = EMPTY;
     let tUserLine = 0;
-    ensureLobbyBotUsers(this.pUserList);
+    // Bots only belong to a room: don't add them (or keep them) on the country screen
+    // or before a country and room have been chosen.
+    const inRoom = this.pRoom !== EMPTY && this.pRoom !== undefined && lingoString(this.pRoom).length > 0;
+    if (!inRoom) {
+      for (let i = this.pUserList.count; i >= 1; i--) {
+        const u = this.pUserList.getAt(i) as LPropList;
+        if (u && !eq(u, EMPTY_PL()) && (num(dot(u, 'id')) < 0 || eq(dot(u, 'bot'), 1))) this.pUserList.deleteAt(i);
+      }
+    } else {
+      ensureLobbyBotUsers(this.pUserList);
+    }
+    // Keep our own robot on top and the bots at the bottom of the list.
+    {
+      const myName = dot(G.gUserData, 'robotname');
+      const mine: LValue[] = [];
+      const real: LValue[] = [];
+      const bots: LValue[] = [];
+      for (let i = 1; i <= this.pUserList.count; i++) {
+        const u = this.pUserList.getAt(i);
+        if (eq(u, EMPTY_PL())) { real.push(u); continue; }
+        const up = u as LPropList;
+        if (eq(dot(up, 'displayName'), myName)) mine.push(u);
+        else if (num(dot(up, 'id')) < 0 || eq(dot(up, 'bot'), 1)) bots.push(u);
+        else real.push(u);
+      }
+      this.pUserList = new LList();
+      for (const u of [...mine, ...real, ...bots]) this.pUserList.append(u);
+    }
     const myCode = dot(G.gIRC, 'ipcode');
     for (let i = 1; i <= this.pUserList.count; i++) {
       const user = this.pUserList.getAt(i) as LPropList;
