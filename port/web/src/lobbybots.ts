@@ -22,7 +22,10 @@ export interface LobbyBot {
   wins: number;
   losses: number;
   draws: number;
-  ranked: boolean;
+    ranked: boolean;
+  human: boolean;
+  room: string;
+  inMatch: boolean;
   propertyList: LPropList;
   /** Cached paint map text from the server (ranked bots only). */
   map: string;
@@ -57,6 +60,7 @@ function makeBot(
   name: string,
   description: string,
   chassis: { ram: string; torn?: string[]; hjul: string; motor: string; batteri: string; vapen: string[]; wpnPos: string[]; pansar: number; score: number; wins: number; losses: number; draws: number },
+  human = false,
 ): LobbyBot {
   const rank = rankingIndex(chassis.score);
   const nick = formatInternalUserName(name, '0000');
@@ -84,8 +88,11 @@ function makeBot(
     wins: chassis.wins,
     losses: chassis.losses,
     draws: chassis.draws,
-    ranked: id <= -105,
-    propertyList: pl,
+        ranked: id <= -105 || human,
+    human,
+    room: human ? `rw${String(1 + Math.floor(Math.random() * 14)).padStart(2, '0')}${['e', 'w', 'n', 's', '1', '2', '3'][Math.floor(Math.random() * 7)]}` : 'rw01e',
+    inMatch: false,
+    propertyList: pl,
     map: '',
   };
 }
@@ -126,11 +133,28 @@ export const LOBBY_BOTS: readonly LobbyBot[] = [
     ram: 'r2', torn: ['t1'], hjul: 'h2', motor: 'ma1', batteri: 'b1', vapen: ['v2', 'v13'], wpnPos: ['f', 'b'], pansar: 95,
     score: 0, wins: 0, losses: 0, draws: 0,
   }),
-  makeBot(-109, 'colossus', 'Colossus', 'A balanced brawler with a tower weapon and a plow.', {
+    makeBot(-109, 'colossus', 'Colossus', 'A balanced brawler with a tower weapon and a plow.', {
     ram: 'r3', torn: ['t3'], hjul: 'h4', motor: 'mb2', batteri: 'b3', vapen: ['v1', 'v17', 'v6'], wpnPos: ['f', 't', 'b'], pansar: 175,
     score: 0, wins: 0, losses: 0, draws: 0,
   }),
-];
+  // Human-like players: real accounts/robots, not marked as bots, free to roam rooms.
+  makeBot(-110, 'ghost', 'Ghost', 'A nimble opportunist that strikes and vanishes.', {
+    ram: 'r1', torn: ['t1'], hjul: 'h3', motor: 'ma2', batteri: 'b2', vapen: ['v7', 'v13', 'v10'], wpnPos: ['f', 'b', 'b'], pansar: 70,
+    score: 0, wins: 0, losses: 0, draws: 0,
+  }, true),
+  makeBot(-111, 'nova', 'Nova', 'An aggressive rusher that keeps the pressure on.', {
+    ram: 'r2', torn: ['t2'], hjul: 'h4', motor: 'ma3', batteri: 'b2', vapen: ['v4', 'v9', 'v11'], wpnPos: ['f', 'f', 't'], pansar: 120,
+    score: 0, wins: 0, losses: 0, draws: 0,
+  }, true),
+  makeBot(-112, 'echo', 'Echo', 'A patient trapper that lures opponents onto hazards.', {
+    ram: 'r2', torn: ['t1'], hjul: 'h2', motor: 'ma1', batteri: 'b1', vapen: ['v13', 'v15', 'v2'], wpnPos: ['b', 'b', 'f'], pansar: 95,
+    score: 0, wins: 0, losses: 0, draws: 0,
+  }, true),
+  makeBot(-113, 'flux', 'Flux', 'A balanced all-rounder with a tower weapon.', {
+    ram: 'r3', torn: ['t3'], hjul: 'h4', motor: 'mb2', batteri: 'b3', vapen: ['v1', 'v17', 'v6'], wpnPos: ['f', 't', 'b'], pansar: 160,
+    score: 0, wins: 0, losses: 0, draws: 0,
+  }, true),
+];
 
 const botByNick = new Map(LOBBY_BOTS.map((b) => [b.nick.toLowerCase(), b]));
 const botByName = new Map(LOBBY_BOTS.map((b) => [b.name.toLowerCase(), b]));
@@ -209,24 +233,27 @@ export function lobbyBotCard(bot: LobbyBot): LPropList {
     sym('ipcode'), '0000',
     sym('score'), bot.score,
     sym('propertyList'), bot.propertyList.duplicate(),
-    sym('map'), bot.map || '',
+        sym('map'), bot.map || '',
     sym('GameStats'), propList(sym('Win'), bot.wins, sym('lose'), bot.losses, sym('draw'), bot.draws),
     sym('UserLibName'), 'Robot Rage',
     sym('description'), bot.description,
     sym('datadone'), 1,
-    sym('bot'), 1,
-  );
+    sym('bot'), bot.human ? 0 : 1,
+    sym('human'), bot.human ? 1 : 0,
+  );
 }
 
 /** Add the bots to the room's pUserList (once), before buildUserList renders it. */
-export function ensureLobbyBotUsers(users: LList) {
+export function ensureLobbyBotUsers(users: LList, room?: string) {
   for (const bot of LOBBY_BOTS) {
+    if (bot.inMatch) continue;
+    if (room && bot.room !== room) continue;
     let present = false;
     for (const u of users) if (lingoEquals(u instanceof LPropList ? u.getaProp(sym('name')) : undefined, bot.nick)) present = true;
     if (present) continue;
-    users.add(propList(sym('id'), bot.id, sym('name'), bot.nick, sym('displayName'), bot.name, sym('status'), 3, sym('bot'), 1));
+    users.add(propList(sym('id'), bot.id, sym('name'), bot.nick, sym('displayName'), bot.name, sym('status'), 3, sym('bot'), bot.human ? 0 : 1, sym('human'), bot.human ? 1 : 0));
   }
-}
+}
 
 /** A synthetic incoming challenge for the bot, in the shape the IRC Challenge makes. */
 export function lobbyBotChallenge(bot: LobbyBot, start: number): LPropList {
@@ -282,14 +309,37 @@ export function maybeLobbyBotChallenge() {
 }
 
 /** Mark this challenge as a local, unranked bot match and return the chosen bot. */
+export function botsInRoom(room: string): LobbyBot[] {
+  return LOBBY_BOTS.filter((b) => !b.inMatch && b.room === room);
+}
+export function botsInCountry(country: string): LobbyBot[] {
+  return LOBBY_BOTS.filter((b) => !b.inMatch && b.room.startsWith(country));
+}
+
+let lastBotRoomMoveAt = 0;
+export function maybeMoveLobbyBots() {
+  const now = the.milliSeconds;
+  if (now - lastBotRoomMoveAt < 25_000) return;
+  lastBotRoomMoveAt = now;
+  const humans = LOBBY_BOTS.filter((b) => b.human && !b.inMatch);
+  if (!humans.length) return;
+  const bot = humans[Math.floor(Math.random() * humans.length)];
+  const country = `rw${String(1 + Math.floor(Math.random() * 14)).padStart(2, '0')}`;
+  const rooms = ['e', 'w', 'n', 's', '1', '2', '3'];
+  const room = rooms[Math.floor(Math.random() * rooms.length)];
+  bot.room = country + room;
+}
+
 export function beginLobbyBotMatch(data: LValue): LobbyBot | undefined {
   const bot = lobbyBotFromOpponent(data);
   if (!bot) return undefined;
-  G.gBotMatch = 1;
+  G.gBotMatch = 1;
   G.gBotKey = bot.key;
   G.gBotId = bot.id;
   G.gBotName = bot.name;
   G.gHouseRobot = 0;
+  bot.inMatch = true;
+  (G as any).gHumanBot = bot.human ? 1 : 0;
   const playerScore = Number(dot(G.gUserData, 'score')) || 0;
   const botScore = bot?.score ?? 0;
   const sameClass = rankingIndex(playerScore) === rankingIndex(botScore);
@@ -298,7 +348,11 @@ export function beginLobbyBotMatch(data: LValue): LobbyBot | undefined {
 }
 
 export function endLobbyBotMatch() {
-  G.gBotMatch = 0;
+  const key = (G as any).gBotKey;
+  const bot = LOBBY_BOTS.find((b) => b.key === key);
+  if (bot) bot.inMatch = false;
+  (G as any).gHumanBot = 0;
+  G.gBotMatch = 0;
   G.gBotKey = undefined;
   G.gBotId = undefined;
   G.gBotName = undefined;

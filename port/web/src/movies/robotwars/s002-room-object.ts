@@ -10,7 +10,7 @@ import {
 import { FormatUserName, GetDistance, SearchAndReplace, formatInternalUserName, getUserIpCode } from './s004-new-init';
 import { formatIncomingText, formatOutgoingText } from './s003-mac-pc';
 import { callMovie, eq } from './util';
-import { ensureLobbyBotUsers } from '../../lobbybots';
+import { ensureLobbyBotUsers, maybeMoveLobbyBots } from '../../lobbybots';
 
 const EMPTY_PL = () => new LPropList();
 
@@ -252,15 +252,17 @@ export class RoomObject {
     // Bots only belong to a room: don't add them (or keep them) on the country screen
     // or before a country and room have been chosen.
     // Bots live only in the United Kingdom, East room: rw1 + 'e'.
-    const inBotRoom = lingoString(this.pRoom) === 'rw01e';
-    if (!inBotRoom) {
-      for (let i = this.pUserList.count; i >= 1; i--) {
-        const u = this.pUserList.getAt(i) as LPropList;
-        if (u && !eq(u, EMPTY_PL()) && (num(dot(u, 'id')) < 0 || eq(dot(u, 'bot'), 1))) this.pUserList.deleteAt(i);
-      }
-    } else {
-      ensureLobbyBotUsers(this.pUserList);
+        maybeMoveLobbyBots();
+    // Remove bots that are in a match (disappeared from the lobby) or not in this room.
+    for (let i = this.pUserList.count; i >= 1; i--) {
+      const u = this.pUserList.getAt(i) as LPropList;
+      if (!u || eq(u, EMPTY_PL())) continue;
+            const isBot = num(dot(u, 'id')) < 0 || eq(dot(u, 'bot'), 1);
+      if (!isBot) continue;
+      this.pUserList.deleteAt(i);
     }
+    ensureLobbyBotUsers(this.pUserList, lingoString(this.pRoom));
+    // classification below keeps human bots among real users
     // Keep our own robot on top and the bots at the bottom of the list.
     {
       const myName = dot(G.gUserData, 'robotname');
@@ -272,7 +274,7 @@ export class RoomObject {
         if (eq(u, EMPTY_PL())) { real.push(u); continue; }
         const up = u as LPropList;
         if (eq(dot(up, 'displayName'), myName)) mine.push(u);
-        else if (num(dot(up, 'id')) < 0 || eq(dot(up, 'bot'), 1)) bots.push(u);
+        else if ((num(dot(up, 'id')) < 0 || eq(dot(up, 'bot'), 1)) && !eq(dot(up, 'human'), 1)) bots.push(u);
         else real.push(u);
       }
       this.pUserList = new LList();

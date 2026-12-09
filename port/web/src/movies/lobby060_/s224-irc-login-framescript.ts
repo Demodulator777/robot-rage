@@ -82,7 +82,7 @@ export class IrcLoginFramescript extends Behavior {
     this.ClearMessage();
     if (this.pLost) this.showmessage(LOST);
     this.showmessage('Entry successful.');
-    const onlineCount = (Number(G.gOnline) || 0) + LOBBY_BOTS.length;
+    const onlineCount = (Number(G.gOnline) || 0) + LOBBY_BOTS.filter((b) => !b.inMatch).length;
     if (onlineCount > 0) this.showmessage('Robots in lobby and battle: ' + lingoString(onlineCount));
     (G.gUserData as LPropList).setaProp(sym('online'), sym('online'));
     this.pstartTime = the.milliSeconds;

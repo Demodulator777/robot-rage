@@ -631,9 +631,10 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
   // The five new bots play like real players: they own a real account and robot,
   // and their matches move both sides' score and stats (unlike the original
   // lobby bots, whose rounds only pay credits).
-  const RANKED_BOT_IDS = new Set(["raven", "titan", "viper", "phantom", "colossus"]);
+  const RANKED_BOT_IDS = new Set(["raven", "titan", "viper", "phantom", "colossus", "ghost", "nova", "echo", "flux"]);
   const RANKED_BOT_NAMES = {
     raven: "Raven", titan: "Titan", viper: "Viper", phantom: "Phantom", colossus: "Colossus",
+    ghost: "Ghost", nova: "Nova", echo: "Echo", flux: "Flux",
   };
   const rankedBotRobotCache = new Map();
   function rankedBotRobot(botid) {

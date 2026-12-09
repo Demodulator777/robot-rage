@@ -390,8 +390,14 @@ interface HouseBot {
   patrol: Waypoint[] | null;
   /** Whether it has the arena's weapons (only the first robot does). */
   armed: boolean;
-  /** Weapon slots (0-based) that hold the claw (v9), kept pressed continuously. */
+    /** Weapon slots (0-based) that hold the claw (v9), kept pressed continuously. */
   clawSlots: number[];
+  /** Human-like player: adaptive playstyle and battery tricks. */
+  human: boolean;
+  hasNails: boolean;
+  droppingNails: boolean;
+  dropUntil: number;
+
   /** Training's house robots come back after a wreck; a match-ending lobby bot does not. */
   respawnAfterDeath: boolean;
   deadUntil: number;
@@ -424,7 +430,7 @@ function paintMaps() {
   }
 }
 
-function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3', start: Waypoint, patrol: Waypoint[] | null, maxArmour: number, armed: boolean, clawSlots: number[] = [], respawnAfterDeath = true): HouseBot {
+function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3', start: Waypoint, patrol: Waypoint[] | null, maxArmour: number, armed: boolean, clawSlots: number[] = [], respawnAfterDeath = true, human = false, hasNails = false): HouseBot {
   return {
     sp,
     group,
@@ -433,8 +439,12 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3', start
     maxArmour,
     patrol,
     armed,
-    clawSlots,
+        clawSlots,
     respawnAfterDeath,
+    human,
+    hasNails,
+    droppingNails: false,
+    dropUntil: 0,
     deadUntil: 0,
     waypoint: 0,
     chasing: false,
@@ -578,10 +588,14 @@ export function buildLobbyBot() {
   // Refresh the 3D chassis textures now that map2A/map2B hold the bot's paint.
   try { sendAllSprites('updateTexture', 'map2A', 1); } catch (e) { /* ignore */ }
   try { sendAllSprites('updateTexture', 'map2B', 2); } catch (e) { /* ignore */ }
-  nav = buildNavGrid(currentMap());
+    nav = buildNavGrid(currentMap());
   const cell = nearestFreeCell(nav, 900, -100);
   const start = cell ? cellCenter(nav, cell) : { h: 900, v: -100 };
-  bots = [makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false)];
+  const human = (G as any).gHumanBot === 1;
+  const vapen = rd.getaProp(sym('vapen'));
+  let hasNails = false;
+  if (vapen instanceof LList) for (let i = 1; i <= vapen.count; i++) if (eq(vapen.getAt(i), sym('v13'))) hasNails = true;
+  bots = [makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails)];
 
   let group = w.group('robot2');
   if (!group) {
@@ -765,6 +779,27 @@ function step(bot: HouseBot) {
   // Route around the map's walls and fences rather than steering straight at the goal:
   // a player on the other side of a barrier is reached by driving around it, not by
   // pushing into it until the stuck probe backs the robot off.
+  // Human-like players: adaptive playstyle and tricks.
+  if (bot.human) {
+    const energy = num(pget(ds, 'energy'));
+    const armour = num(pget(ds, 'pansar'));
+    // Start dropping all nails in one place when close to the opponent.
+    if (bot.hasNails && pdist < 90 && !bot.droppingNails) {
+      bot.droppingNails = true;
+      bot.dropUntil = now + 900;
+    }
+    if (bot.droppingNails) {
+      if (now > bot.dropUntil) bot.droppingNails = false;
+      else goal = { h: rh, v: rv };
+    }
+    // Low health: retreat instead of chase.
+    if (armour < 30 && bot.chasing) {
+      goal = { h: bot.start.h, v: bot.start.v };
+      bot.chasing = false;
+    }
+    // Keep energy for the trick: prefer turning keys (they push forward for free).
+  }
+
   const steer = routePoint(bot, rh, rv, goal, now);
   const dx = steer.h - rh;
   const dy = steer.v - rv;
@@ -799,9 +834,18 @@ function step(bot: HouseBot) {
   const closeEnough = holding
     ? opponentOnHazard
     : (bot.chasing ? pdist <= 45 && !blocked : goalDist <= 35);
+    const lowBattery = bot.human && num(pget(ds, 'energy')) < 30;
   if (diff > 18) keys[1] = '1';
   else if (diff < -18) keys[0] = '1';
-  if (driving && !closeEnough) keys[2] = '1';
+  if (bot.human && lowBattery) {
+    // Trick: pushing left+right moves forward without spending battery.
+    if (Math.abs(diff) <= 18 && driving && !closeEnough) {
+      keys[0] = '1';
+      keys[1] = '1';
+    }
+  } else if (driving && !closeEnough) {
+    keys[2] = '1';
+  }
 
   // Blocked by a wall or a barrier while driving: back off and turn for a moment.
   if (now - bot.lastProbeAt > 700) {
@@ -829,8 +873,15 @@ function step(bot: HouseBot) {
   // weapon, so its slot is kept pressed continuously while in range to give it
   // time to close and grab the opponent (toggling would release it too soon).
   const inRange = bot.armed && bot.chasing && pdist < FIRE && Math.abs(diff) < 40;
-  if (holding) {
-    // Dragging: keep the claw pressed until the opponent is on a hazard, then let go so
+    if (bot.droppingNails) {
+    // Drop all nails in one place: toggle the weapon keys rapidly.
+    if (now - bot.lastBurst > 120) {
+      bot.firing = !bot.firing;
+      bot.lastBurst = now;
+    }
+    if (bot.firing) keys[4] = keys[5] = keys[6] = '1';
+  } else if (holding) {
+    // Dragging: keep the claw pressed until the opponent is on a hazard, then let go so
     // they are dropped there. No other weapons while dragging.
     if (!opponentOnHazard) {
       for (const slot of bot.clawSlots) {

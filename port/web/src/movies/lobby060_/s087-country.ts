@@ -7,7 +7,7 @@ import { EMPTY, LList, LPropList, chars, list, lingoString, num, propList, sym, 
 import { playsound } from '../robotwars/s030-soundscript';
 import { eq } from './util';
 import { gameFixes } from '../fixes';
-import { LOBBY_BOTS } from '../../lobbybots';
+import { botsInCountry } from '../../lobbybots';
 
 export class Country extends Behavior {
   pCountry: LValue;
@@ -61,8 +61,8 @@ export class Country extends Behavior {
     } else {
       for (let i = 1; i <= 7; i++) tCount = tCount + Math.trunc((num(G.gRoom.GetNumUsers(c + lingoString(this.pRooms.getAt(i)))) + 1) / 2);
     }
-    // The United Kingdom, East room also holds the lobby bots.
-    if (c === 'rw01') tCount = tCount + LOBBY_BOTS.length;
+    // Lobby bots (human-like players roam rooms) count toward their country.
+    tCount = tCount + botsInCountry(c).length;
     const nr = value(chars(c, 3, c.length));
     const m = member('GroupCount' + lingoString(nr));
     if (m.text !== lingoString(tCount)) m.text = lingoString(tCount);

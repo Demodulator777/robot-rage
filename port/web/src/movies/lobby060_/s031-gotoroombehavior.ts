@@ -7,7 +7,7 @@ import { EMPTY, LPropList, char, lingoString, lt, num, propList, rgb, sym, value
 import { playsound } from '../robotwars/s030-soundscript';
 import { eq } from './util';
 import { gameFixes } from '../fixes';
-import { LOBBY_BOTS } from '../../lobbybots';
+import { LOBBY_BOTS, botsInRoom } from '../../lobbybots';
 
 export class GoToRoomBehavior extends Behavior {
   room: LValue;
@@ -39,7 +39,7 @@ export class GoToRoomBehavior extends Behavior {
     let tCount: number;
     // gameFixes.roomCount: the original halves the count for a player behind a router.
     const baseCount = num(G.gRoom.GetNumUsers(this.full));
-    const botCount = this.full === 'rw01e' ? LOBBY_BOTS.length : 0;
+    const botCount = botsInRoom(this.full).length;
     if (eq(G.gIRC.ipcode, '0000') || gameFixes.roomCount) tCount = baseCount + botCount;
     else tCount = Math.trunc((baseCount + 1) / 2) + botCount;
     const m = member('GroupCount_' + lingoString(this.room));
