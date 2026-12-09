@@ -12,6 +12,7 @@
 import type { Player } from './director';
 import { onTouchMode, touchMode } from './mobile';
 import { anySettingChanged, changeSetting, resetSettings, savedSetting, setByAddress, setting, type SettingKey } from './settings';
+import { isPaintshop, uploadPaintshopImage } from './paintshop-upload';
 import { sym } from './lingo/values';
 
 interface Row {
@@ -294,6 +295,47 @@ export function installSettings(player: Player) {
     claimLabel.append(claimBtn, claimHint);
     credits.append(creditsHeading, claimLabel);
     dialog.append(credits);
+
+    // Paintshop image upload: moved here from a floating button over the stage.
+    if (isPaintshop()) {
+      const imgSection = document.createElement('section');
+      imgSection.style.paddingTop = '10px';
+      const imgHeading = document.createElement('h3');
+      imgHeading.textContent = 'Image';
+      imgHeading.style.cssText = 'margin: 0 0 2px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8a8a8a;';
+      const targetSelect = document.createElement('select');
+      targetSelect.style.cssText = 'background:#222;color:#ddd;border:1px solid #444;border-radius:3px;font:inherit;padding:1px 4px;';
+      const optChassis = document.createElement('option'); optChassis.value = 'chassis'; optChassis.textContent = 'Chassis';
+      const optTower = document.createElement('option'); optTower.value = 'tower'; optTower.textContent = 'Tower';
+      targetSelect.append(optChassis, optTower);
+      const uploadBtn = document.createElement('button');
+      uploadBtn.type = 'button';
+      uploadBtn.className = 'done';
+      uploadBtn.textContent = 'Upload image';
+      uploadBtn.style.marginLeft = '8px';
+      const fileInput = document.createElement('input');
+      fileInput.type = 'file';
+      fileInput.accept = 'image/*';
+      fileInput.style.display = 'none';
+      uploadBtn.addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', async () => {
+        const f = fileInput.files?.[0];
+        fileInput.value = '';
+        if (!f) return;
+        const target = (targetSelect.value === 'tower' ? 'tower' : 'chassis') as 'chassis' | 'tower';
+        await uploadPaintshopImage(f, target);
+      });
+      const hint = document.createElement('span');
+      hint.className = 'hint';
+      hint.textContent = 'Convert an image to the paintshop map for the chassis or tower.';
+      const label = document.createElement('label');
+      label.style.display = 'flex';
+      label.style.alignItems = 'center';
+      label.style.gap = '8px';
+      label.append(targetSelect, uploadBtn, hint);
+      imgSection.append(imgHeading, label, fileInput);
+      dialog.append(imgSection);
+    }
 
     if (touchMode()) {
       const foot = document.createElement('p');
