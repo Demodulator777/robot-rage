@@ -7,6 +7,7 @@
 import { Behavior, G, dot, go, member, pass, put, sendAllSprites, sendSprite, the } from '../../director';
 import { EMPTY, LList, LPropList, RETURN, lingoString, random, sym, type LSymbol, type LValue } from '../../lingo';
 import { gameFixes } from '../fixes';
+import { LOBBY_BOTS } from '../../lobbybots';
 import { JumpMovie } from '../robotwars/s007-jump-movie';
 import { getMyIP } from '../robotwars/s034-get-my-ip';
 import { DisconnectFromSMUS, OpenP2PConnection, getrankingindex } from './s004-lobby-moviescript';
@@ -81,7 +82,8 @@ export class IrcLoginFramescript extends Behavior {
     this.ClearMessage();
     if (this.pLost) this.showmessage(LOST);
     this.showmessage('Entry successful.');
-    if (G.gOnline > 0) this.showmessage('Robots in lobby and battle: ' + lingoString(G.gOnline));
+    const onlineCount = (Number(G.gOnline) || 0) + LOBBY_BOTS.length;
+    if (onlineCount > 0) this.showmessage('Robots in lobby and battle: ' + lingoString(onlineCount));
     (G.gUserData as LPropList).setaProp(sym('online'), sym('online'));
     this.pstartTime = the.milliSeconds;
     this.pState = sym('Welcome');
