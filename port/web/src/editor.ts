@@ -367,19 +367,23 @@ export async function openMapEditor() {
 
     // Side panel controls.
     const title = document.createElement('h2'); title.textContent = 'Build a prop (3D)'; title.style.margin = '0';
-    const hint = document.createElement('p'); hint.textContent = 'Click the ground to add points. Drag to orbit, wheel to zoom. Need at least 3 points.'; hint.style.fontSize = '12px'; hint.style.opacity = '0.8';
+    const hint = document.createElement('p'); hint.textContent = 'Click the ground to add a point (x, y, z). Drag a point with the 3 axes, or edit its X/Y/Z values. Drag empty space to orbit, wheel to zoom. Need at least 3 points for a pane.'; hint.style.fontSize = '12px'; hint.style.opacity = '0.8';
     const nameInput = document.createElement('input'); nameInput.type = 'text'; nameInput.value = 'my prop'; nameInput.placeholder = 'name';
-    const heightInput = document.createElement('input'); heightInput.type = 'number'; heightInput.value = '400'; heightInput.step = '10';
     const colorInput = document.createElement('input'); colorInput.type = 'color'; colorInput.value = '#8899aa';
     const textureInput = document.createElement('input'); textureInput.type = 'text'; textureInput.placeholder = 'texture URL (optional)';
-    const pointsEl = document.createElement('div'); pointsEl.style.cssText = 'font-size:12px;max-height:200px;overflow:auto;';
+    const pointsEl = document.createElement('div'); pointsEl.style.cssText = 'font-size:12px;max-height:240px;overflow:auto;';
+    const selTitle = document.createElement('h3'); selTitle.textContent = 'Selected point'; selTitle.style.margin = '8px 0 2px'; selTitle.style.fontSize = '13px';
+    const selX = document.createElement('input'); selX.type = 'number'; selX.step = '1';
+    const selY = document.createElement('input'); selY.type = 'number'; selY.step = '1';
+    const selZ = document.createElement('input'); selZ.type = 'number'; selZ.step = '1';
     const undoBtn = document.createElement('button'); undoBtn.textContent = 'Undo point';
     const clearBtn = document.createElement('button'); clearBtn.textContent = 'Clear';
     const saveBtn = document.createElement('button'); saveBtn.textContent = 'Save prop';
     const cancelBtn = document.createElement('button'); cancelBtn.textContent = 'Cancel';
     const statusEl = document.createElement('div'); statusEl.style.cssText = 'font-size:12px;opacity:0.8;';
     side.append(title, hint,
-      makeField('Name', nameInput), makeField('Height', heightInput), makeField('Colour', colorInput), makeField('Texture URL', textureInput),
+      makeField('Name', nameInput), makeField('Colour', colorInput), makeField('Texture URL', textureInput),
+      selTitle, makeField('X', selX), makeField('Y', selY), makeField('Z', selZ),
       pointsEl,
       makeRow(undoBtn, clearBtn), makeRow(saveBtn, cancelBtn), statusEl);
 
@@ -400,6 +404,7 @@ export async function openMapEditor() {
     // 3D setup.
     const THREE = await import('three');
     const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
+    const { TransformControls } = await import('three/addons/controls/TransformControls.js');
     const renderer = new (THREE as any).WebGLRenderer({ canvas, antialias: true });
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
     const scene = new (THREE as any).Scene();
@@ -411,15 +416,40 @@ export async function openMapEditor() {
     const ground = new (THREE as any).Plane(new (THREE as any).Vector3(0, 1, 0), 0);
     const grid = new (THREE as any).GridHelper(2000, 20, 0x333333, 0x222222);
     scene.add(grid);
+    const axes = new (THREE as any).AxesHelper(600);
+    scene.add(axes);
     const amb = new (THREE as any).AmbientLight(0xffffff, 0.6);
     scene.add(amb);
     const dir = new (THREE as any).DirectionalLight(0xffffff, 0.8);
     dir.position.set(500, 1000, 500);
     scene.add(dir);
 
-    const points: { x: number; z: number }[] = [];
+    const points: { x: number; y: number; z: number }[] = [];
     const pointMeshes: any[] = [];
     let shapeMesh: any = null;
+    let selectedIndex = -1;
+    let transformDragging = false;
+
+    const transform = new (TransformControls as any)(camera, canvas);
+    transform.setMode('translate');
+    transform.size = 1;
+    scene.add(transform);
+    transform.addEventListener('dragging-changed', (ev: any) => {
+      transformDragging = !!ev.value;
+      controls.enabled = !ev.value;
+    });
+    transform.addEventListener('objectChange', () => {
+      if (selectedIndex < 0 || selectedIndex >= pointMeshes.length) return;
+      const m = pointMeshes[selectedIndex];
+      points[selectedIndex].x = m.position.x;
+      points[selectedIndex].y = m.position.y;
+      points[selectedIndex].z = m.position.z;
+      selX.value = String(Math.round(points[selectedIndex].x));
+      selY.value = String(Math.round(points[selectedIndex].y));
+      selZ.value = String(Math.round(points[selectedIndex].z));
+      rebuildShape();
+      refreshPointsList();
+    });
 
     function resize() {
       const w = canvas.clientWidth || canvas.width;
@@ -437,34 +467,62 @@ export async function openMapEditor() {
     controls.target.set(0, 0, 0);
     controls.update();
 
+    function selectPoint(i: number) {
+      selectedIndex = i;
+      if (i >= 0 && i < pointMeshes.length) transform.attach(pointMeshes[i]);
+      else transform.detach();
+      updateSelectedInputs();
+    }
+
+    function updateSelectedInputs() {
+      if (selectedIndex < 0 || selectedIndex >= points.length) {
+        selX.value = ''; selY.value = ''; selZ.value = '';
+        selX.disabled = true; selY.disabled = true; selZ.disabled = true;
+        return;
+      }
+      selX.disabled = false; selY.disabled = false; selZ.disabled = false;
+      selX.value = String(Math.round(points[selectedIndex].x));
+      selY.value = String(Math.round(points[selectedIndex].y));
+      selZ.value = String(Math.round(points[selectedIndex].z));
+    }
+
     function rebuildPointsMeshes() {
       pointMeshes.forEach((m) => { scene.remove(m); m.geometry?.dispose(); m.material?.dispose(); });
       pointMeshes.length = 0;
-      points.forEach((pt) => {
+      points.forEach((pt, i) => {
         const g = new (THREE as any).SphereGeometry(8, 12, 12);
-        const m = new (THREE as any).MeshBasicMaterial({ color: 0xffd76a });
+        const m = new (THREE as any).MeshBasicMaterial({ color: i === selectedIndex ? 0x7cff8a : 0xffd76a });
         const mesh = new (THREE as any).Mesh(g, m);
-        mesh.position.set(pt.x, 0, pt.z);
+        mesh.position.set(pt.x, pt.y, pt.z);
         scene.add(mesh);
         pointMeshes.push(mesh);
       });
+      // re-attach transform to selected point if still valid
+      if (selectedIndex >= 0 && selectedIndex < pointMeshes.length) transform.attach(pointMeshes[selectedIndex]);
+      else { selectedIndex = -1; transform.detach(); }
     }
 
     function rebuildShape() {
       if (shapeMesh) { scene.remove(shapeMesh); shapeMesh.geometry?.dispose(); shapeMesh.material?.dispose(); shapeMesh = null; }
       if (points.length < 3) return;
-      const shape = new (THREE as any).Shape();
-      shape.moveTo(points[0].x, points[0].z);
-      for (let i = 1; i < points.length; i++) shape.lineTo(points[i].x, points[i].z);
-      shape.closePath();
-      const height = Number(heightInput.value) || 400;
-      const geo = new (THREE as any).ExtrudeGeometry(shape, { depth: height, bevelEnabled: false });
-      // ExtrudeGeometry extrudes along Z in 2D; rotate to stand up.
-      geo.rotateX(Math.PI / 2);
+      const positions = new Float32Array(points.length * 3);
+      points.forEach((p, i) => { positions[i * 3] = p.x; positions[i * 3 + 1] = p.y; positions[i * 3 + 2] = p.z; });
+      const indices: number[] = [];
+      for (let i = 1; i < points.length - 1; i++) indices.push(0, i, i + 1);
+      const geo = new (THREE as any).BufferGeometry();
+      geo.setAttribute('position', new (THREE as any).BufferAttribute(positions, 3));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
       const color = parseInt(colorInput.value.replace('#', ''), 16) || 0x8899aa;
-      const mat = new (THREE as any).MeshStandardMaterial({ color, roughness: 0.7 });
+      const texUrl = textureInput.value.trim();
+      let mat: any;
+      if (texUrl) {
+        const tex = new (THREE as any).TextureLoader().load(texUrl);
+        mat = new (THREE as any).MeshStandardMaterial({ map: tex, color, roughness: 0.7, side: (THREE as any).DoubleSide });
+      } else {
+        mat = new (THREE as any).MeshStandardMaterial({ color, roughness: 0.7, side: (THREE as any).DoubleSide });
+      }
       shapeMesh = new (THREE as any).Mesh(geo, mat);
-      shapeMesh.position.y = 0;
       scene.add(shapeMesh);
     }
 
@@ -472,8 +530,14 @@ export async function openMapEditor() {
       pointsEl.replaceChildren();
       if (!points.length) { pointsEl.append(Object.assign(document.createElement('p'), { textContent: 'No points yet. Click the ground.' })); return; }
       points.forEach((pt, i) => {
-        const p = document.createElement('p'); p.textContent = `${i + 1}: ${Math.round(pt.x)}, ${Math.round(pt.z)}`; p.style.margin = '0';
-        pointsEl.append(p);
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;cursor:pointer;padding:2px 4px;border-radius:3px;';
+        if (i === selectedIndex) row.style.background = 'rgba(124,255,138,0.15)';
+        const label = document.createElement('span');
+        label.textContent = `${i + 1}: ${Math.round(pt.x)}, ${Math.round(pt.y)}, ${Math.round(pt.z)}`;
+        row.append(label);
+        row.addEventListener('click', () => { selectPoint(i); rebuildPointsMeshes(); refreshPointsList(); });
+        pointsEl.append(row);
       });
     }
 
@@ -486,40 +550,71 @@ export async function openMapEditor() {
     }
     animate();
 
-    // Click to add point.
+    // Click to add point or select existing.
     const raycaster = new (THREE as any).Raycaster();
     const ndc = new (THREE as any).Vector2();
     let downX = 0, downY = 0;
     canvas.addEventListener('pointerdown', (ev: PointerEvent) => { downX = ev.clientX; downY = ev.clientY; });
     canvas.addEventListener('pointerup', (ev: PointerEvent) => {
+      if (transformDragging) return;
       if (Math.hypot(ev.clientX - downX, ev.clientY - downY) >= 4) return; // was a drag (orbit)
       const rect = canvas.getBoundingClientRect();
       ndc.set(((ev.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1, -((ev.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1);
       raycaster.setFromCamera(ndc, camera);
+      // Try selecting an existing point first.
+      const hits = raycaster.intersectObjects(pointMeshes);
+      if (hits.length) {
+        const idx = pointMeshes.indexOf(hits[0].object);
+        if (idx >= 0) { selectPoint(idx); rebuildPointsMeshes(); refreshPointsList(); return; }
+      }
       const pt = new (THREE as any).Vector3();
       if (raycaster.ray.intersectPlane(ground, pt)) {
-        points.push({ x: pt.x, z: pt.z });
+        points.push({ x: pt.x, y: 0, z: pt.z });
+        selectPoint(points.length - 1);
         rebuildPointsMeshes();
         rebuildShape();
         refreshPointsList();
       }
     });
 
-    undoBtn.addEventListener('click', () => { points.pop(); rebuildPointsMeshes(); rebuildShape(); refreshPointsList(); });
-    clearBtn.addEventListener('click', () => { points.length = 0; rebuildPointsMeshes(); rebuildShape(); refreshPointsList(); });
-    heightInput.addEventListener('change', () => rebuildShape());
+    function applySelectedInputs() {
+      if (selectedIndex < 0 || selectedIndex >= points.length) return;
+      const x = Number(selX.value); const y = Number(selY.value); const z = Number(selZ.value);
+      if (!Number.isNaN(x)) points[selectedIndex].x = x;
+      if (!Number.isNaN(y)) points[selectedIndex].y = y;
+      if (!Number.isNaN(z)) points[selectedIndex].z = z;
+      if (selectedIndex < pointMeshes.length) pointMeshes[selectedIndex].position.set(points[selectedIndex].x, points[selectedIndex].y, points[selectedIndex].z);
+      rebuildShape();
+      refreshPointsList();
+    }
+    selX.addEventListener('change', applySelectedInputs);
+    selY.addEventListener('change', applySelectedInputs);
+    selZ.addEventListener('change', applySelectedInputs);
+
+    undoBtn.addEventListener('click', () => {
+      points.pop();
+      selectedIndex = points.length ? points.length - 1 : -1;
+      rebuildPointsMeshes(); rebuildShape(); refreshPointsList(); updateSelectedInputs();
+      if (selectedIndex >= 0 && selectedIndex < pointMeshes.length) transform.attach(pointMeshes[selectedIndex]); else transform.detach();
+    });
+    clearBtn.addEventListener('click', () => {
+      points.length = 0; selectedIndex = -1;
+      rebuildPointsMeshes(); rebuildShape(); refreshPointsList(); updateSelectedInputs();
+      transform.detach();
+    });
     colorInput.addEventListener('change', () => rebuildShape());
+    textureInput.addEventListener('change', () => rebuildShape());
 
     saveBtn.addEventListener('click', () => {
       const name = nameInput.value.trim() || 'my prop';
       if (points.length < 3) { statusEl.textContent = 'need at least 3 points'; return; }
-      const pts: [number, number][] = points.map((p) => [p.x, p.z]);
+      const pts = points.map((p) => [p.x, p.y, p.z]);
       const def: any = {
         name,
         label: name,
         category: 'Custom',
         points: pts,
-        height: Number(heightInput.value) || 400,
+        height: 0,
         color: parseInt(colorInput.value.replace('#', ''), 16) || 0x8899aa,
         texture: textureInput.value.trim() || undefined,
       };
@@ -538,6 +633,7 @@ export async function openMapEditor() {
     function cleanup() {
       running = false;
       window.removeEventListener('resize', resize);
+      transform.dispose();
       controls.dispose();
       renderer.dispose();
       overlay.remove();

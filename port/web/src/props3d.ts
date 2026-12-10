@@ -2292,7 +2292,8 @@ export interface CustomPropDef {
   name: string;
   label: string;
   category: string;
-  points: [number, number][]; // world units, x then z
+  // Points are 3D vertices (x, y, z). Legacy props may store 2D points (x, z).
+  points: number[][];
   height: number;
   color: number;
   texture?: string;
@@ -2322,20 +2323,38 @@ export function isCustomProp(name: string): boolean {
 function buildCustomPropGroup(def: CustomPropDef): THREE.Group {
   const g = group();
   const pts = def.points;
-  if (pts.length < 3) return g;
-  const shape = new THREE.Shape();
-  shape.moveTo(pts[0][0], -pts[0][1]);
-  for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i][0], -pts[i][1]);
-  shape.closePath();
+  if (!Array.isArray(pts) || pts.length < 3) return g;
+  const is3D = Array.isArray(pts[0]) && pts[0].length >= 3;
   const material = def.texture
-    ? new THREE.MeshBasicMaterial({ map: new THREE.TextureLoader().load(def.texture) })
-    : basic(def.color ?? 0x8899aa);
-  const mesh = new THREE.Mesh(
-    new THREE.ExtrudeGeometry(shape, { depth: Math.max(1, def.height), bevelEnabled: false }),
-    material,
-  );
-  mesh.rotation.x = Math.PI / 2;
-  g.add(mesh);
+    ? new THREE.MeshBasicMaterial({ map: new THREE.TextureLoader().load(def.texture), side: THREE.DoubleSide })
+    : new THREE.MeshBasicMaterial({ color: def.color ?? 0x8899aa, side: THREE.DoubleSide });
+  if (is3D) {
+    const positions = new Float32Array(pts.length * 3);
+    pts.forEach((p, i) => {
+      positions[i * 3] = p[0] ?? 0;
+      positions[i * 3 + 1] = p[1] ?? 0;
+      positions[i * 3 + 2] = p[2] ?? 0;
+    });
+    const indices: number[] = [];
+    for (let i = 1; i < pts.length - 1; i++) indices.push(0, i, i + 1);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, material);
+    g.add(mesh);
+  } else {
+    const shape = new THREE.Shape();
+    shape.moveTo(pts[0][0], -pts[0][1]);
+    for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i][0], -pts[i][1]);
+    shape.closePath();
+    const mesh = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(shape, { depth: Math.max(1, def.height || 400), bevelEnabled: false }),
+      material,
+    );
+    mesh.rotation.x = Math.PI / 2;
+    g.add(mesh);
+  }
   return g;
 }
 
