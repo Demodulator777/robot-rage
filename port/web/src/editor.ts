@@ -406,7 +406,7 @@ export async function openMapEditor() {
 
     // Side panel controls.
     const title = document.createElement('h2'); title.className = 'pb-title'; title.textContent = 'Build a prop (3D)';
-    const hint = document.createElement('p'); hint.className = 'pb-hint'; hint.textContent = 'Click the ground to add a point (x, y, z). Drag a point with the 3 axes, or edit its X/Y/Z values. Drag empty space to orbit, wheel to zoom. Need at least 3 points for an outline; a depth above 0 turns the outline into a solid.';
+    const hint = document.createElement('p'); hint.className = 'pb-hint'; hint.textContent = 'Click the ground to add a point (x, y, z). Drag a point with the 3 axes, or edit its X/Y/Z values. Drag empty space to orbit, wheel to zoom. Points on one plane make an outline; a depth above 0 turns that outline into a flat solid. Points spread in 3D wrap into a ball or a drum that you can drag point by point.';
     const nameInput = document.createElement('input'); nameInput.type = 'text'; nameInput.value = 'my prop'; nameInput.placeholder = 'name';
     const colorInput = document.createElement('input'); colorInput.type = 'color'; colorInput.value = '#8899aa';
     const textureInput = document.createElement('input'); textureInput.type = 'text'; textureInput.placeholder = 'texture URL (optional)';

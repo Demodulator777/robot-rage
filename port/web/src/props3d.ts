@@ -11,6 +11,7 @@
 // shader materials and light rig, so scene lights would not reach these meshes.
 
 import * as THREE from 'three';
+import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import type { MapBackground, MapBelow } from './mapdata';
 
 /** A hole in a flat ground prop, as a polygon in the plate's own (u, v) space. */
@@ -2327,10 +2328,77 @@ export function isCustomProp(name: string): boolean {
  * copies the outline to each side of the pane and joins the two copies along every edge, so
  * a square becomes a box, a circle a cylinder and a star a star-shaped block.
  */
+/** Whether the points leave a single plane, so they can make a real solid on their own. */
+export function isThreeDimensional(points: number[][]): boolean {
+  if (!Array.isArray(points) || points.length < 4) return false;
+  const a = points[0];
+  const b = points[1];
+  const c = points[2];
+  if (!a || !b || !c) return false;
+  const abx = (b[0] ?? 0) - (a[0] ?? 0), aby = (b[1] ?? 0) - (a[1] ?? 0), abz = (b[2] ?? 0) - (a[2] ?? 0);
+  const acx = (c[0] ?? 0) - (a[0] ?? 0), acy = (c[1] ?? 0) - (a[1] ?? 0), acz = (c[2] ?? 0) - (a[2] ?? 0);
+  let nx = aby * acz - abz * acy;
+  let ny = abz * acx - abx * acz;
+  let nz = abx * acy - aby * acx;
+  const nlen = Math.hypot(nx, ny, nz);
+  if (nlen < 1e-6) return false;
+  nx /= nlen; ny /= nlen; nz /= nlen;
+  for (const p of points) {
+    const d = ((p[0] ?? 0) - (a[0] ?? 0)) * nx + ((p[1] ?? 0) - (a[1] ?? 0)) * ny + ((p[2] ?? 0) - (a[2] ?? 0)) * nz;
+    if (Math.abs(d) > 1) return true;
+  }
+  return false;
+}
+
+/** Simple box projection, so a texture covers a solid without stretching on one face. */
+function addBoxUvs(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const pos = geo.getAttribute('position');
+  const nrm = geo.getAttribute('normal');
+  if (!pos) return geo;
+  const box = new THREE.Box3().setFromBufferAttribute(pos as THREE.BufferAttribute);
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  const uvs = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const x = (pos.getX(i) - box.min.x) / (size.x || 1);
+    const y = (pos.getY(i) - box.min.y) / (size.y || 1);
+    const z = (pos.getZ(i) - box.min.z) / (size.z || 1);
+    const ax = nrm ? Math.abs(nrm.getX(i)) : 0;
+    const ay = nrm ? Math.abs(nrm.getY(i)) : 1;
+    const az = nrm ? Math.abs(nrm.getZ(i)) : 0;
+    // Pick the plane the face mostly runs in: X gives (z, y), Y (x, z), Z (x, y).
+    if (ax >= ay && ax >= az) { uvs[i * 2] = z; uvs[i * 2 + 1] = y; }
+    else if (ay >= ax && ay >= az) { uvs[i * 2] = x; uvs[i * 2 + 1] = z; }
+    else { uvs[i * 2] = x; uvs[i * 2 + 1] = y; }
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  return geo;
+}
+
+/** A solid through all the points: the shape wraps the points like a shell. */
+export function buildHullGeometry(points: number[][]): THREE.BufferGeometry | null {
+  if (!Array.isArray(points) || points.length < 4) return null;
+  try {
+    const vecs = points.map((p) => new THREE.Vector3(Number(p[0]) || 0, Number(p[1]) || 0, Number(p[2]) || 0));
+    const geo = new ConvexGeometry(vecs);
+    if (!geo.getAttribute('position') || geo.getAttribute('position').count < 3) return null;
+    geo.computeVertexNormals();
+    return addBoxUvs(geo);
+  } catch {
+    return null;
+  }
+}
+
 export function buildPointGeometry(points: number[][], depth = 0): THREE.BufferGeometry | null {
   if (!Array.isArray(points) || points.length < 3) return null;
   const pts = points.map((p) => [Number(p[0]) || 0, Number(p[1]) || 0, Number(p[2]) || 0]);
   const count = pts.length;
+  // Points in 3D space make a solid of their own (a box from its corners, a ball from its
+  // surface points); a flat outline uses the panels below.
+  if (isThreeDimensional(pts)) {
+    const hull = buildHullGeometry(pts);
+    if (hull) return hull;
+  }
 
   // The pane's own axes: u and v run across it, n points out of it.
   const a = pts[0], b = pts[1], c = pts[2];
@@ -2423,7 +2491,11 @@ function buildCustomPropGroup(def: CustomPropDef): THREE.Group {
   const material = def.texture
     ? new THREE.MeshBasicMaterial({ map: (() => { const l = new THREE.TextureLoader(); l.crossOrigin = 'anonymous'; return l.load(def.texture as string); })(), side: THREE.DoubleSide })
     : new THREE.MeshBasicMaterial({ color: def.color ?? 0x8899aa, side: THREE.DoubleSide });
-  // A prop with a depth is a solid, not a flat pane.
+  // Points in 3D space make a solid of their own; a flat outline with a depth is a prism.
+  if (is3D && isThreeDimensional(pts as number[][])) {
+    const hull = buildHullGeometry(pts as number[][]);
+    if (hull) { g.add(new THREE.Mesh(hull, material)); return g; }
+  }
   if (is3D && (def.depth ?? 0) > 1) {
     const geo = buildPointGeometry(pts as number[][], def.depth);
     if (geo) { g.add(new THREE.Mesh(geo, material)); return g; }

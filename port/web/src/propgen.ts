@@ -1,9 +1,10 @@
 // Word-to-shape helper for the prop builder.
 //
-// The builder makes a prop from an outline of 3D points, either as a flat pane or extruded
-// into a solid. Typing a few words is often quicker than clicking every corner, so this turns
-// a short description ("big red star", "tall grey wall", "brown ramp") into points and a
-// depth the builder can show and the user can edit.
+// The builder makes a prop from 3D points: points on one plane give an outline, which a depth
+// extrudes into a flat solid, while points spread in space wrap into a ball or a drum. Typing
+// a few words is often quicker than clicking every corner, so this turns a short description
+// ("big red star", "blue ball", "tall grey wall") into points and a depth the builder can show
+// and the user can edit.
 // It is a plain word matcher: no network, no model, and every result is a normal editable
 // prop, so a wrong guess costs one undo.
 
@@ -24,6 +25,10 @@ export interface GeneratedProp {
 type ShapeId =
   | 'rectangle'
   | 'circle'
+  | 'sphere'
+  | 'cylinder'
+  | 'cone'
+  | 'pyramid'
   | 'triangle'
   | 'rightTriangle'
   | 'star'
@@ -72,21 +77,23 @@ const SHAPES: { id: ShapeId; label: string; words: string[] }[] = [
   { id: 'diamond', label: 'diamond', words: ['diamond', 'rhombus', 'kite', 'gem', 'crystal', 'shard'] },
   { id: 'arch', label: 'arch', words: ['arch', 'archway', 'gateway', 'portal', 'tunnel', 'rainbow'] },
   { id: 'dome', label: 'dome', words: ['dome', 'semicircle', 'semicircular', 'hump', 'halfmoon', 'hill', 'mound'] },
+  { id: 'sphere', label: 'sphere', words: ['sphere', 'spherical', 'ball', 'orb', 'globe', 'planet', 'moon', 'marble', 'bubble', 'bead'] },
+  {
+    id: 'cylinder',
+    label: 'cylinder',
+    words: [
+      'cylinder', 'cylindrical', 'barrel', 'drum', 'can', 'pipe', 'tube', 'column', 'pillar',
+      'log', 'trunk', 'tank', 'roller', 'wheel', 'tyre', 'coin', 'ring', 'hoop', 'bumper',
+    ],
+  },
+  { id: 'cone', label: 'cone', words: ['cone', 'spike', 'spire', 'funnel', 'horn'] },
+  { id: 'pyramid', label: 'pyramid', words: ['pyramid'] },
   { id: 'octagon', label: 'octagon', words: ['octagon', 'octagonal'] },
   { id: 'hexagon', label: 'hexagon', words: ['hexagon', 'hexagonal', 'hex', 'nut', 'bolt'] },
   { id: 'pentagon', label: 'pentagon', words: ['pentagon', 'pentagonal'] },
   { id: 'rightTriangle', label: 'ramp', words: ['ramp', 'slope', 'wedge', 'skijump', 'wedge'] },
-  { id: 'triangle', label: 'triangle', words: ['triangle', 'triangular', 'cone', 'pyramid', 'spike', 'roof', 'tent'] },
-  {
-    id: 'circle',
-    label: 'circle',
-    words: [
-      'circle', 'circular', 'round', 'disc', 'disk', 'sphere', 'spherical', 'ball', 'orb',
-      'wheel', 'coin', 'moon', 'planet', 'cylinder', 'cylindrical', 'barrel', 'drum', 'can',
-      'pipe', 'tube', 'column', 'pillar', 'log', 'trunk', 'tank', 'roller', 'ring', 'hoop',
-      'bumper', 'tyre',
-    ],
-  },
+  { id: 'triangle', label: 'triangle', words: ['triangle', 'triangular', 'roof', 'tent'] },
+  { id: 'circle', label: 'circle', words: ['circle', 'circular', 'round', 'disc', 'disk'] },
   {
     id: 'rectangle',
     label: 'wall',
@@ -216,6 +223,68 @@ function words(text: string): string[] {
     .map((w) => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w));
 }
 
+const TAU = Math.PI * 2;
+
+/** Points around a ring at height y, centred on x = 0 and z = 0. */
+function ringPoints(y: number, rx: number, rz: number, segments: number): [number, number, number][] {
+  const out: [number, number, number][] = [];
+  for (let i = 0; i < segments; i++) {
+    const a = (i / segments) * TAU;
+    out.push([Math.cos(a) * rx, y, Math.sin(a) * rz]);
+  }
+  return out;
+}
+
+/** Points over a ball's surface, or over its top half for a dome. */
+function spherePoints(rx: number, ry: number, centreY: number, half: boolean): [number, number, number][] {
+  const out: [number, number, number][] = [];
+  const rings = 8;
+  const segments = 16;
+  for (let r = 0; r <= rings; r++) {
+    const phi = half ? (r / rings) * (Math.PI / 2) : -Math.PI / 2 + (r / rings) * Math.PI;
+    const y = centreY + Math.sin(phi) * ry;
+    const scale = Math.cos(phi);
+    if (scale < 1e-4) {
+      out.push([0, y, 0]);
+      continue;
+    }
+    for (const p of ringPoints(y, rx * scale, rx * scale, segments)) out.push(p);
+  }
+  return out;
+}
+
+/**
+ * Points in 3D space for the shapes that are a solid on their own: a ball, a drum, a cone, a
+ * pyramid, a gem or a dome. The builder wraps these points like a shell, so each one can be
+ * dragged in any direction. Shapes that are a flat outline get no points here; they use the
+ * outline and a depth instead.
+ */
+function solidPoints(shape: ShapeId, width: number, height: number): [number, number, number][] | null {
+  const rx = width / 2;
+  switch (shape) {
+    case 'sphere':
+      return spherePoints(rx, height / 2, height / 2, false);
+    case 'dome':
+      return spherePoints(rx, height, 0, true);
+    case 'cylinder':
+      return [...ringPoints(0, rx, rx, 20), ...ringPoints(height, rx, rx, 20)];
+    case 'cone':
+      return [...ringPoints(0, rx, rx, 20), [0, height, 0]];
+    case 'pyramid':
+      return [
+        [-rx, 0, -rx], [rx, 0, -rx], [rx, 0, rx], [-rx, 0, rx],
+        [0, height, 0],
+      ];
+    case 'diamond':
+      return [
+        [0, 0, 0], [0, height, 0],
+        [rx, height / 2, 0], [0, height / 2, rx], [-rx, height / 2, 0], [0, height / 2, -rx],
+      ];
+    default:
+      return null;
+  }
+}
+
 /**
  * How deep each shape is, before the size words: a box is as deep as it is wide, a wall is
  * a thin slab, and a star is a shallow block so its points stay readable.
@@ -224,6 +293,10 @@ function depthFor(shape: ShapeId, width: number, height: number): number {
   switch (shape) {
     case 'circle':
     case 'dome':
+    case 'sphere':
+    case 'cylinder':
+    case 'cone':
+    case 'pyramid':
       return width;
     case 'triangle':
     case 'rightTriangle':
@@ -320,6 +393,8 @@ export function generatePropFromText(text: string): GeneratedProp {
   depth = clampSize(depth);
 
   const slug = tokens.join('-').slice(0, 32).replace(/-+$/, '') || 'custom-prop';
-  const points: [number, number, number][] = outline(shape, width, height).map(([u, v]) => [u, v, 0]);
+  // A solid shape brings its own 3D points; the rest use the outline and the depth.
+  const points: [number, number, number][] =
+    solidPoints(shape, width, height) ?? outline(shape, width, height).map(([u, v]) => [u, v, 0]);
   return { name: slug, shape: shapeLabel, width, height, depth, color, points };
 }
