@@ -41,6 +41,7 @@ import { createMapPreview, type MapPreview } from './editor3d';
 import { ARENA_MODELS, ARENA_TEXTURES } from './arenaworld';
 import { BACKGROUNDS, BELOW_OPTIONS, PROP_CATALOG, PROP_CATEGORIES, isGeneratedProp, propDefaults, registerCustomProp, persistCustomProps, customProps, type CustomPropDef } from './props3d';
 import { saveProp, refreshProps as refreshPropsFromServer } from './propdata';
+import { generatePropFromText } from './propgen';
 
 /** The generated props (props3d.ts), grouped by category for the model menu. */
 const GENERATED_PROPS = PROP_CATEGORIES.map((category) => ({
@@ -320,7 +321,7 @@ export async function openMapEditor() {
     'div',
     {},
     el('h2', { textContent: 'Build a prop' }),
-    el('p', { className: 'viewnote', textContent: 'Open a 3D editor to create a new prop from points. Saved props are added to the model list and shared with everyone.' }),
+    el('p', { className: 'viewnote', textContent: 'Open a 3D editor to create a new prop from points, or describe one in words and adjust the result. Saved props are added to the model list and shared with everyone.' }),
     el('div', { className: 'bar' }, propBuilderButton),
   );
   propBuilderSection.style.display = 'none';
@@ -381,7 +382,14 @@ export async function openMapEditor() {
     const saveBtn = document.createElement('button'); saveBtn.textContent = 'Save prop';
     const cancelBtn = document.createElement('button'); cancelBtn.textContent = 'Cancel';
     const statusEl = document.createElement('div'); statusEl.style.cssText = 'font-size:12px;opacity:0.8;';
+    // Prop generator: a few words give a starting shape that the points can still edit.
+    const genInput = document.createElement('input');
+    genInput.type = 'text';
+    genInput.placeholder = 'e.g. big red star, tall grey wall, green ramp';
+    const genBtn = document.createElement('button');
+    genBtn.textContent = 'Make it';
     side.append(title, hint,
+      makeField('Describe a prop (words)', genInput), makeRow(genBtn),
       makeField('Name', nameInput), makeField('Colour', colorInput), makeField('Texture URL', textureInput),
       selTitle, makeField('X', selX), makeField('Y', selY), makeField('Z', selZ),
       pointsEl,
@@ -507,8 +515,8 @@ export async function openMapEditor() {
       if (points.length < 3) return;
       const positions = new Float32Array(points.length * 3);
       points.forEach((p, i) => { positions[i * 3] = p.x; positions[i * 3 + 1] = p.y; positions[i * 3 + 2] = p.z; });
+      // A concave outline (a star) needs a real triangulation; a convex pane can use a fan.
       const indices: number[] = [];
-      for (let i = 1; i < points.length - 1; i++) indices.push(0, i, i + 1);
       const geo = new (THREE as any).BufferGeometry();
       geo.setAttribute('position', new (THREE as any).BufferAttribute(positions, 3));
       // Planar UVs so the texture maps across the pane instead of collapsing to one colour.
@@ -543,7 +551,14 @@ export async function openMapEditor() {
         const ru = (maxU - minU) || 1;
         const rv = (maxV - minV) || 1;
         us.forEach((u, i) => { uvs[i * 2] = (u - minU) / ru; uvs[i * 2 + 1] = (vs[i] - minV) / rv; });
+        try {
+          const contour = us.map((u, i) => new (THREE as any).Vector2(u, vs[i]));
+          for (const face of (THREE as any).ShapeUtils.triangulateShape(contour, [])) {
+            indices.push(face[0], face[1], face[2]);
+          }
+        } catch { /* fall back to the fan below */ }
       }
+      if (!indices.length) for (let i = 1; i < points.length - 1; i++) indices.push(0, i, i + 1);
       geo.setAttribute('uv', new (THREE as any).BufferAttribute(uvs, 2));
       geo.setIndex(indices);
       geo.computeVertexNormals();
@@ -639,6 +654,32 @@ export async function openMapEditor() {
     });
     colorInput.addEventListener('change', () => rebuildShape());
     textureInput.addEventListener('change', () => rebuildShape());
+
+    let nameTouched = false;
+    nameInput.addEventListener('input', () => { nameTouched = true; });
+
+    // Generate a starting shape from the description and load it into the editor.
+    function generateFromWords() {
+      const text = genInput.value.trim();
+      if (!text) {
+        statusEl.textContent = 'type a few words, for example "big red star"';
+        return;
+      }
+      const gen = generatePropFromText(text);
+      points.length = 0;
+      for (const [x, y, z] of gen.points) points.push({ x, y, z });
+      selectedIndex = -1;
+      transform.detach();
+      if (!nameTouched) nameInput.value = gen.name;
+      colorInput.value = `#${gen.color.toString(16).padStart(6, '0')}`;
+      rebuildPointsMeshes();
+      rebuildShape();
+      refreshPointsList();
+      updateSelectedInputs();
+      statusEl.textContent = `${gen.shape}, ${Math.round(gen.width)} x ${Math.round(gen.height)} world units, ${gen.points.length} points. Edit the points, then save.`;
+    }
+    genBtn.addEventListener('click', generateFromWords);
+    genInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); generateFromWords(); } });
 
     saveBtn.addEventListener('click', () => {
       const name = nameInput.value.trim() || 'my prop';

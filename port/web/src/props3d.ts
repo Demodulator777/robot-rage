@@ -2337,6 +2337,7 @@ function buildCustomPropGroup(def: CustomPropDef): THREE.Group {
     });
     // Planar UVs so a texture maps across the pane instead of collapsing to one colour.
     const uvs = new Float32Array(pts.length * 2);
+    const indices: number[] = [];
     {
       const a = pts[0] ?? [0, 0, 0];
       const b = pts[1] ?? a;
@@ -2375,9 +2376,15 @@ function buildCustomPropGroup(def: CustomPropDef): THREE.Group {
       const ru = (maxU - minU) || 1;
       const rv = (maxV - minV) || 1;
       us.forEach((u, i) => { uvs[i * 2] = (u - minU) / ru; uvs[i * 2 + 1] = (vs[i] - minV) / rv; });
+      // A star and other concave outlines need a real triangulation; a fan would fold them.
+      try {
+        const contour = us.map((u, i) => new THREE.Vector2(u, vs[i]));
+        for (const face of THREE.ShapeUtils.triangulateShape(contour, [])) {
+          indices.push(face[0], face[1], face[2]);
+        }
+      } catch { /* fall back to the fan below */ }
     }
-    const indices: number[] = [];
-    for (let i = 1; i < pts.length - 1; i++) indices.push(0, i, i + 1);
+    if (!indices.length) for (let i = 1; i < pts.length - 1; i++) indices.push(0, i, i + 1);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
