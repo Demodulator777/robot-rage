@@ -17,6 +17,14 @@
 //   size      "big", "tall", "wide", "thin", "flat", "small" and "three crates"
 //   colour    a colour word ("red"), else a material word ("stone", "wood", "metal")
 
+/** One piece of a prop that is made of several pieces, like a dish on its pole. */
+export interface GeneratedPart {
+  label: string;
+  color: number;
+  points: [number, number, number][];
+  depth?: number;
+}
+
 export interface GeneratedProp {
   /** A slug made from the description, used as the prop's name. */
   name: string;
@@ -29,6 +37,8 @@ export interface GeneratedProp {
   color: number;
   /** Points in world units: centred on x and z, base on y = 0. Flat ones face +z. */
   points: [number, number, number][];
+  /** Several pieces (a dish, a post and a base), used instead of points when present. */
+  parts?: GeneratedPart[];
 }
 
 type ShapeId =
@@ -561,6 +571,312 @@ function solidPoints(shape: ShapeId, width: number, height: number): [number, nu
   }
 }
 
+// ---------------------------------------------------------------- objects
+//
+// Some words name a thing, not a shape: a TV antenna is a dish on a pole, a table has a top
+// and four legs, a tree has a trunk and leaves. Each recipe below builds that thing from a
+// few pieces, so the prop looks like the description instead of a plain block.
+
+const METAL = 0x8a939c;
+const METAL_DARK = 0x4c545d;
+const WOOD = 0x8a5a34;
+const WOOD_DARK = 0x6d4426;
+const WHITE = 0xe8e8e8;
+const DARK = 0x2b2f36;
+const GREEN = 0x3f9a4a;
+const GLOW = 0xffe9a8;
+const RED = 0xd23f2f;
+const AMBER = 0xe0a52a;
+const BLUE = 0x2f6fd0;
+const GREY = 0xb9c0c8;
+
+/** Eight corners of a box, with the centre at (cx, cy, cz). */
+function boxAt(cx: number, cy: number, cz: number, w: number, h: number, d: number): [number, number, number][] {
+  const x = w / 2, y = h / 2, z = d / 2;
+  return [
+    [cx - x, cy - y, cz - z], [cx + x, cy - y, cz - z], [cx + x, cy - y, cz + z], [cx - x, cy - y, cz + z],
+    [cx - x, cy + y, cz - z], [cx + x, cy + y, cz - z], [cx + x, cy + y, cz + z], [cx - x, cy + y, cz + z],
+  ];
+}
+
+/** A ring of points at height y. */
+function ringAt(cx: number, cy: number, cz: number, r: number, segments = 16): [number, number, number][] {
+  const out: [number, number, number][] = [];
+  for (let i = 0; i < segments; i++) {
+    const a = (i / segments) * TAU;
+    out.push([cx + Math.cos(a) * r, cy, cz + Math.sin(a) * r]);
+  }
+  return out;
+}
+
+/** A drum standing on cy. */
+function cylinderAt(cx: number, cy: number, cz: number, r: number, h: number, segments = 16): [number, number, number][] {
+  return [...ringAt(cx, cy, cz, r, segments), ...ringAt(cx, cy + h, cz, r, segments)];
+}
+
+/** A cone with its base on cy and its point at cy + h. */
+function coneAt(cx: number, cy: number, cz: number, r: number, h: number, segments = 16): [number, number, number][] {
+  return [...ringAt(cx, cy, cz, r, segments), [cx, cy + h, cz]];
+}
+
+/** A dish: a wide rim on top with a point below it. */
+function funnelAt(cx: number, cy: number, cz: number, r: number, h: number, segments = 20): [number, number, number][] {
+  return [...ringAt(cx, cy + h, cz, r, segments), [cx, cy, cz]];
+}
+
+/** A ball standing on cy, or its top half. */
+function ballAt(cx: number, cy: number, cz: number, r: number, half = false): [number, number, number][] {
+  const out: [number, number, number][] = [];
+  const rings = half ? 4 : 6;
+  const segments = 14;
+  for (let i = 0; i <= rings; i++) {
+    const phi = half ? (i / rings) * (Math.PI / 2) : -Math.PI / 2 + (i / rings) * Math.PI;
+    const y = cy + Math.sin(phi) * r;
+    const scale = Math.cos(phi);
+    if (scale < 1e-4) {
+      out.push([cx, y, cz]);
+      continue;
+    }
+    for (const p of ringAt(cx, y, cz, r * scale, segments)) out.push(p);
+  }
+  return out;
+}
+
+interface Recipe {
+  label: string;
+  words: string[];
+  build(width: number, height: number): GeneratedPart[];
+}
+
+/** Objects that are built from several pieces, checked before the plain shapes. */
+const RECIPES: Recipe[] = [
+  {
+    label: 'TV antenna',
+    words: ['antenna', 'aerial', 'dish', 'satellite', 'radar', 'transmitter', 'receiver', 'tv antenna', 'satellite dish'],
+    build(w, h) {
+      const mast = h * 0.66;
+      return [
+        { label: 'base', color: METAL_DARK, points: boxAt(0, h * 0.03, 0, w * 0.36, h * 0.06, w * 0.36) },
+        { label: 'pole', color: METAL_DARK, points: cylinderAt(0, h * 0.06, 0, w * 0.05, mast) },
+        { label: 'dish', color: GREY, points: funnelAt(0, mast + h * 0.06, 0, w * 0.44, w * 0.3) },
+        { label: 'feed arm', color: WHITE, points: cylinderAt(0, mast + h * 0.06, 0, w * 0.03, w * 0.36) },
+        { label: 'feed', color: WHITE, points: coneAt(0, mast + h * 0.36, 0, w * 0.06, w * 0.12) },
+      ];
+    },
+  },
+  {
+    label: 'table',
+    words: ['table', 'desk'],
+    build(w, h) {
+      const legH = h * 0.86;
+      const dx = w * 0.4, dz = w * 0.25;
+      const legs: GeneratedPart[] = [
+        [-dx, -dz], [dx, -dz], [-dx, dz], [dx, dz],
+      ].map(([x, z], i) => ({ label: `leg ${i + 1}`, color: WOOD_DARK, points: boxAt(x, legH / 2, z, w * 0.08, legH, w * 0.08) }));
+      return [
+        { label: 'top', color: WOOD, points: boxAt(0, h * 0.93, 0, w, h * 0.07, w * 0.65) },
+        ...legs,
+      ];
+    },
+  },
+  {
+    label: 'chair',
+    words: ['chair', 'stool', 'seat'],
+    build(w, h) {
+      const seat = h * 0.45;
+      return [
+        { label: 'seat', color: WOOD, points: boxAt(0, seat, 0, w * 0.8, h * 0.08, w * 0.8) },
+        { label: 'back', color: WOOD, points: boxAt(0, h * 0.72, -w * 0.36, w * 0.8, h * 0.48, w * 0.08) },
+        ...[[-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3], [0.3, 0.3]].map(([x, z], i) => ({
+          label: `leg ${i + 1}`, color: WOOD_DARK, points: boxAt(x * w, seat / 2, z * w, w * 0.07, seat, w * 0.07),
+        })),
+      ];
+    },
+  },
+  {
+    label: 'bench',
+    words: ['bench', 'bleacher'],
+    build(w, h) {
+      return [
+        { label: 'seat', color: WOOD, points: boxAt(0, h * 0.5, 0, w, h * 0.1, w * 0.32) },
+        { label: 'back', color: WOOD, points: boxAt(0, h * 0.8, -w * 0.14, w, h * 0.4, w * 0.07) },
+        { label: 'legs', color: METAL_DARK, points: boxAt(-w * 0.4, h * 0.25, 0, w * 0.07, h * 0.5, w * 0.3) },
+        { label: 'legs', color: METAL_DARK, points: boxAt(w * 0.4, h * 0.25, 0, w * 0.07, h * 0.5, w * 0.3) },
+      ];
+    },
+  },
+  {
+    label: 'sofa',
+    words: ['sofa', 'couch', 'armchair'],
+    build(w, h) {
+      return [
+        { label: 'base', color: RED, points: boxAt(0, h * 0.3, 0, w, h * 0.35, w * 0.55) },
+        { label: 'back', color: RED, points: boxAt(0, h * 0.62, -w * 0.22, w, h * 0.5, w * 0.14) },
+        { label: 'arm', color: 0xb93a2b, points: boxAt(-w * 0.45, h * 0.5, 0, w * 0.1, h * 0.4, w * 0.55) },
+        { label: 'arm', color: 0xb93a2b, points: boxAt(w * 0.45, h * 0.5, 0, w * 0.1, h * 0.4, w * 0.55) },
+      ];
+    },
+  },
+  {
+    label: 'bed',
+    words: ['bed'],
+    build(w, h) {
+      return [
+        { label: 'base', color: WOOD_DARK, points: boxAt(0, h * 0.2, 0, w, h * 0.4, w * 0.62) },
+        { label: 'mattress', color: WHITE, points: boxAt(0, h * 0.46, 0, w * 0.95, h * 0.14, w * 0.56) },
+        { label: 'headboard', color: WOOD, points: boxAt(0, h * 0.7, -w * 0.3, w, h * 0.6, w * 0.06) },
+      ];
+    },
+  },
+  {
+    label: 'lamp post',
+    words: ['lamp', 'lamppost', 'streetlight', 'street light', 'lightpost', 'lamp post', 'lantern'],
+    build(w, h) {
+      return [
+        { label: 'base', color: METAL_DARK, points: cylinderAt(0, 0, 0, w * 0.16, h * 0.05) },
+        { label: 'pole', color: METAL_DARK, points: cylinderAt(0, h * 0.04, 0, w * 0.05, h * 0.78) },
+        { label: 'arm', color: METAL_DARK, points: boxAt(w * 0.18, h * 0.84, 0, w * 0.4, h * 0.05, w * 0.07) },
+        { label: 'lamp', color: GLOW, points: boxAt(w * 0.34, h * 0.78, 0, w * 0.22, h * 0.07, w * 0.22) },
+      ];
+    },
+  },
+  {
+    label: 'tree',
+    words: ['tree', 'bush', 'shrub', 'palm', 'oak'],
+    build(w, h) {
+      return [
+        { label: 'trunk', color: WOOD_DARK, points: cylinderAt(0, 0, 0, w * 0.09, h * 0.5) },
+        { label: 'leaves', color: GREEN, points: ballAt(0, h * 0.62, 0, w * 0.4) },
+        { label: 'leaves', color: 0x357f3d, points: ballAt(0, h * 0.85, 0, w * 0.28) },
+      ];
+    },
+  },
+  {
+    label: 'fence',
+    words: ['fence', 'railing', 'guardrail', 'guard rail', 'barrier'],
+    build(w, h) {
+      return [
+        { label: 'post', color: METAL_DARK, points: boxAt(-w * 0.46, h * 0.5, 0, w * 0.05, h, w * 0.05) },
+        { label: 'post', color: METAL_DARK, points: boxAt(w * 0.46, h * 0.5, 0, w * 0.05, h, w * 0.05) },
+        { label: 'rail', color: METAL, points: boxAt(0, h * 0.78, 0, w, h * 0.07, w * 0.04) },
+        { label: 'rail', color: METAL, points: boxAt(0, h * 0.42, 0, w, h * 0.07, w * 0.04) },
+      ];
+    },
+  },
+  {
+    label: 'sign post',
+    words: ['signpost', 'sign post', 'billboard', 'noticeboard'],
+    build(w, h) {
+      return [
+        { label: 'post', color: METAL_DARK, points: boxAt(0, h * 0.45, 0, w * 0.05, h * 0.9, w * 0.05) },
+        { label: 'sign', color: BLUE, points: boxAt(0, h * 0.75, 0, w * 0.8, h * 0.3, w * 0.05) },
+      ];
+    },
+  },
+  {
+    label: 'traffic light',
+    words: ['trafficlight', 'traffic light', 'signal'],
+    build(w, h) {
+      const top = h * 0.92;
+      return [
+        { label: 'pole', color: METAL_DARK, points: cylinderAt(0, 0, 0, w * 0.05, h * 0.7) },
+        { label: 'housing', color: DARK, points: boxAt(0, h * 0.74, 0, w * 0.26, h * 0.36, w * 0.18) },
+        { label: 'red', color: RED, points: boxAt(0, top - h * 0.04, w * 0.1, w * 0.13, h * 0.09, w * 0.03) },
+        { label: 'amber', color: AMBER, points: boxAt(0, top - h * 0.15, w * 0.1, w * 0.13, h * 0.09, w * 0.03) },
+        { label: 'green', color: 0x3f9a4a, points: boxAt(0, top - h * 0.26, w * 0.1, w * 0.13, h * 0.09, w * 0.03) },
+      ];
+    },
+  },
+  {
+    label: 'barrel',
+    words: ['barrel', 'drum', 'keg', 'cask'],
+    build(w, h) {
+      return [
+        { label: 'body', color: 0x8a5230, points: cylinderAt(0, 0, 0, w * 0.4, h) },
+        { label: 'ring', color: 0x5a5f66, points: cylinderAt(0, h * 0.22, 0, w * 0.42, h * 0.06) },
+        { label: 'ring', color: 0x5a5f66, points: cylinderAt(0, h * 0.72, 0, w * 0.42, h * 0.06) },
+      ];
+    },
+  },
+  {
+    label: 'crate stack',
+    words: ['stack', 'pile', 'crate stack'],
+    build(w, h) {
+      const s = w * 0.45;
+      return [
+        { label: 'crate', color: WOOD, points: boxAt(-s * 0.55, s / 2, 0, s, s, s) },
+        { label: 'crate', color: WOOD_DARK, points: boxAt(s * 0.55, s / 2, 0, s, s, s) },
+        { label: 'crate', color: WOOD, points: boxAt(0, s + s / 2, 0, s, s, s) },
+      ];
+    },
+  },
+  {
+    label: 'monitor',
+    words: ['monitor', 'television', 'screen', 'computer', 'terminal'],
+    build(w, h) {
+      return [
+        { label: 'screen', color: DARK, points: boxAt(0, h * 0.62, 0, w * 0.9, h * 0.55, w * 0.1) },
+        { label: 'glass', color: 0x2f6fd0, points: boxAt(0, h * 0.62, w * 0.06, w * 0.78, h * 0.44, w * 0.03) },
+        { label: 'stand', color: METAL_DARK, points: boxAt(0, h * 0.2, 0, w * 0.1, h * 0.25, w * 0.1) },
+        { label: 'base', color: METAL_DARK, points: boxAt(0, h * 0.04, 0, w * 0.45, h * 0.05, w * 0.3) },
+      ];
+    },
+  },
+  {
+    label: 'goal',
+    words: ['goal', 'goalpost'],
+    build(w, h) {
+      return [
+        { label: 'post', color: WHITE, points: boxAt(-w * 0.48, h * 0.42, 0, w * 0.05, h * 0.85, w * 0.05) },
+        { label: 'post', color: WHITE, points: boxAt(w * 0.48, h * 0.42, 0, w * 0.05, h * 0.85, w * 0.05) },
+        { label: 'crossbar', color: WHITE, points: boxAt(0, h * 0.84, 0, w, h * 0.05, w * 0.05) },
+        { label: 'net', color: 0xdfe6ea, points: boxAt(0, h * 0.42, -w * 0.22, w, h * 0.84, w * 0.02) },
+      ];
+    },
+  },
+  {
+    label: 'traffic cone',
+    words: ['trafficcone', 'traffic cone', 'marker'],
+    build(w, h) {
+      return [
+        { label: 'base', color: 0xd85a1f, points: boxAt(0, h * 0.02, 0, w * 0.8, h * 0.05, w * 0.8) },
+        { label: 'cone', color: 0xe07a2a, points: coneAt(0, h * 0.05, 0, w * 0.32, h * 0.9) },
+        { label: 'band', color: WHITE, points: cylinderAt(0, h * 0.4, 0, w * 0.2, h * 0.08) },
+      ];
+    },
+  },
+  {
+    label: 'bridge',
+    words: ['bridge', 'overpass', 'walkway'],
+    build(w, h) {
+      return [
+        { label: 'deck', color: 0x9aa0a6, points: boxAt(0, h * 0.45, 0, w, h * 0.1, w * 0.5) },
+        { label: 'rail', color: METAL, points: boxAt(0, h * 0.7, -w * 0.22, w, h * 0.06, w * 0.05) },
+        { label: 'rail', color: METAL, points: boxAt(0, h * 0.7, w * 0.22, w, h * 0.06, w * 0.05) },
+        { label: 'post', color: METAL_DARK, points: boxAt(-w * 0.4, h * 0.2, 0, w * 0.06, h * 0.4, w * 0.5) },
+        { label: 'post', color: METAL_DARK, points: boxAt(w * 0.4, h * 0.2, 0, w * 0.06, h * 0.4, w * 0.5) },
+      ];
+    },
+  },
+  {
+    label: 'robot',
+    words: ['robot', 'android', 'droid', 'mech'],
+    build(w, h) {
+      return [
+        { label: 'legs', color: METAL_DARK, points: boxAt(-w * 0.13, h * 0.14, 0, w * 0.14, h * 0.28, w * 0.16) },
+        { label: 'legs', color: METAL_DARK, points: boxAt(w * 0.13, h * 0.14, 0, w * 0.14, h * 0.28, w * 0.16) },
+        { label: 'body', color: METAL, points: boxAt(0, h * 0.45, 0, w * 0.5, h * 0.34, w * 0.34) },
+        { label: 'arm', color: METAL_DARK, points: boxAt(-w * 0.33, h * 0.45, 0, w * 0.12, h * 0.3, w * 0.12) },
+        { label: 'arm', color: METAL_DARK, points: boxAt(w * 0.33, h * 0.45, 0, w * 0.12, h * 0.3, w * 0.12) },
+        { label: 'head', color: 0xb9c0c8, points: boxAt(0, h * 0.72, 0, w * 0.34, h * 0.2, w * 0.28) },
+        { label: 'eyes', color: RED, points: boxAt(-w * 0.07, h * 0.74, w * 0.15, w * 0.07, h * 0.05, w * 0.02) },
+        { label: 'eyes', color: RED, points: boxAt(w * 0.07, h * 0.74, w * 0.15, w * 0.07, h * 0.05, w * 0.02) },
+        { label: 'aerial', color: METAL_DARK, points: coneAt(0, h * 0.82, 0, w * 0.04, h * 0.1) },
+      ];
+    },
+  },
+];
+
 /**
  * How deep each shape is, before the size words: a box is as deep as it is wide, a wall is
  * a thin slab, and a star is a shallow block so its points stay readable.
@@ -639,6 +955,9 @@ export function generatePropFromText(text: string): GeneratedProp {
   // crate, not a spike.
   const shapeTokens = words(raw.split(/\b(?:with|made of|covered in|having|plus)\b/)[0]);
   const hasShape = (list: string[]) => list.some((w) => shapeTokens.includes(w));
+  // A word pair may name one thing: "traffic light", "crate stack".
+  const phrase = ` ${shapeTokens.join(' ')} `;
+  const recipe = RECIPES.find((r) => r.words.some((w) => phrase.includes(` ${w} `)));
 
   let shape: ShapeId = 'rectangle';
   let shapeLabel = 'box';
@@ -720,16 +1039,19 @@ export function generatePropFromText(text: string): GeneratedProp {
 
   // A colour word wins; a material word comes next.
   let color = 0x8899aa;
+  let namedColour = false;
   for (const token of tokens) {
     if (COLORS[token] !== undefined) {
       color = COLORS[token];
+      namedColour = true;
       break;
     }
   }
-  if (color === 0x8899aa) {
+  if (!namedColour) {
     for (const token of tokens) {
       if (MATERIALS[token] !== undefined) {
         color = MATERIALS[token];
+        namedColour = true;
         break;
       }
     }
@@ -744,6 +1066,23 @@ export function generatePropFromText(text: string): GeneratedProp {
   depth = clampSize(depth);
 
   const slug = tokens.join('-').slice(0, 32).replace(/-+$/, '') || 'custom-prop';
+
+  // A word that names a thing (a table, a TV antenna) is built from its own pieces.
+  if (recipe) {
+    const built = recipe.build(width, height);
+    // A colour or material word in the description paints the whole object.
+    const parts = namedColour ? built.map((part) => ({ ...part, color })) : built;
+    return {
+      name: slug,
+      shape: recipe.label,
+      width,
+      height,
+      depth: clampSize(width * 0.6),
+      color: parts[0]?.color ?? color,
+      points: [],
+      parts,
+    };
+  }
 
   // A solid shape brings its own 3D points; the rest use the outline and the depth.
   let points: [number, number, number][];

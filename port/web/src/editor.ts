@@ -196,6 +196,8 @@ const CSS = `
 #propbuilder .pb-points { font-size: 12px; max-height: 240px; overflow: auto; border: 1px solid #262c34; border-radius: 6px; background: #101418; padding: 4px; }
 #propbuilder .pb-points > div { padding: 3px 6px; border-radius: 4px; cursor: pointer; }
 #propbuilder .pb-points > div:hover { background: rgba(255, 255, 255, 0.05); }
+#propbuilder .pb-parthead { margin-top: 4px; padding: 4px 6px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: #8fa0b1; background: rgba(255, 255, 255, 0.04); border-radius: 4px; }
+#propbuilder .pb-parthead.on { color: #cfe4f7; background: rgba(127, 166, 201, 0.18); }
 #propbuilder .pb-status { font-size: 12px; color: #8fb98f; min-height: 16px; }
 `;
 
@@ -406,7 +408,7 @@ export async function openMapEditor() {
 
     // Side panel controls.
     const title = document.createElement('h2'); title.className = 'pb-title'; title.textContent = 'Build a prop (3D)';
-    const hint = document.createElement('p'); hint.className = 'pb-hint'; hint.textContent = 'Click the ground to add a point (x, y, z). Drag a point with the 3 axes, or edit its X/Y/Z values. Drag empty space to orbit, wheel to zoom. Points on one plane make an outline; a depth above 0 turns that outline into a flat solid. Points spread in 3D wrap into a ball or a drum that you can drag point by point.';
+    const hint = document.createElement('p'); hint.className = 'pb-hint'; hint.textContent = 'Describe the prop in words, or build it by hand: click the ground to add a point to the active part. Drag a point with the 3 axes, or edit its X/Y/Z. Use New part for another piece, like a leg, a post or a dish. Drag empty space to orbit, wheel to zoom.';
     const nameInput = document.createElement('input'); nameInput.type = 'text'; nameInput.value = 'my prop'; nameInput.placeholder = 'name';
     const colorInput = document.createElement('input'); colorInput.type = 'color'; colorInput.value = '#8899aa';
     const textureInput = document.createElement('input'); textureInput.type = 'text'; textureInput.placeholder = 'texture URL (optional)';
@@ -417,7 +419,9 @@ export async function openMapEditor() {
     const selX = document.createElement('input'); selX.type = 'number'; selX.step = '1';
     const selY = document.createElement('input'); selY.type = 'number'; selY.step = '1';
     const selZ = document.createElement('input'); selZ.type = 'number'; selZ.step = '1';
+    const partSelect = document.createElement('select');
     const undoBtn = document.createElement('button'); undoBtn.textContent = 'Undo point';
+    const addPartBtn = document.createElement('button'); addPartBtn.textContent = 'New part';
     const clearBtn = document.createElement('button'); clearBtn.textContent = 'Clear';
     const saveBtn = document.createElement('button'); saveBtn.textContent = 'Save prop'; saveBtn.className = 'pb-primary';
     const cancelBtn = document.createElement('button'); cancelBtn.textContent = 'Cancel';
@@ -425,16 +429,17 @@ export async function openMapEditor() {
     // Prop generator: a few words give a starting shape that the points can still edit.
     const genInput = document.createElement('input');
     genInput.type = 'text';
-    genInput.placeholder = 'e.g. ruined stone tower, 8 sided pillar, blue ball, three crates';
+    genInput.placeholder = 'e.g. tv antenna, wooden table, traffic light, tree, red ball';
     const genBtn = document.createElement('button');
     genBtn.textContent = 'Make it';
     side.append(title, hint,
       makeField('Describe a prop (words)', genInput), makeRow(genBtn),
-      makeField('Name', nameInput), makeField('Colour', colorInput),
-      makeField('Depth (0 = flat pane)', depthInput), makeField('Texture URL', textureInput),
+      makeField('Name', nameInput), makeField('Part', partSelect),
+      makeField('Part colour', colorInput), makeField('Part depth (0 = flat pane)', depthInput),
+      makeField('Texture URL', textureInput),
       selTitle, makeField('X', selX), makeField('Y', selY), makeField('Z', selZ),
       pointsEl,
-      makeRow(undoBtn, clearBtn), makeRow(saveBtn, cancelBtn), statusEl);
+      makeRow(undoBtn, addPartBtn), makeRow(clearBtn), makeRow(saveBtn, cancelBtn), statusEl);
 
     function makeField(label: string, input: HTMLElement) {
       // The label and input look come from the #propbuilder rules.
@@ -472,11 +477,18 @@ export async function openMapEditor() {
     dir.position.set(500, 1000, 500);
     scene.add(dir);
 
-    const points: { x: number; y: number; z: number }[] = [];
+    // A prop can be one outline or several pieces: a dish, its pole and its base.
+    interface EditPart { points: { x: number; y: number; z: number }[]; depth: number; color: number; }
+    const parts: EditPart[] = [{ points: [], depth: 0, color: 0x8899aa }];
+    let activePart = 0;
     const pointMeshes: any[] = [];
-    let shapeMesh: any = null;
+    let shapeGroup: any = null;
+    let selectedPart = -1;
     let selectedIndex = -1;
     let transformDragging = false;
+    const partName = (i: number) => `Part ${i + 1}`;
+    const currentPart = () => parts[Math.max(0, Math.min(parts.length - 1, activePart))];
+    const editPoint = () => (selectedPart >= 0 && parts[selectedPart] ? parts[selectedPart].points[selectedIndex] : null);
 
     const transform = new (TransformControls as any)(camera, canvas);
     transform.setMode('translate');
@@ -487,14 +499,15 @@ export async function openMapEditor() {
       controls.enabled = !ev.value;
     });
     transform.addEventListener('objectChange', () => {
-      if (selectedIndex < 0 || selectedIndex >= pointMeshes.length) return;
+      const pt = editPoint();
+      if (!pt || selectedIndex < 0 || selectedIndex >= pointMeshes.length) return;
       const m = pointMeshes[selectedIndex];
-      points[selectedIndex].x = m.position.x;
-      points[selectedIndex].y = m.position.y;
-      points[selectedIndex].z = m.position.z;
-      selX.value = String(Math.round(points[selectedIndex].x));
-      selY.value = String(Math.round(points[selectedIndex].y));
-      selZ.value = String(Math.round(points[selectedIndex].z));
+      pt.x = m.position.x;
+      pt.y = m.position.y;
+      pt.z = m.position.z;
+      selX.value = String(Math.round(pt.x));
+      selY.value = String(Math.round(pt.y));
+      selZ.value = String(Math.round(pt.z));
       rebuildShape();
       refreshPointsList();
     });
@@ -515,140 +528,133 @@ export async function openMapEditor() {
     controls.target.set(0, 0, 0);
     controls.update();
 
-    function selectPoint(i: number) {
+    const hexColor = (n: number) => `#${(n >>> 0).toString(16).padStart(6, '0').slice(-6)}`;
+
+    function refreshPartSelect() {
+      partSelect.replaceChildren();
+      parts.forEach((part, i) => {
+        const o = document.createElement('option');
+        o.value = String(i);
+        o.textContent = `${partName(i)} — ${part.points.length} points`;
+        partSelect.append(o);
+      });
+      partSelect.value = String(Math.min(activePart, parts.length - 1));
+    }
+
+    function setActivePart(i: number) {
+      activePart = Math.max(0, Math.min(parts.length - 1, i));
+      const part = currentPart();
+      depthInput.value = String(Math.round(part.depth));
+      colorInput.value = hexColor(part.color);
+      refreshPartSelect();
+    }
+
+    function selectPoint(part: number, i: number) {
+      selectedPart = part;
       selectedIndex = i;
-      if (i >= 0 && i < pointMeshes.length) transform.attach(pointMeshes[i]);
+      const flat = pointMeshes.findIndex((m) => m.userData.part === part && m.userData.index === i);
+      if (flat >= 0) transform.attach(pointMeshes[flat]);
       else transform.detach();
       updateSelectedInputs();
     }
 
     function updateSelectedInputs() {
-      if (selectedIndex < 0 || selectedIndex >= points.length) {
+      const pt = editPoint();
+      if (!pt) {
         selX.value = ''; selY.value = ''; selZ.value = '';
         selX.disabled = true; selY.disabled = true; selZ.disabled = true;
         return;
       }
       selX.disabled = false; selY.disabled = false; selZ.disabled = false;
-      selX.value = String(Math.round(points[selectedIndex].x));
-      selY.value = String(Math.round(points[selectedIndex].y));
-      selZ.value = String(Math.round(points[selectedIndex].z));
+      selX.value = String(Math.round(pt.x));
+      selY.value = String(Math.round(pt.y));
+      selZ.value = String(Math.round(pt.z));
     }
 
     function rebuildPointsMeshes() {
       pointMeshes.forEach((m) => { scene.remove(m); m.geometry?.dispose(); m.material?.dispose(); });
       pointMeshes.length = 0;
-      points.forEach((pt, i) => {
-        const g = new (THREE as any).SphereGeometry(8, 12, 12);
-        const m = new (THREE as any).MeshBasicMaterial({ color: i === selectedIndex ? 0x7cff8a : 0xffd76a });
-        const mesh = new (THREE as any).Mesh(g, m);
-        mesh.position.set(pt.x, pt.y, pt.z);
-        scene.add(mesh);
-        pointMeshes.push(mesh);
+      parts.forEach((part, pi) => {
+        part.points.forEach((pt, i) => {
+          const g = new (THREE as any).SphereGeometry(pi === activePart ? 9 : 7, 12, 12);
+          const isSelected = pi === selectedPart && i === selectedIndex;
+          const m = new (THREE as any).MeshBasicMaterial({ color: isSelected ? 0x7cff8a : 0xffd76a });
+          const mesh = new (THREE as any).Mesh(g, m);
+          mesh.position.set(pt.x, pt.y, pt.z);
+          mesh.userData = { part: pi, index: i };
+          scene.add(mesh);
+          pointMeshes.push(mesh);
+        });
       });
-      // re-attach transform to selected point if still valid
-      if (selectedIndex >= 0 && selectedIndex < pointMeshes.length) transform.attach(pointMeshes[selectedIndex]);
-      else { selectedIndex = -1; transform.detach(); }
+      // re-attach transform to the selected point if it still exists
+      const flat = pointMeshes.findIndex((m) => m.userData.part === selectedPart && m.userData.index === selectedIndex);
+      if (flat >= 0) transform.attach(pointMeshes[flat]);
+      else { selectedPart = -1; selectedIndex = -1; transform.detach(); }
     }
 
     function rebuildShape() {
-      if (shapeMesh) { scene.remove(shapeMesh); shapeMesh.geometry?.dispose(); shapeMesh.material?.dispose(); shapeMesh = null; }
-      if (points.length < 3) return;
-      // A depth turns the outline into a solid: a square becomes a box, a circle a cylinder.
-      const solidDepth = Number(depthInput.value) || 0;
-      if (solidDepth > 1) {
-        const solidGeo = buildPointGeometry(points.map((p) => [p.x, p.y, p.z]), solidDepth);
-        if (solidGeo) {
-          const solidColor = parseInt(colorInput.value.replace('#', ''), 16) || 0x8899aa;
-          const solidUrl = textureInput.value.trim();
-          let solidMat: any;
-          if (solidUrl) {
-            const _l = new (THREE as any).TextureLoader(); _l.crossOrigin = 'anonymous';
-            solidMat = new (THREE as any).MeshStandardMaterial({ map: _l.load(solidUrl), color: 0xffffff, roughness: 0.7, side: (THREE as any).DoubleSide });
-          } else {
-            solidMat = new (THREE as any).MeshStandardMaterial({ color: solidColor, roughness: 0.7, side: (THREE as any).DoubleSide });
-          }
-          shapeMesh = new (THREE as any).Mesh(solidGeo, solidMat);
-          scene.add(shapeMesh);
-          return;
-        }
+      if (shapeGroup) {
+        shapeGroup.children.forEach((m: any) => { m.geometry?.dispose(); m.material?.dispose(); });
+        scene.remove(shapeGroup);
+        shapeGroup = null;
       }
-      const positions = new Float32Array(points.length * 3);
-      points.forEach((p, i) => { positions[i * 3] = p.x; positions[i * 3 + 1] = p.y; positions[i * 3 + 2] = p.z; });
-      // A concave outline (a star) needs a real triangulation; a convex pane can use a fan.
-      const indices: number[] = [];
-      const geo = new (THREE as any).BufferGeometry();
-      geo.setAttribute('position', new (THREE as any).BufferAttribute(positions, 3));
-      // Planar UVs so the texture maps across the pane instead of collapsing to one colour.
-      const uvs = new Float32Array(points.length * 2);
-      {
-        const a = points[0], b = points[1], c = points[2];
-        const ax = b.x - a.x, ay = b.y - a.y, az = b.z - a.z;
-        const cx = c.x - a.x, cy = c.y - a.y, cz = c.z - a.z;
-        let nx = ay * cz - az * cy;
-        let ny = az * cx - ax * cz;
-        let nz = ax * cy - ay * cx;
-        const nlen = Math.hypot(nx, ny, nz) || 1;
-        nx /= nlen; ny /= nlen; nz /= nlen;
-        let ux = -nz, uy = 0, uz = nx;
-        const ulen = Math.hypot(ux, uy, uz) || 1;
-        ux /= ulen; uy /= ulen; uz /= ulen;
-        const vx = ny * uz - nz * uy;
-        const vy = nz * ux - nx * uz;
-        const vz = nx * uy - ny * ux;
-        const vlen = Math.hypot(vx, vy, vz) || 1;
-        const vxn = vx / vlen, vyn = vy / vlen, vzn = vz / vlen;
-        let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
-        const us: number[] = [], vs: number[] = [];
-        points.forEach((p) => {
-          const dx = p.x - a.x, dy = p.y - a.y, dz = p.z - a.z;
-          const u = dx * ux + dy * uy + dz * uz;
-          const v = dx * vxn + dy * vyn + dz * vzn;
-          us.push(u); vs.push(v);
-          if (u < minU) minU = u; if (u > maxU) maxU = u;
-          if (v < minV) minV = v; if (v > maxV) maxV = v;
-        });
-        const ru = (maxU - minU) || 1;
-        const rv = (maxV - minV) || 1;
-        us.forEach((u, i) => { uvs[i * 2] = (u - minU) / ru; uvs[i * 2 + 1] = (vs[i] - minV) / rv; });
-        try {
-          const contour = us.map((u, i) => new (THREE as any).Vector2(u, vs[i]));
-          for (const face of (THREE as any).ShapeUtils.triangulateShape(contour, [])) {
-            indices.push(face[0], face[1], face[2]);
-          }
-        } catch { /* fall back to the fan below */ }
-      }
-      if (!indices.length) for (let i = 1; i < points.length - 1; i++) indices.push(0, i, i + 1);
-      geo.setAttribute('uv', new (THREE as any).BufferAttribute(uvs, 2));
-      geo.setIndex(indices);
-      geo.computeVertexNormals();
-      const color = parseInt(colorInput.value.replace('#', ''), 16) || 0x8899aa;
       const texUrl = textureInput.value.trim();
-      let mat: any;
+      let tex: any = null;
       if (texUrl) {
-        const _loader = new (THREE as any).TextureLoader(); _loader.crossOrigin = 'anonymous'; const tex = _loader.load(texUrl);
-        // Do not tint the texture with the chosen colour; keep it white.
-        mat = new (THREE as any).MeshStandardMaterial({ map: tex, color: 0xffffff, roughness: 0.7, side: (THREE as any).DoubleSide });
-      } else {
-        mat = new (THREE as any).MeshStandardMaterial({ color, roughness: 0.7, side: (THREE as any).DoubleSide });
+        const loader = new (THREE as any).TextureLoader();
+        loader.crossOrigin = 'anonymous';
+        tex = loader.load(texUrl);
       }
-      shapeMesh = new (THREE as any).Mesh(geo, mat);
-      scene.add(shapeMesh);
+      const built = new (THREE as any).Group();
+      for (const part of parts) {
+        if (part.points.length < 3) continue;
+        const geo = buildPointGeometry(part.points.map((p) => [p.x, p.y, p.z]), part.depth);
+        if (!geo) continue;
+        // A texture is never tinted by the part colour.
+        const mat = tex
+          ? new (THREE as any).MeshStandardMaterial({ map: tex, color: 0xffffff, roughness: 0.7, side: (THREE as any).DoubleSide })
+          : new (THREE as any).MeshStandardMaterial({ color: part.color ?? 0x8899aa, roughness: 0.7, side: (THREE as any).DoubleSide });
+        built.add(new (THREE as any).Mesh(geo, mat));
+      }
+      if (built.children.length) {
+        shapeGroup = built;
+        scene.add(shapeGroup);
+      }
     }
 
     function refreshPointsList() {
       pointsEl.replaceChildren();
-      if (!points.length) { pointsEl.append(Object.assign(document.createElement('p'), { textContent: 'No points yet. Click the ground.' })); return; }
-      points.forEach((pt, i) => {
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;cursor:pointer;padding:2px 4px;border-radius:3px;';
-        if (i === selectedIndex) row.style.background = 'rgba(124,255,138,0.15)';
-        const label = document.createElement('span');
-        label.textContent = `${i + 1}: ${Math.round(pt.x)}, ${Math.round(pt.y)}, ${Math.round(pt.z)}`;
-        row.append(label);
-        row.addEventListener('click', () => { selectPoint(i); rebuildPointsMeshes(); refreshPointsList(); });
-        pointsEl.append(row);
+      let any = false;
+      parts.forEach((part, pi) => {
+        const head = document.createElement('div');
+        head.className = `pb-parthead${pi === activePart ? ' on' : ''}`;
+        head.textContent = `${partName(pi)} — ${part.points.length} points`;
+        head.addEventListener('click', () => {
+          setActivePart(pi);
+          rebuildPointsMeshes();
+          refreshPointsList();
+        });
+        pointsEl.append(head);
+        part.points.forEach((pt, i) => {
+          any = true;
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;cursor:pointer;padding:2px 4px;border-radius:3px;';
+          if (pi === selectedPart && i === selectedIndex) row.style.background = 'rgba(124,255,138,0.15)';
+          const label = document.createElement('span');
+          label.textContent = `${i + 1}: ${Math.round(pt.x)}, ${Math.round(pt.y)}, ${Math.round(pt.z)}`;
+          row.append(label);
+          row.addEventListener('click', () => { selectPoint(pi, i); rebuildPointsMeshes(); refreshPointsList(); });
+          pointsEl.append(row);
+        });
       });
+      if (!any) {
+        const empty = document.createElement('p');
+        empty.textContent = 'No points yet. Click the ground to add one to the active part.';
+        pointsEl.append(empty);
+      }
     }
+
+    refreshPartSelect();
 
     let running = true;
     function animate() {
@@ -673,26 +679,35 @@ export async function openMapEditor() {
       // Try selecting an existing point first.
       const hits = raycaster.intersectObjects(pointMeshes);
       if (hits.length) {
-        const idx = pointMeshes.indexOf(hits[0].object);
-        if (idx >= 0) { selectPoint(idx); rebuildPointsMeshes(); refreshPointsList(); return; }
+        const mesh = hits[0].object;
+        if (mesh?.userData && mesh.userData.part !== undefined) {
+          selectPoint(mesh.userData.part, mesh.userData.index);
+          rebuildPointsMeshes();
+          refreshPointsList();
+          return;
+        }
       }
       const pt = new (THREE as any).Vector3();
       if (raycaster.ray.intersectPlane(ground, pt)) {
-        points.push({ x: pt.x, y: 0, z: pt.z });
-        selectPoint(points.length - 1);
+        const part = currentPart();
+        part.points.push({ x: pt.x, y: 0, z: pt.z });
+        selectPoint(activePart, part.points.length - 1);
         rebuildPointsMeshes();
         rebuildShape();
         refreshPointsList();
+        refreshPartSelect();
       }
     });
 
     function applySelectedInputs() {
-      if (selectedIndex < 0 || selectedIndex >= points.length) return;
+      const pt = editPoint();
+      if (!pt) return;
       const x = Number(selX.value); const y = Number(selY.value); const z = Number(selZ.value);
-      if (!Number.isNaN(x)) points[selectedIndex].x = x;
-      if (!Number.isNaN(y)) points[selectedIndex].y = y;
-      if (!Number.isNaN(z)) points[selectedIndex].z = z;
-      if (selectedIndex < pointMeshes.length) pointMeshes[selectedIndex].position.set(points[selectedIndex].x, points[selectedIndex].y, points[selectedIndex].z);
+      if (!Number.isNaN(x)) pt.x = x;
+      if (!Number.isNaN(y)) pt.y = y;
+      if (!Number.isNaN(z)) pt.z = z;
+      const flat = pointMeshes.findIndex((m) => m.userData.part === selectedPart && m.userData.index === selectedIndex);
+      if (flat >= 0) pointMeshes[flat].position.set(pt.x, pt.y, pt.z);
       rebuildShape();
       refreshPointsList();
     }
@@ -701,18 +716,43 @@ export async function openMapEditor() {
     selZ.addEventListener('change', applySelectedInputs);
 
     undoBtn.addEventListener('click', () => {
-      points.pop();
-      selectedIndex = points.length ? points.length - 1 : -1;
+      const part = currentPart();
+      part.points.pop();
+      if (!part.points.length && parts.length > 1) {
+        parts.splice(activePart, 1);
+        activePart = Math.max(0, activePart - 1);
+      }
+      selectedPart = -1; selectedIndex = -1;
+      transform.detach();
+      rebuildPointsMeshes(); rebuildShape(); refreshPointsList(); refreshPartSelect(); updateSelectedInputs();
+    });
+    addPartBtn.addEventListener('click', () => {
+      parts.push({ points: [], depth: 0, color: parseInt(colorInput.value.replace('#', ''), 16) || 0x8899aa });
+      selectedPart = -1; selectedIndex = -1;
+      transform.detach();
+      setActivePart(parts.length - 1);
       rebuildPointsMeshes(); rebuildShape(); refreshPointsList(); updateSelectedInputs();
-      if (selectedIndex >= 0 && selectedIndex < pointMeshes.length) transform.attach(pointMeshes[selectedIndex]); else transform.detach();
     });
     clearBtn.addEventListener('click', () => {
-      points.length = 0; selectedIndex = -1;
-      rebuildPointsMeshes(); rebuildShape(); refreshPointsList(); updateSelectedInputs();
+      parts.length = 0;
+      parts.push({ points: [], depth: 0, color: 0x8899aa });
+      activePart = 0; selectedPart = -1; selectedIndex = -1;
       transform.detach();
+      rebuildPointsMeshes(); rebuildShape(); refreshPointsList(); refreshPartSelect(); updateSelectedInputs();
     });
-    colorInput.addEventListener('change', () => rebuildShape());
-    depthInput.addEventListener('change', () => rebuildShape());
+    partSelect.addEventListener('change', () => {
+      setActivePart(Number(partSelect.value) || 0);
+      rebuildPointsMeshes();
+      refreshPointsList();
+    });
+    colorInput.addEventListener('change', () => {
+      currentPart().color = parseInt(colorInput.value.replace('#', ''), 16) || 0x8899aa;
+      rebuildShape();
+    });
+    depthInput.addEventListener('change', () => {
+      currentPart().depth = Math.max(0, Number(depthInput.value) || 0);
+      rebuildShape();
+    });
     textureInput.addEventListener('change', () => rebuildShape());
 
     let nameTouched = false;
@@ -722,23 +762,29 @@ export async function openMapEditor() {
     function generateFromWords() {
       const text = genInput.value.trim();
       if (!text) {
-        statusEl.textContent = 'type a few words, for example "big red star"';
+        statusEl.textContent = 'type a few words, for example "tv antenna" or "red ball"';
         return;
       }
       const gen = generatePropFromText(text);
-      points.length = 0;
-      for (const [x, y, z] of gen.points) points.push({ x, y, z });
-      selectedIndex = -1;
+      parts.length = 0;
+      if (gen.parts && gen.parts.length) {
+        for (const p of gen.parts) {
+          parts.push({ points: p.points.map(([x, y, z]) => ({ x, y, z })), depth: p.depth ?? 0, color: p.color });
+        }
+      } else {
+        parts.push({ points: gen.points.map(([x, y, z]) => ({ x, y, z })), depth: gen.depth, color: gen.color });
+      }
+      activePart = 0;
+      selectedPart = -1; selectedIndex = -1;
       transform.detach();
       if (!nameTouched) nameInput.value = gen.name;
-      colorInput.value = `#${gen.color.toString(16).padStart(6, '0')}`;
-      depthInput.value = String(Math.round(gen.depth));
+      setActivePart(0);
       rebuildPointsMeshes();
       rebuildShape();
       refreshPointsList();
       updateSelectedInputs();
-      // Frame the new shape, so a big prop is not off the screen or too close to see.
-      // Fit the shape to the view, narrow window or not.
+      refreshPartSelect();
+      // Frame the new prop, so a big one is not off the screen or too close to see.
       const size = Math.max(gen.width, gen.height, gen.depth, 200);
       const halfFov = (camera.fov * Math.PI) / 360;
       const dist = (size / 2 / Math.tan(halfFov)) / Math.max(0.2, Math.min(1, camera.aspect)) * 1.25;
@@ -746,25 +792,33 @@ export async function openMapEditor() {
       camera.position.set(0, centreY + dist * 0.4, dist * 0.92);
       controls.target.set(0, centreY, 0);
       controls.update();
-      statusEl.textContent = `${gen.shape}, ${Math.round(gen.width)} x ${Math.round(gen.height)} x ${Math.round(gen.depth)} world units, ${gen.points.length} points. Edit the points or the depth, then save.`;
+      const pointCount = parts.reduce((n, p) => n + p.points.length, 0);
+      statusEl.textContent = `${gen.shape}, ${Math.round(gen.width)} x ${Math.round(gen.height)} world units, ${parts.length} ${parts.length === 1 ? 'part' : 'parts'}, ${pointCount} points. Edit it, then save.`;
     }
     genBtn.addEventListener('click', generateFromWords);
     genInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); generateFromWords(); } });
 
     saveBtn.addEventListener('click', () => {
       const name = nameInput.value.trim() || 'my prop';
-      if (points.length < 3) { statusEl.textContent = 'need at least 3 points'; return; }
-      const pts = points.map((p) => [p.x, p.y, p.z]);
+      const filled = parts.filter((p) => p.points.length >= 3);
+      if (!filled.length) { statusEl.textContent = 'need at least 3 points'; return; }
       const def: any = {
         name,
         label: name,
         category: 'Custom',
-        points: pts,
         height: 0,
-        depth: Math.max(0, Number(depthInput.value) || 0),
-        color: parseInt(colorInput.value.replace('#', ''), 16) || 0x8899aa,
+        color: filled[0].color,
         texture: textureInput.value.trim() || undefined,
       };
+      // One piece keeps the old shape of a saved prop; more pieces are saved as parts.
+      if (filled.length === 1) {
+        def.points = filled[0].points.map((p) => [p.x, p.y, p.z]);
+        def.depth = filled[0].depth;
+      } else {
+        def.points = [];
+        def.depth = 0;
+        def.parts = filled.map((p) => ({ points: p.points.map((q) => [q.x, q.y, q.z]), depth: p.depth, color: p.color }));
+      }
       saveProp(def);
       rebuildPropModelSelect();
       propModel = def.name;

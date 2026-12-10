@@ -2289,6 +2289,15 @@ export function isGroundProp(name: string): boolean {
 // here so the editor's prop menu, the 3D preview and the live arena all build them the
 // same way as the built-in generated props.
 
+/** One piece of a prop that is built from more than one shape, like a dish on a pole. */
+export interface CustomPropPart {
+  // Points are 3D vertices (x, y, z) in the prop's own space.
+  points: number[][];
+  depth?: number;
+  color?: number;
+  texture?: string;
+}
+
 export interface CustomPropDef {
   name: string;
   label: string;
@@ -2302,12 +2311,17 @@ export interface CustomPropDef {
   footprint?: number;
   // How thick the outline is when it is more than a flat pane. 0 or missing means a pane.
   depth?: number;
+  // Several pieces (a post and a dish); used instead of points when present.
+  parts?: CustomPropPart[];
 }
 
 const CUSTOM_PROPS = new Map<string, CustomPropDef>();
 
 export function registerCustomProp(def: CustomPropDef) {
-  if (!def || !def.name || !Array.isArray(def.points) || def.points.length < 3) return;
+  if (!def || !def.name) return;
+  const single = Array.isArray(def.points) && def.points.length >= 3;
+  const multi = Array.isArray(def.parts) && def.parts.some((p) => Array.isArray(p?.points) && p.points.length >= 3);
+  if (!single && !multi) return;
   CUSTOM_PROPS.set(def.name.toLowerCase(), { ...def, category: def.category || 'Custom', scale: def.scale ?? 1, footprint: def.footprint });
 }
 
@@ -2483,8 +2497,30 @@ export function buildPointGeometry(points: number[][], depth = 0): THREE.BufferG
   return geo;
 }
 
+/** A material for one piece: its own colour or texture, else the prop's. */
+function partMaterial(color: number, texture?: string): THREE.MeshBasicMaterial {
+  if (texture) {
+    const loader = new THREE.TextureLoader();
+    loader.crossOrigin = 'anonymous';
+    return new THREE.MeshBasicMaterial({ map: loader.load(texture), side: THREE.DoubleSide });
+  }
+  return new THREE.MeshBasicMaterial({ color: color ?? 0x8899aa, side: THREE.DoubleSide });
+}
+
 function buildCustomPropGroup(def: CustomPropDef): THREE.Group {
   const g = group();
+  // A prop made of several pieces: a dish on a pole, a table with legs, a tree.
+  if (Array.isArray(def.parts) && def.parts.length) {
+    for (const part of def.parts) {
+      if (!Array.isArray(part?.points) || part.points.length < 3) continue;
+      const is3D = Array.isArray(part.points[0]) && part.points[0].length >= 3;
+      if (!is3D) continue;
+      const geo = buildPointGeometry(part.points, part.depth ?? 0);
+      if (!geo) continue;
+      g.add(new THREE.Mesh(geo, partMaterial(part.color ?? def.color, part.texture ?? def.texture)));
+    }
+    return g;
+  }
   const pts = def.points;
   if (!Array.isArray(pts) || pts.length < 3) return g;
   const is3D = Array.isArray(pts[0]) && pts[0].length >= 3;
