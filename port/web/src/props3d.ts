@@ -2532,6 +2532,8 @@ export function applyPropSkin(root: THREE.Object3D, src: string, tile = 400): vo
         skinTint(src, (color) => next.color.setHex(color));
       } else {
         next.map = skinTexture(src, repeat);
+        // The prop's own colour would tint the texture, so reset it to white.
+        next.color.setHex(0xffffff);
         next.needsUpdate = true;
       }
       return next;
