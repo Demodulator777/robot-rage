@@ -54,9 +54,13 @@ export class BackyardFramescript {
 
   beginSprite() {
     sendSprite(1, s('usedoktor'));
-    // Training is the stock arena: never carry a map chosen by a previous match.
-    G.gCustomMap = undefined;
-    resetCustomMap();
+    // Training is the stock arena: never carry a map chosen by a previous match. A map
+    // named in the address (?map=, what the builder's Play button makes) is the one to
+    // play, so that one stays.
+    if (!new URLSearchParams(location.search).get('map')) {
+      G.gCustomMap = undefined;
+      resetCustomMap();
+    }
     BuildWorld();
     this.pCounterTime = the.milliSeconds;
     this.keyQueue = new LList();
