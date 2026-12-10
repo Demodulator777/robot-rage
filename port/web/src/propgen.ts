@@ -1,8 +1,9 @@
 // Word-to-shape helper for the prop builder.
 //
-// The builder makes a prop from a flat pane of 3D points. Typing a few words is often
-// quicker than clicking every corner, so this turns a short description ("big red star",
-// "tall grey wall", "brown ramp") into points the builder can show and the user can edit.
+// The builder makes a prop from an outline of 3D points, either as a flat pane or extruded
+// into a solid. Typing a few words is often quicker than clicking every corner, so this turns
+// a short description ("big red star", "tall grey wall", "brown ramp") into points and a
+// depth the builder can show and the user can edit.
 // It is a plain word matcher: no network, no model, and every result is a normal editable
 // prop, so a wrong guess costs one undo.
 
@@ -13,6 +14,8 @@ export interface GeneratedProp {
   shape: string;
   width: number;
   height: number;
+  /** How deep the solid is: the outline is copied to each side of the pane. */
+  depth: number;
   color: number;
   /** Points in world units: centred on x and z, base on y = 0, pane facing +z. */
   points: [number, number, number][];
@@ -106,6 +109,7 @@ const WIDE_WORDS = ['wide', 'long', 'broad'];
 const THIN_WORDS = ['thin', 'narrow', 'slim', 'slight'];
 const SMALL_WORDS = ['small', 'tiny', 'little', 'mini'];
 const FLAT_WORDS = ['flat', 'shallow'];
+const THICK_WORDS = ['thick', 'deep', 'chunky', 'solid', 'fat'];
 
 const clampSize = (v: number) => Math.max(60, Math.min(8000, v));
 
@@ -213,7 +217,35 @@ function words(text: string): string[] {
 }
 
 /**
- * Turn a description into a prop pane. Unknown words are ignored, and a description with no
+ * How deep each shape is, before the size words: a box is as deep as it is wide, a wall is
+ * a thin slab, and a star is a shallow block so its points stay readable.
+ */
+function depthFor(shape: ShapeId, width: number, height: number): number {
+  switch (shape) {
+    case 'circle':
+    case 'dome':
+      return width;
+    case 'triangle':
+    case 'rightTriangle':
+    case 'diamond':
+      return width * 0.9;
+    case 'star':
+      return Math.min(width, height) * 0.4;
+    case 'arch':
+      return width * 0.35;
+    case 'pentagon':
+    case 'hexagon':
+    case 'octagon':
+      return width * 0.6;
+    case 'rectangle':
+    default:
+      // A tall, narrow panel (a wall, a sign) stays thin; a box is as deep as it is wide.
+      return height > width * 1.4 ? width * 0.35 : Math.min(width, height);
+  }
+}
+
+/**
+ * Turn a description into a prop. Unknown words are ignored, and a description with no
  * shape word (or no words at all) gives a plain square, so the builder always has something
  * to show.
  */
@@ -279,7 +311,15 @@ export function generatePropFromText(text: string): GeneratedProp {
     }
   }
 
+  let depth = depthFor(shape, width, height);
+  // A wall, fence, sign or door is a panel, whatever its height, so it stays thin.
+  if (shape === 'rectangle' && shapeLabel === 'wall') depth = 70;
+  if (has(THICK_WORDS)) depth *= 1.8;
+  if (has(THIN_WORDS)) depth *= 0.3;
+  if (has(FLAT_WORDS)) depth *= 0.35;
+  depth = clampSize(depth);
+
   const slug = tokens.join('-').slice(0, 32).replace(/-+$/, '') || 'custom-prop';
   const points: [number, number, number][] = outline(shape, width, height).map(([u, v]) => [u, v, 0]);
-  return { name: slug, shape: shapeLabel, width, height, color, points };
+  return { name: slug, shape: shapeLabel, width, height, depth, color, points };
 }

@@ -39,7 +39,7 @@ import {
 } from './mapdata';
 import { createMapPreview, type MapPreview } from './editor3d';
 import { ARENA_MODELS, ARENA_TEXTURES } from './arenaworld';
-import { BACKGROUNDS, BELOW_OPTIONS, PROP_CATALOG, PROP_CATEGORIES, isGeneratedProp, propDefaults, registerCustomProp, persistCustomProps, customProps, type CustomPropDef } from './props3d';
+import { BACKGROUNDS, BELOW_OPTIONS, PROP_CATALOG, PROP_CATEGORIES, isGeneratedProp, propDefaults, registerCustomProp, persistCustomProps, customProps, buildPointGeometry, type CustomPropDef } from './props3d';
 import { saveProp, refreshProps as refreshPropsFromServer } from './propdata';
 import { generatePropFromText } from './propgen';
 
@@ -368,10 +368,12 @@ export async function openMapEditor() {
 
     // Side panel controls.
     const title = document.createElement('h2'); title.textContent = 'Build a prop (3D)'; title.style.margin = '0';
-    const hint = document.createElement('p'); hint.textContent = 'Click the ground to add a point (x, y, z). Drag a point with the 3 axes, or edit its X/Y/Z values. Drag empty space to orbit, wheel to zoom. Need at least 3 points for a pane.'; hint.style.fontSize = '12px'; hint.style.opacity = '0.8';
+    const hint = document.createElement('p'); hint.textContent = 'Click the ground to add a point (x, y, z). Drag a point with the 3 axes, or edit its X/Y/Z values. Drag empty space to orbit, wheel to zoom. Need at least 3 points for an outline; a depth above 0 turns the outline into a solid.'; hint.style.fontSize = '12px'; hint.style.opacity = '0.8';
     const nameInput = document.createElement('input'); nameInput.type = 'text'; nameInput.value = 'my prop'; nameInput.placeholder = 'name';
     const colorInput = document.createElement('input'); colorInput.type = 'color'; colorInput.value = '#8899aa';
     const textureInput = document.createElement('input'); textureInput.type = 'text'; textureInput.placeholder = 'texture URL (optional)';
+    // How thick the prop is: 0 keeps the outline as a flat pane, more makes a solid.
+    const depthInput = document.createElement('input'); depthInput.type = 'number'; depthInput.step = '10'; depthInput.min = '0'; depthInput.value = '0';
     const pointsEl = document.createElement('div'); pointsEl.style.cssText = 'font-size:12px;max-height:240px;overflow:auto;';
     const selTitle = document.createElement('h3'); selTitle.textContent = 'Selected point'; selTitle.style.margin = '8px 0 2px'; selTitle.style.fontSize = '13px';
     const selX = document.createElement('input'); selX.type = 'number'; selX.step = '1';
@@ -390,7 +392,8 @@ export async function openMapEditor() {
     genBtn.textContent = 'Make it';
     side.append(title, hint,
       makeField('Describe a prop (words)', genInput), makeRow(genBtn),
-      makeField('Name', nameInput), makeField('Colour', colorInput), makeField('Texture URL', textureInput),
+      makeField('Name', nameInput), makeField('Colour', colorInput),
+      makeField('Depth (0 = flat pane)', depthInput), makeField('Texture URL', textureInput),
       selTitle, makeField('X', selX), makeField('Y', selY), makeField('Z', selZ),
       pointsEl,
       makeRow(undoBtn, clearBtn), makeRow(saveBtn, cancelBtn), statusEl);
@@ -513,6 +516,25 @@ export async function openMapEditor() {
     function rebuildShape() {
       if (shapeMesh) { scene.remove(shapeMesh); shapeMesh.geometry?.dispose(); shapeMesh.material?.dispose(); shapeMesh = null; }
       if (points.length < 3) return;
+      // A depth turns the outline into a solid: a square becomes a box, a circle a cylinder.
+      const solidDepth = Number(depthInput.value) || 0;
+      if (solidDepth > 1) {
+        const solidGeo = buildPointGeometry(points.map((p) => [p.x, p.y, p.z]), solidDepth);
+        if (solidGeo) {
+          const solidColor = parseInt(colorInput.value.replace('#', ''), 16) || 0x8899aa;
+          const solidUrl = textureInput.value.trim();
+          let solidMat: any;
+          if (solidUrl) {
+            const _l = new (THREE as any).TextureLoader(); _l.crossOrigin = 'anonymous';
+            solidMat = new (THREE as any).MeshStandardMaterial({ map: _l.load(solidUrl), color: 0xffffff, roughness: 0.7, side: (THREE as any).DoubleSide });
+          } else {
+            solidMat = new (THREE as any).MeshStandardMaterial({ color: solidColor, roughness: 0.7, side: (THREE as any).DoubleSide });
+          }
+          shapeMesh = new (THREE as any).Mesh(solidGeo, solidMat);
+          scene.add(shapeMesh);
+          return;
+        }
+      }
       const positions = new Float32Array(points.length * 3);
       points.forEach((p, i) => { positions[i * 3] = p.x; positions[i * 3 + 1] = p.y; positions[i * 3 + 2] = p.z; });
       // A concave outline (a star) needs a real triangulation; a convex pane can use a fan.
@@ -653,6 +675,7 @@ export async function openMapEditor() {
       transform.detach();
     });
     colorInput.addEventListener('change', () => rebuildShape());
+    depthInput.addEventListener('change', () => rebuildShape());
     textureInput.addEventListener('change', () => rebuildShape());
 
     let nameTouched = false;
@@ -672,11 +695,12 @@ export async function openMapEditor() {
       transform.detach();
       if (!nameTouched) nameInput.value = gen.name;
       colorInput.value = `#${gen.color.toString(16).padStart(6, '0')}`;
+      depthInput.value = String(Math.round(gen.depth));
       rebuildPointsMeshes();
       rebuildShape();
       refreshPointsList();
       updateSelectedInputs();
-      statusEl.textContent = `${gen.shape}, ${Math.round(gen.width)} x ${Math.round(gen.height)} world units, ${gen.points.length} points. Edit the points, then save.`;
+      statusEl.textContent = `${gen.shape}, ${Math.round(gen.width)} x ${Math.round(gen.height)} x ${Math.round(gen.depth)} world units, ${gen.points.length} points. Edit the points or the depth, then save.`;
     }
     genBtn.addEventListener('click', generateFromWords);
     genInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); generateFromWords(); } });
@@ -691,6 +715,7 @@ export async function openMapEditor() {
         category: 'Custom',
         points: pts,
         height: 0,
+        depth: Math.max(0, Number(depthInput.value) || 0),
         color: parseInt(colorInput.value.replace('#', ''), 16) || 0x8899aa,
         texture: textureInput.value.trim() || undefined,
       };

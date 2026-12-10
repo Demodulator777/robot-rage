@@ -2299,6 +2299,8 @@ export interface CustomPropDef {
   texture?: string;
   scale?: number;
   footprint?: number;
+  // How thick the outline is when it is more than a flat pane. 0 or missing means a pane.
+  depth?: number;
 }
 
 const CUSTOM_PROPS = new Map<string, CustomPropDef>();
@@ -2320,6 +2322,99 @@ export function isCustomProp(name: string): boolean {
   return CUSTOM_PROPS.has(String(name).toLowerCase());
 }
 
+/**
+ * Geometry for a prop outline: a flat pane, or a solid when depth is more than 1. A solid
+ * copies the outline to each side of the pane and joins the two copies along every edge, so
+ * a square becomes a box, a circle a cylinder and a star a star-shaped block.
+ */
+export function buildPointGeometry(points: number[][], depth = 0): THREE.BufferGeometry | null {
+  if (!Array.isArray(points) || points.length < 3) return null;
+  const pts = points.map((p) => [Number(p[0]) || 0, Number(p[1]) || 0, Number(p[2]) || 0]);
+  const count = pts.length;
+
+  // The pane's own axes: u and v run across it, n points out of it.
+  const a = pts[0], b = pts[1], c = pts[2];
+  const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
+  const acx = c[0] - a[0], acy = c[1] - a[1], acz = c[2] - a[2];
+  let nx = aby * acz - abz * acy;
+  let ny = abz * acx - abx * acz;
+  let nz = abx * acy - aby * acx;
+  const nlen = Math.hypot(nx, ny, nz) || 1;
+  nx /= nlen; ny /= nlen; nz /= nlen;
+  let ux = -nz, uy = 0, uz = nx;
+  const ulen = Math.hypot(ux, uy, uz) || 1;
+  ux /= ulen; uy /= ulen; uz /= ulen;
+  const vx = ny * uz - nz * uy;
+  const vy = nz * ux - nx * uz;
+  const vz = nx * uy - ny * ux;
+  const vlen = Math.hypot(vx, vy, vz) || 1;
+  const vxn = vx / vlen, vyn = vy / vlen, vzn = vz / vlen;
+
+  const us: number[] = [], vs: number[] = [];
+  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+  for (const p of pts) {
+    const dx = p[0] - a[0], dy = p[1] - a[1], dz = p[2] - a[2];
+    const u = dx * ux + dy * uy + dz * uz;
+    const v = dx * vxn + dy * vyn + dz * vzn;
+    us.push(u); vs.push(v);
+    if (u < minU) minU = u; if (u > maxU) maxU = u;
+    if (v < minV) minV = v; if (v > maxV) maxV = v;
+  }
+  const ru = (maxU - minU) || 1;
+  const rv = (maxV - minV) || 1;
+  const capUvs: number[] = [];
+  us.forEach((u, i) => { capUvs.push((u - minU) / ru, (vs[i] - minV) / rv); });
+
+  // A star and other concave outlines need a real triangulation; a fan would fold them.
+  const faces: number[] = [];
+  try {
+    const contour = us.map((u, i) => new THREE.Vector2(u, vs[i]));
+    for (const face of THREE.ShapeUtils.triangulateShape(contour, [])) faces.push(face[0], face[1], face[2]);
+  } catch { /* fall back to the fan below */ }
+  if (!faces.length) for (let i = 1; i < count - 1; i++) faces.push(0, i, i + 1);
+
+  const half = depth > 1 ? depth / 2 : 0;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const pushCap = (offset: number) => {
+    for (const p of pts) positions.push(p[0] + nx * offset, p[1] + ny * offset, p[2] + nz * offset);
+    for (const uv of capUvs) uvs.push(uv);
+  };
+
+  pushCap(half);
+  for (const f of faces) indices.push(f);
+  if (half > 0) {
+    // The second outline, with its faces turned the other way.
+    pushCap(-half);
+    for (let i = 0; i < faces.length; i += 3) indices.push(count + faces[i + 2], count + faces[i + 1], count + faces[i]);
+    // One quad per edge, joining the two outlines.
+    let run = 0;
+    for (let i = 0; i < count; i++) {
+      const j = (i + 1) % count;
+      const u0 = run / ru;
+      run += Math.hypot(us[j] - us[i], vs[j] - vs[i]);
+      const u1 = run / ru;
+      const start = positions.length / 3;
+      positions.push(
+        pts[i][0] + nx * half, pts[i][1] + ny * half, pts[i][2] + nz * half,
+        pts[j][0] + nx * half, pts[j][1] + ny * half, pts[j][2] + nz * half,
+        pts[j][0] - nx * half, pts[j][1] - ny * half, pts[j][2] - nz * half,
+        pts[i][0] - nx * half, pts[i][1] - ny * half, pts[i][2] - nz * half,
+      );
+      uvs.push(u0, 0, u1, 0, u1, 1, u0, 1);
+      indices.push(start, start + 1, start + 2, start, start + 2, start + 3);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvs), 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function buildCustomPropGroup(def: CustomPropDef): THREE.Group {
   const g = group();
   const pts = def.points;
@@ -2328,6 +2423,11 @@ function buildCustomPropGroup(def: CustomPropDef): THREE.Group {
   const material = def.texture
     ? new THREE.MeshBasicMaterial({ map: (() => { const l = new THREE.TextureLoader(); l.crossOrigin = 'anonymous'; return l.load(def.texture as string); })(), side: THREE.DoubleSide })
     : new THREE.MeshBasicMaterial({ color: def.color ?? 0x8899aa, side: THREE.DoubleSide });
+  // A prop with a depth is a solid, not a flat pane.
+  if (is3D && (def.depth ?? 0) > 1) {
+    const geo = buildPointGeometry(pts as number[][], def.depth);
+    if (geo) { g.add(new THREE.Mesh(geo, material)); return g; }
+  }
   if (is3D) {
     const positions = new Float32Array(pts.length * 3);
     pts.forEach((p, i) => {
