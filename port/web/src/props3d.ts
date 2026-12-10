@@ -2326,7 +2326,7 @@ function buildCustomPropGroup(def: CustomPropDef): THREE.Group {
   if (!Array.isArray(pts) || pts.length < 3) return g;
   const is3D = Array.isArray(pts[0]) && pts[0].length >= 3;
   const material = def.texture
-    ? new THREE.MeshBasicMaterial({ map: new THREE.TextureLoader().load(def.texture), side: THREE.DoubleSide })
+    ? new THREE.MeshBasicMaterial({ map: (() => { const l = new THREE.TextureLoader(); l.crossOrigin = 'anonymous'; return l.load(def.texture as string); })(), side: THREE.DoubleSide })
     : new THREE.MeshBasicMaterial({ color: def.color ?? 0x8899aa, side: THREE.DoubleSide });
   if (is3D) {
     const positions = new Float32Array(pts.length * 3);
@@ -2461,7 +2461,7 @@ function skinTexture(src: string, repeat: number): THREE.Texture {
   const key = `${src}|${repeat}`;
   const cached = skinSources.get(key);
   if (cached) return cached;
-  const tex = new THREE.TextureLoader().load(src);
+  const _loader = new THREE.TextureLoader(); _loader.crossOrigin = 'anonymous'; const tex = _loader.load(src);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeat, repeat);
   tex.colorSpace = THREE.NoColorSpace;

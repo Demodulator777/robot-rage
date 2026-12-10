@@ -551,7 +551,7 @@ export async function openMapEditor() {
       const texUrl = textureInput.value.trim();
       let mat: any;
       if (texUrl) {
-        const tex = new (THREE as any).TextureLoader().load(texUrl);
+        const _loader = new (THREE as any).TextureLoader(); _loader.crossOrigin = 'anonymous'; const tex = _loader.load(texUrl);
         // Do not tint the texture with the chosen colour; keep it white.
         mat = new (THREE as any).MeshStandardMaterial({ map: tex, color: 0xffffff, roughness: 0.7, side: (THREE as any).DoubleSide });
       } else {
