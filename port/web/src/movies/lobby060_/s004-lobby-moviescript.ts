@@ -198,10 +198,11 @@ export function getOnlineRobotId(_me: unknown, who: LValue): LPropList | undefin
   put('check ' + lingoString(who));
   const tempList = (dot(G.gRoom, 'pUserList') as LList).duplicate();
   setItemDelimiter(TAB);
+  const whoName = lingoString(who).replace(/\s*\[AI\]$/i, '');
   let opdata: LPropList | undefined;
   for (let i = 1; i <= tempList.count; i++) {
     const u = tempList.getAt(i);
-    if (eq(item(lingoString(dot(u, 'displayName')), 1), who)) {
+    if (eq(item(lingoString(dot(u, 'displayName')), 1), whoName)) {
       const bot = lobbyBotFromName(dot(u, 'name')) ?? lobbyBotFromName(dot(u, 'displayName'));
       if (bot) {
         opdata = lobbyBotCard(bot);

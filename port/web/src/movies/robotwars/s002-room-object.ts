@@ -10,7 +10,7 @@ import {
 import { FormatUserName, GetDistance, SearchAndReplace, formatInternalUserName, getUserIpCode } from './s004-new-init';
 import { formatIncomingText, formatOutgoingText } from './s003-mac-pc';
 import { callMovie, eq } from './util';
-import { ensureLobbyBotUsers, maybeMoveLobbyBots } from '../../lobbybots';
+import { ensureLobbyBotUsers, lobbyBotFromName, maybeMoveLobbyBots } from '../../lobbybots';
 
 const EMPTY_PL = () => new LPropList();
 
@@ -296,7 +296,8 @@ export class RoomObject {
           this.pUserList.setAt(i, EMPTY_PL());
         } else {
           const name = lingoString(dot(user, 'name'));
-          const namestring = FormatUserName(name) + TAB + lingoString(callMovie('getrankingfromindex2', char(name, 3)));
+          const botTag = lobbyBotFromName(name) ? ' [AI]' : '';
+          const namestring = FormatUserName(name) + botTag + TAB + lingoString(callMovie('getrankingfromindex2', char(name, 3)));
           NameList = NameList + namestring;
         }
         continue;

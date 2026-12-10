@@ -504,7 +504,8 @@ export class OnlineFramescript extends Behavior {
     } else {
       s = member('showrobot_text').text;
     }
-    s = ReplaceWord(s, '<username>', dot(temp_list, 'robotname'));
+    const shownName = lingoString(dot(temp_list, 'robotname'));
+    s = ReplaceWord(s, '<username>', shownName + (lobbyBotFromOpponent(temp_list) ? ' [AI]' : ''));
     s = ReplaceWord(s, '<owner>', dot(temp_list, 'UserLibName'));
     s = ReplaceWord(s, '<rank>', getranking(Number(dot(temp_list, 'score'))));
     s = ReplaceWord(s, '<score>', dot(temp_list, 'score'));

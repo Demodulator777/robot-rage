@@ -248,7 +248,14 @@ export class RobotBehavior extends Behavior {
             propList(s('recipients'), G.gOpponent, s('subject'), 'nobatt', s('content'), propList(s('checksum'), random(10000)), s('udp'), G.gUseUDP),
           );
         }
+      } else if (botMatch() || (eq(G.gHouseRobot, 1) && G.gGamePlace === s('backyard'))) {
+        // A bot has no own arena to report its battery: run it flat here, so it stops.
+        pset(ds, 'energy', 0);
+        this.state = s('battery');
+        if (arenaFixes.batteryTie && n(G.gBatt) & 2) return;
+        G.gBatt = arenaFixes.batteryTie ? n(G.gBatt) | 2 : n(G.gBatt) + 1;
       } else {
+        // A remote opponent's battery is its own arena's; keep this side blinking.
         pset(ds, 'energy', random(4));
       }
     }

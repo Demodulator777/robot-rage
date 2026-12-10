@@ -69,7 +69,7 @@ export class IncommingChallenge extends Behavior {
       else if (eq(dot(first, 'bot'), 1)) sx = 'This is a practice robot. You fight for credits only; no ranking points or match stats.';
       else if (eq(rank, dot(G.gUserData, 'rank'))) sx = 'You are in the same ranking class. You will fight for points and credits.';
       else sx = 'You are NOT in the same ranking class. You will only fight for glory.';
-      const opname = namestring;
+      const opname = namestring + (eq(dot(first, 'bot'), 1) ? ' [AI]' : '');
       s = ReplaceWord(s, '<username>', opname);
       s = ReplaceWord(s, '<time>', 15 - Math.trunc((the.milliSeconds - Number(dot(first, 'start'))) / 1000));
       s = ReplaceWord(s, '<rank>', sx);
