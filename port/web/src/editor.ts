@@ -204,7 +204,6 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
 export async function openMapEditor() {
   await mapsReady;
   await refreshPropsFromServer();
-  void refreshOwnerNameOptions();
   const params = new URLSearchParams(location.search);
   const wanted = params.get('map');
   const start = (wanted && findMap(wanted)) ?? null;
@@ -243,6 +242,7 @@ export async function openMapEditor() {
   const nameInput = el('input', { type: 'text', value: map.name, spellcheck: false });
   const ownerNameSelect = el('select');
   const ownerNameField = el('label', { className: 'field' }, 'Attributed to', ownerNameSelect);
+  void refreshOwnerNameOptions();
   const view2dButton = el('button', { textContent: '2D', title: 'Top-down map editing' });
   const view3dButton = el('button', { textContent: '3D', title: 'Preview the arena and place image layers' });
   const viewBar = el('div', { className: 'viewbar' }, view2dButton, view3dButton);

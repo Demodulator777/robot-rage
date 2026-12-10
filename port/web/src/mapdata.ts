@@ -379,9 +379,10 @@ export async function ensureMapSession(): Promise<string | null> {
 /** Load maps from the server into the cache. */
 export async function refreshMaps(sessionId?: string | null): Promise<void> {
   const sid = sessionId ?? mapSession();
+  const token = adminToken();
   try {
     const url = sid ? `/maps?sessionid=${encodeURIComponent(sid)}` : '/maps';
-    const res = await fetch(url);
+    const res = await fetch(url, { headers: token ? { 'X-Admin-Token': token } : undefined });
     if (!res.ok) return;
     const server = await res.json();
     if (!server || typeof server !== 'object') return;
@@ -521,10 +522,11 @@ export function saveMap(map: GameMap, displayName?: string) {
   mapsCache[map.name.toLowerCase()] = map;
   writeLocalMaps(mapsCache);
   const sid = mapSession();
+  const token = adminToken();
   fetch('/maps/save', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sessionid: sid, map, displayName }),
+    headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Admin-Token': token } : {}) },
+    body: JSON.stringify({ sessionid: sid, map, displayName, ...(token ? { adminToken: token } : {}) }),
   }).then((res) => { if (!res.ok) console.warn('saveMap: server rejected the save', res.status); })
     .catch(() => {});
 }
@@ -534,10 +536,11 @@ export function deleteMap(name: string) {
   delete mapsCache[name.toLowerCase()];
   writeLocalMaps(mapsCache);
   const sid = mapSession();
+  const token = adminToken();
   fetch('/maps/delete', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sessionid: sid, name }),
+    headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Admin-Token': token } : {}) },
+    body: JSON.stringify({ sessionid: sid, name, ...(token ? { adminToken: token } : {}) }),
   }).then((res) => { if (!res.ok) console.warn('deleteMap: server rejected the delete', res.status); })
     .catch(() => {});
 }
@@ -558,12 +561,13 @@ export async function starMap(name: string): Promise<{ stars: number; starred: b
 
 export async function shareMap(name: string, publicFlag: boolean, publicEdit: boolean): Promise<boolean> {
   const sid = mapSession();
-  if (!sid) return false;
+  const token = adminToken();
+  if (!sid && !token) return false;
   try {
     const res = await fetch('/maps/share', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionid: sid, name, public: publicFlag, publicEdit }),
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Admin-Token': token } : {}) },
+      body: JSON.stringify({ sessionid: sid, name, public: publicFlag, publicEdit, ...(token ? { adminToken: token } : {}) }),
     });
     return res.ok;
   } catch { return false; }

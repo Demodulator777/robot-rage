@@ -1,4 +1,4 @@
-import { mapSession, ensureMapSession } from './mapdata';
+import { mapSession, ensureMapSession, adminToken } from './mapdata';
 import { registerCustomProp, unregisterCustomProp, persistCustomProps, type CustomPropDef } from './props3d';
 
 /** Session id for the prop platform (same game account session as maps). */
@@ -6,9 +6,10 @@ export function propSession(): string | null { return mapSession(); }
 
 export async function refreshProps(sessionId?: string | null): Promise<void> {
   const sid = sessionId ?? propSession();
+  const token = adminToken();
   try {
     const url = sid ? `/props?sessionid=${encodeURIComponent(sid)}` : '/props';
-    const res = await fetch(url);
+    const res = await fetch(url, { headers: token ? { 'X-Admin-Token': token } : undefined });
     if (!res.ok) return;
     const server = await res.json();
     if (!server || typeof server !== 'object') return;
@@ -29,10 +30,11 @@ export function saveProp(prop: CustomPropDef) {
   registerCustomProp(prop);
   persistCustomProps();
   const sid = propSession();
+  const token = adminToken();
   fetch('/props/save', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sessionid: sid, prop }),
+    headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Admin-Token': token } : {}) },
+    body: JSON.stringify({ sessionid: sid, prop, ...(token ? { adminToken: token } : {}) }),
   }).then((res) => { if (!res.ok) console.warn('saveProp: server rejected the save', res.status); })
     .catch(() => {});
 }
@@ -40,10 +42,11 @@ export function saveProp(prop: CustomPropDef) {
 export function deleteProp(name: string) {
   unregisterCustomProp(name);
   const sid = propSession();
+  const token = adminToken();
   fetch('/props/delete', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sessionid: sid, name }),
+    headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Admin-Token': token } : {}) },
+    body: JSON.stringify({ sessionid: sid, name, ...(token ? { adminToken: token } : {}) }),
   }).catch(() => {});
 }
 
@@ -63,12 +66,13 @@ export async function starProp(name: string): Promise<{ stars: number; starred: 
 
 export async function shareProp(name: string, publicFlag: boolean, publicEdit: boolean): Promise<boolean> {
   const sid = propSession();
-  if (!sid) return false;
+  const token = adminToken();
+  if (!sid && !token) return false;
   try {
     const res = await fetch('/props/share', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionid: sid, name, public: publicFlag, publicEdit }),
+      headers: { 'Content-Type': 'application/json', ...(token ? { 'X-Admin-Token': token } : {}) },
+      body: JSON.stringify({ sessionid: sid, name, public: publicFlag, publicEdit, ...(token ? { adminToken: token } : {}) }),
     });
     return res.ok;
   } catch { return false; }
@@ -76,9 +80,10 @@ export async function shareProp(name: string, publicFlag: boolean, publicEdit: b
 
 export async function listProps(q?: string): Promise<any[]> {
   const sid = propSession();
+  const token = adminToken();
   const url = sid ? `/props/list?sessionid=${encodeURIComponent(sid)}${q ? `&q=${encodeURIComponent(q)}` : ''}` : `/props/list${q ? `?q=${encodeURIComponent(q)}` : ''}`;
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { headers: token ? { 'X-Admin-Token': token } : undefined });
     if (!res.ok) return [];
     return await res.json();
   } catch { return []; }
@@ -86,9 +91,10 @@ export async function listProps(q?: string): Promise<any[]> {
 
 export async function getProp(name: string): Promise<CustomPropDef | null> {
   const sid = propSession();
+  const token = adminToken();
   const url = sid ? `/props/get?name=${encodeURIComponent(name)}&sessionid=${encodeURIComponent(sid)}` : `/props/get?name=${encodeURIComponent(name)}`;
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { headers: token ? { 'X-Admin-Token': token } : undefined });
     if (!res.ok) return null;
     const data = await res.json();
     if (data && typeof data === 'object' && (data as any).name) {

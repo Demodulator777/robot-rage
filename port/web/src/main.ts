@@ -125,6 +125,8 @@ async function main() {
       document.body.textContent = 'Admin login required to use the map editor.';
       return;
     }
+    await refreshMaps();
+    await refreshPropsFromServer();
     await openMapEditor();
     return;
   }
