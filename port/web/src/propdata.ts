@@ -39,6 +39,26 @@ export function saveProp(prop: CustomPropDef) {
     .catch(() => {});
 }
 
+/** Upload a 3D model file (a Blender export) and get the URL the props can load. */
+export async function uploadModel(file: File): Promise<{ url: string; format: 'glb' | 'gltf' | 'obj' } | null> {
+  const format = (file.name.split('.').pop() || '').toLowerCase();
+  if (format !== 'glb' && format !== 'gltf' && format !== 'obj') return null;
+  if (file.size > 12 * 1024 * 1024) return null;
+  try {
+    const res = await fetch(`/prop-model/upload.${format}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: file,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data || typeof data.url !== 'string') return null;
+    return { url: data.url, format: format as 'glb' | 'gltf' | 'obj' };
+  } catch {
+    return null;
+  }
+}
+
 export function deleteProp(name: string) {
   unregisterCustomProp(name);
   const sid = propSession();

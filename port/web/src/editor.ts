@@ -39,8 +39,8 @@ import {
 } from './mapdata';
 import { createMapPreview, type MapPreview } from './editor3d';
 import { ARENA_MODELS, ARENA_TEXTURES } from './arenaworld';
-import { BACKGROUNDS, BELOW_OPTIONS, PROP_CATALOG, PROP_CATEGORIES, isGeneratedProp, propDefaults, registerCustomProp, persistCustomProps, customProps, buildPointGeometry, type CustomPropDef } from './props3d';
-import { saveProp, refreshProps as refreshPropsFromServer } from './propdata';
+import { BACKGROUNDS, BELOW_OPTIONS, PROP_CATALOG, PROP_CATEGORIES, isGeneratedProp, propDefaults, registerCustomProp, persistCustomProps, customProps, buildPointGeometry, buildModelGroup, type CustomPropDef } from './props3d';
+import { saveProp, uploadModel, refreshProps as refreshPropsFromServer } from './propdata';
 import { generatePropFromText } from './propgen';
 
 /** The generated props (props3d.ts), grouped by category for the model menu. */
@@ -432,14 +432,21 @@ export async function openMapEditor() {
     genInput.placeholder = 'e.g. tv antenna, wooden table, traffic light, tree, red ball';
     const genBtn = document.createElement('button');
     genBtn.textContent = 'Make it';
+    // Import a 3D model from Blender or another editor (.glb, .gltf, .obj).
+    const modelInput = document.createElement('input');
+    modelInput.type = 'file';
+    modelInput.accept = '.glb,.gltf,.obj';
+    modelInput.style.display = 'none';
+    const importModelBtn = document.createElement('button');
+    importModelBtn.textContent = 'Import 3D model…';
     side.append(title, hint,
-      makeField('Describe a prop (words)', genInput), makeRow(genBtn),
+      makeField('Describe a prop (words)', genInput), makeRow(genBtn), makeRow(importModelBtn),
       makeField('Name', nameInput), makeField('Part', partSelect),
       makeField('Part colour', colorInput), makeField('Part depth (0 = flat pane)', depthInput),
       makeField('Texture URL', textureInput),
       selTitle, makeField('X', selX), makeField('Y', selY), makeField('Z', selZ),
       pointsEl,
-      makeRow(undoBtn, addPartBtn), makeRow(clearBtn), makeRow(saveBtn, cancelBtn), statusEl);
+      makeRow(undoBtn, addPartBtn), makeRow(clearBtn), makeRow(saveBtn, cancelBtn), statusEl, modelInput);
 
     function makeField(label: string, input: HTMLElement) {
       // The label and input look come from the #propbuilder rules.
@@ -486,6 +493,8 @@ export async function openMapEditor() {
     let selectedPart = -1;
     let selectedIndex = -1;
     let transformDragging = false;
+    // An imported 3D model: when set, it is the prop instead of the points.
+    let importedModel: { url: string; format: string; height: number } | null = null;
     const partName = (i: number) => `Part ${i + 1}`;
     const currentPart = () => parts[Math.max(0, Math.min(parts.length - 1, activePart))];
     const editPoint = () => (selectedPart >= 0 && parts[selectedPart] ? parts[selectedPart].points[selectedIndex] : null);
@@ -597,6 +606,13 @@ export async function openMapEditor() {
         shapeGroup.children.forEach((m: any) => { m.geometry?.dispose(); m.material?.dispose(); });
         scene.remove(shapeGroup);
         shapeGroup = null;
+      }
+      // An imported model is the whole prop.
+      if (importedModel) {
+        const built = buildModelGroup(importedModel);
+        shapeGroup = built;
+        scene.add(built);
+        return;
       }
       const texUrl = textureInput.value.trim();
       let tex: any = null;
@@ -734,6 +750,7 @@ export async function openMapEditor() {
       rebuildPointsMeshes(); rebuildShape(); refreshPointsList(); updateSelectedInputs();
     });
     clearBtn.addEventListener('click', () => {
+      importedModel = null;
       parts.length = 0;
       parts.push({ points: [], depth: 0, color: 0x8899aa });
       activePart = 0; selectedPart = -1; selectedIndex = -1;
@@ -758,6 +775,17 @@ export async function openMapEditor() {
     let nameTouched = false;
     nameInput.addEventListener('input', () => { nameTouched = true; });
 
+    /** Put the camera where the whole prop is in view. */
+    function frameProp(width: number, height: number, depth: number) {
+      const size = Math.max(width, height, depth, 200);
+      const halfFov = (camera.fov * Math.PI) / 360;
+      const dist = (size / 2 / Math.tan(halfFov)) / Math.max(0.2, Math.min(1, camera.aspect)) * 1.25;
+      const centreY = height * 0.45;
+      camera.position.set(0, centreY + dist * 0.4, dist * 0.92);
+      controls.target.set(0, centreY, 0);
+      controls.update();
+    }
+
     // Generate a starting shape from the description and load it into the editor.
     function generateFromWords() {
       const text = genInput.value.trim();
@@ -766,6 +794,7 @@ export async function openMapEditor() {
         return;
       }
       const gen = generatePropFromText(text);
+      importedModel = null;
       parts.length = 0;
       if (gen.parts && gen.parts.length) {
         for (const p of gen.parts) {
@@ -785,39 +814,76 @@ export async function openMapEditor() {
       updateSelectedInputs();
       refreshPartSelect();
       // Frame the new prop, so a big one is not off the screen or too close to see.
-      const size = Math.max(gen.width, gen.height, gen.depth, 200);
-      const halfFov = (camera.fov * Math.PI) / 360;
-      const dist = (size / 2 / Math.tan(halfFov)) / Math.max(0.2, Math.min(1, camera.aspect)) * 1.25;
-      const centreY = gen.height * 0.45;
-      camera.position.set(0, centreY + dist * 0.4, dist * 0.92);
-      controls.target.set(0, centreY, 0);
-      controls.update();
+      frameProp(gen.width, gen.height, gen.depth);
       const pointCount = parts.reduce((n, p) => n + p.points.length, 0);
       statusEl.textContent = `${gen.shape}, ${Math.round(gen.width)} x ${Math.round(gen.height)} world units, ${parts.length} ${parts.length === 1 ? 'part' : 'parts'}, ${pointCount} points. Edit it, then save.`;
     }
     genBtn.addEventListener('click', generateFromWords);
     genInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); generateFromWords(); } });
 
+    // Import a 3D model file and use it as the prop.
+    importModelBtn.addEventListener('click', () => modelInput.click());
+    modelInput.addEventListener('change', async () => {
+      const file = modelInput.files?.[0];
+      modelInput.value = '';
+      if (!file) return;
+      statusEl.textContent = `uploading ${file.name}…`;
+      const up = await uploadModel(file);
+      if (!up) {
+        statusEl.textContent = 'could not upload it: use a .glb, .gltf or .obj file up to 12 MB';
+        return;
+      }
+      importedModel = { url: up.url, format: up.format, height: 900 };
+      parts.length = 0;
+      parts.push({ points: [], depth: 0, color: 0x8899aa });
+      activePart = 0; selectedPart = -1; selectedIndex = -1;
+      transform.detach();
+      if (!nameTouched) {
+        nameInput.value = file.name.replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'imported model';
+      }
+      rebuildPointsMeshes();
+      rebuildShape();
+      refreshPointsList();
+      refreshPartSelect();
+      updateSelectedInputs();
+      frameProp(900, 900, 900);
+      statusEl.textContent = `imported ${file.name} (${Math.round(file.size / 1024)} KB), 900 units tall. Save it, then place it and set its scale on the map.`;
+    });
+
     saveBtn.addEventListener('click', () => {
       const name = nameInput.value.trim() || 'my prop';
-      const filled = parts.filter((p) => p.points.length >= 3);
-      if (!filled.length) { statusEl.textContent = 'need at least 3 points'; return; }
-      const def: any = {
-        name,
-        label: name,
-        category: 'Custom',
-        height: 0,
-        color: filled[0].color,
-        texture: textureInput.value.trim() || undefined,
-      };
-      // One piece keeps the old shape of a saved prop; more pieces are saved as parts.
-      if (filled.length === 1) {
-        def.points = filled[0].points.map((p) => [p.x, p.y, p.z]);
-        def.depth = filled[0].depth;
+      let def: any;
+      if (importedModel) {
+        // An imported model is saved by its URL; the server keeps the file.
+        def = {
+          name,
+          label: name,
+          category: 'Custom',
+          points: [],
+          height: 0,
+          color: 0x8899aa,
+          model: { ...importedModel },
+        };
       } else {
-        def.points = [];
-        def.depth = 0;
-        def.parts = filled.map((p) => ({ points: p.points.map((q) => [q.x, q.y, q.z]), depth: p.depth, color: p.color }));
+        const filled = parts.filter((p) => p.points.length >= 3);
+        if (!filled.length) { statusEl.textContent = 'need at least 3 points'; return; }
+        def = {
+          name,
+          label: name,
+          category: 'Custom',
+          height: 0,
+          color: filled[0].color,
+          texture: textureInput.value.trim() || undefined,
+        };
+        // One piece keeps the old shape of a saved prop; more pieces are saved as parts.
+        if (filled.length === 1) {
+          def.points = filled[0].points.map((p) => [p.x, p.y, p.z]);
+          def.depth = filled[0].depth;
+        } else {
+          def.points = [];
+          def.depth = 0;
+          def.parts = filled.map((p) => ({ points: p.points.map((q) => [q.x, q.y, q.z]), depth: p.depth, color: p.color }));
+        }
       }
       saveProp(def);
       rebuildPropModelSelect();

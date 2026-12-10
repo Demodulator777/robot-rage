@@ -25,7 +25,8 @@
 
 import { createServer } from "node:http";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, extname, join, resolve } from "node:path";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { Store } from "./store.mjs";
@@ -108,6 +109,9 @@ function writeMapsStore(store) {
 }
 
 const PROPS_FILE = join(DATA_DIR, "props.json");
+// Imported 3D models (Blender exports): uploaded once, then served by URL to every player.
+const MODEL_DIR = join(DATA_DIR, "models");
+const MODEL_TYPES = { ".glb": "model/gltf-binary", ".gltf": "model/gltf+json", ".obj": "text/plain; charset=utf-8" };
 
 /** Read the prop store. */
 function readPropsStore() {
@@ -537,6 +541,40 @@ const server = createServer(async (req, res) => {
       }
 
       return send(res, 404, "not found");
+    }
+
+    // Imported 3D models: POST a file to /prop-model/upload.glb (or .obj, .gltf), then GET its URL.
+    if (pathname.startsWith("/prop-model/")) {
+      const file = basename(decodeURIComponent(pathname.slice("/prop-model/".length)));
+      const ext = extname(file).toLowerCase();
+      if (!MODEL_TYPES[ext]) return send(res, 400, "bad model type");
+      if (req.method === "GET") {
+        let data;
+        try { data = readFileSync(join(MODEL_DIR, file)); } catch { return send(res, 404, "not found"); }
+        res.writeHead(200, {
+          "Content-Type": MODEL_TYPES[ext],
+          "Content-Length": data.length,
+          "Cache-Control": "public, max-age=31536000, immutable",
+          "Access-Control-Allow-Origin": "*",
+        });
+        return res.end(data);
+      }
+      if (req.method === "POST") {
+        let body;
+        try { body = await readBody(req, 12 * 1024 * 1024); } catch (err) {
+          if (!(err instanceof TooLarge)) throw err;
+          res.setHeader("Connection", "close");
+          return send(res, 413, "too large");
+        }
+        // readBody gives Latin-1 text, one character per byte, so the file comes back whole.
+        const data = Buffer.from(body, "latin1");
+        if (data.length < 4) return send(res, 400, "empty model");
+        const name = `${createHash("sha1").update(data).digest("hex").slice(0, 20)}${ext}`;
+        mkdirSync(MODEL_DIR, { recursive: true });
+        writeFileSync(join(MODEL_DIR, name), data);
+        return send(res, 200, JSON.stringify({ url: `/prop-model/${name}` }), { "Content-Type": "application/json" });
+      }
+      return send(res, 405, "method not allowed");
     }
 
     const propPaths = new Set(["/props", "/props/list", "/props/get", "/props/save", "/props/star", "/props/share", "/props/delete"]);

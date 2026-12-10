@@ -12,6 +12,8 @@
 
 import * as THREE from 'three';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import type { MapBackground, MapBelow } from './mapdata';
 
 /** A hole in a flat ground prop, as a polygon in the plate's own (u, v) space. */
@@ -2313,6 +2315,8 @@ export interface CustomPropDef {
   depth?: number;
   // Several pieces (a post and a dish); used instead of points when present.
   parts?: CustomPropPart[];
+  // An imported 3D model (a Blender export) used instead of points and parts.
+  model?: { url: string; format?: string; height?: number };
 }
 
 const CUSTOM_PROPS = new Map<string, CustomPropDef>();
@@ -2321,7 +2325,8 @@ export function registerCustomProp(def: CustomPropDef) {
   if (!def || !def.name) return;
   const single = Array.isArray(def.points) && def.points.length >= 3;
   const multi = Array.isArray(def.parts) && def.parts.some((p) => Array.isArray(p?.points) && p.points.length >= 3);
-  if (!single && !multi) return;
+  const model = !!def.model?.url;
+  if (!single && !multi && !model) return;
   CUSTOM_PROPS.set(def.name.toLowerCase(), { ...def, category: def.category || 'Custom', scale: def.scale ?? 1, footprint: def.footprint });
 }
 
@@ -2497,6 +2502,45 @@ export function buildPointGeometry(points: number[][], depth = 0): THREE.BufferG
   return geo;
 }
 
+/**
+ * An imported 3D model, sized to stand on the floor at the requested height. The model's own
+ * materials are swapped for plain colour materials, because the arena's light rig may not
+ * reach them (the same reason the built-in props are unlit).
+ */
+export function buildModelGroup(model: { url: string; format?: string; height?: number }): THREE.Group {
+  const g = group();
+  const target = model.height && model.height > 1 ? model.height : 900;
+  const fit = (root: THREE.Object3D) => {
+    root.traverse((o: any) => {
+      if (!o.isMesh || !o.material) return;
+      const src = Array.isArray(o.material) ? o.material[0] : o.material;
+      const map = src?.map ?? null;
+      o.material = new THREE.MeshBasicMaterial({
+        color: map ? 0xffffff : (src?.color ?? 0xffffff),
+        map,
+        side: THREE.DoubleSide,
+        transparent: !!src?.transparent,
+        opacity: src?.opacity ?? 1,
+      });
+    });
+    const box = new THREE.Box3().setFromObject(root);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    const s = target / Math.max(1, size.y);
+    root.scale.setScalar(s);
+    const centre = new THREE.Vector3();
+    box.getCenter(centre);
+    root.position.set(-centre.x * s, -box.min.y * s, -centre.z * s);
+    g.add(root);
+  };
+  if (model.format === 'obj') {
+    new OBJLoader().load(model.url, (obj) => fit(obj), undefined, () => {});
+  } else {
+    new GLTFLoader().load(model.url, (gltf) => fit(gltf.scene), undefined, () => {});
+  }
+  return g;
+}
+
 /** A material for one piece: its own colour or texture, else the prop's. */
 function partMaterial(color: number, texture?: string): THREE.MeshBasicMaterial {
   if (texture) {
@@ -2509,6 +2553,8 @@ function partMaterial(color: number, texture?: string): THREE.MeshBasicMaterial 
 
 function buildCustomPropGroup(def: CustomPropDef): THREE.Group {
   const g = group();
+  // An imported model, from Blender or another editor.
+  if (def.model?.url) return buildModelGroup({ ...def.model, height: def.model.height ?? def.height });
   // A prop made of several pieces: a dish on a pole, a table with legs, a tree.
   if (Array.isArray(def.parts) && def.parts.length) {
     for (const part of def.parts) {
