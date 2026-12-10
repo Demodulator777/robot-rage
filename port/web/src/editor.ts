@@ -159,6 +159,44 @@ const CSS = `
 #mapeditor .mapnav { position: sticky; top: 0; z-index: 5; display: flex; gap: 6px; margin: -14px -16px 12px; padding: 10px 16px; background: #14171b; border-bottom: 1px solid #262c34; }
 #mapeditor .mapnav a { color: #6f8aa6; text-decoration: none; font-size: 12px; padding: 4px 8px; border: 1px solid #333c47; border-radius: 4px; background: #1d222a; }
 #mapeditor .mapnav a:hover { border-color: #4b5968; color: #fff; }
+/* Polish: a calmer background, clearer fields and a little depth on the controls. */
+#mapeditor { --line: #262c34; --line-strong: #3a4553; --text: #d7dde4; background: radial-gradient(1200px 800px at 28% 18%, #12161c 0%, #0b0d10 70%); color: var(--text); }
+#mapeditor aside { width: 320px; padding: 0 16px 18px; background: linear-gradient(180deg, #161a20, #111419); box-shadow: -18px 0 40px rgba(0, 0, 0, 0.35); }
+#mapeditor .mapnav { margin: 0 -16px 14px; padding: 10px 16px; background: rgba(12, 15, 19, 0.92); }
+#mapeditor h1 { font-size: 17px; letter-spacing: 0.01em; }
+#mapeditor h2 { color: #8fa0b1; }
+#mapeditor button { background: #1b2129; border-color: var(--line-strong); transition: background 0.12s ease, border-color 0.12s ease, transform 0.06s ease; }
+#mapeditor button:hover { background: #232a34; border-color: #50606f; color: #fff; }
+#mapeditor button:active { transform: translateY(1px); }
+#mapeditor button.on { background: linear-gradient(180deg, #2c3a48, #243040); border-color: #7fa6c9; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(127, 166, 201, 0.25); }
+#mapeditor input[type=text], #mapeditor input[type=number], #mapeditor select { background: #1b2129; border-color: var(--line-strong); }
+#mapeditor input:focus, #mapeditor select:focus { outline: 2px solid rgba(127, 166, 201, 0.45); outline-offset: 1px; border-color: #7fa6c9; }
+#mapeditor aside::-webkit-scrollbar { width: 10px; }
+#mapeditor aside::-webkit-scrollbar-thumb { background: #2a323c; border-radius: 6px; border: 2px solid transparent; background-clip: content-box; }
+#mapeditor aside::-webkit-scrollbar-thumb:hover { background: #3a4552; background-clip: content-box; }
+#mapeditor .field { color: #93a1b0; }
+#mapeditor .hint { margin-top: 10px; padding: 8px 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line); border-radius: 6px; }
+#mapeditor .status { padding-left: 10px; border-left: 2px solid rgba(143, 185, 143, 0.5); }
+/* The prop builder modal: the same look as the editor panel. */
+#propbuilder { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: stretch; overflow: hidden; padding: 14px; box-sizing: border-box; background: rgba(6, 8, 11, 0.84); font: 13px/1.4 system-ui, sans-serif; color: #d7dde4; user-select: none; }
+#propbuilder .pb-panel { flex: 1; min-width: 0; min-height: 0; overflow: hidden; display: flex; gap: 12px; }
+#propbuilder .pb-canvas { flex: 1; min-width: 0; min-height: 0; height: 100%; background: radial-gradient(700px 500px at 50% 40%, #151a21, #0b0d10 75%); border: 1px solid #262c34; border-radius: 10px; box-shadow: inset 0 0 60px rgba(0, 0, 0, 0.45); touch-action: none; }
+#propbuilder .pb-side { flex: 0 0 auto; width: 380px; max-width: 92vw; max-height: 100%; display: flex; flex-direction: column; gap: 10px; padding: 16px; background: #14171b; border: 1px solid #262c34; border-radius: 10px; overflow: auto; box-sizing: border-box; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45); }
+#propbuilder .pb-title { margin: 0; font-size: 16px; color: #fff; }
+#propbuilder .pb-hint { margin: 0; font-size: 12px; color: #8492a0; }
+#propbuilder h3 { margin: 4px 0 0; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8fa0b1; }
+#propbuilder label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: #93a1b0; }
+#propbuilder input { width: 100%; box-sizing: border-box; background: #1b2129; color: #eee; border: 1px solid #3a4553; border-radius: 4px; padding: 5px 7px; font: inherit; }
+#propbuilder input[type=color] { padding: 2px; height: 30px; }
+#propbuilder input:focus { outline: 2px solid rgba(127, 166, 201, 0.45); outline-offset: 1px; border-color: #7fa6c9; }
+#propbuilder button { font: inherit; color: #ddd; background: #1b2129; border: 1px solid #3a4553; border-radius: 4px; padding: 6px 8px; cursor: pointer; transition: background 0.12s ease, border-color 0.12s ease; }
+#propbuilder button:hover { background: #232a34; border-color: #50606f; color: #fff; }
+#propbuilder button:active { transform: translateY(1px); }
+#propbuilder .pb-primary { background: linear-gradient(180deg, #2c3a48, #243040); border-color: #7fa6c9; }
+#propbuilder .pb-points { font-size: 12px; max-height: 240px; overflow: auto; border: 1px solid #262c34; border-radius: 6px; background: #101418; padding: 4px; }
+#propbuilder .pb-points > div { padding: 3px 6px; border-radius: 4px; cursor: pointer; }
+#propbuilder .pb-points > div:hover { background: rgba(255, 255, 255, 0.05); }
+#propbuilder .pb-status { font-size: 12px; color: #8fb98f; min-height: 16px; }
 `;
 
 interface Point {
@@ -355,35 +393,35 @@ export async function openMapEditor() {
   async function openPropBuilderModal() {
     // Build the modal DOM.
     const overlay = document.createElement('div');
-    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:10000;display:flex;align-items:stretch;justify-content:stretch;overflow:hidden;';
+    overlay.id = 'propbuilder';
     const panel = document.createElement('div');
-    panel.style.cssText = 'flex:1 1 0%;min-width:0;display:flex;flex-direction:row;gap:8px;padding:8px;box-sizing:border-box;overflow:hidden;';
+    panel.className = 'pb-panel';
     const canvas = document.createElement('canvas');
-    canvas.style.cssText = 'flex:1 1 0%;min-width:0;background:#0b0d10;border-radius:6px;';
+    canvas.className = 'pb-canvas';
     const side = document.createElement('div');
-    side.style.cssText = 'flex:0 0 auto;width:420px;max-width:90vw;min-width:0;display:flex;flex-direction:column;gap:8px;padding:8px;background:#1a1d22;color:#e6e6e6;border-radius:6px;overflow:auto;box-sizing:border-box;';
+    side.className = 'pb-side';
     panel.append(canvas, side);
     overlay.append(panel);
     document.body.append(overlay);
 
     // Side panel controls.
-    const title = document.createElement('h2'); title.textContent = 'Build a prop (3D)'; title.style.margin = '0';
-    const hint = document.createElement('p'); hint.textContent = 'Click the ground to add a point (x, y, z). Drag a point with the 3 axes, or edit its X/Y/Z values. Drag empty space to orbit, wheel to zoom. Need at least 3 points for an outline; a depth above 0 turns the outline into a solid.'; hint.style.fontSize = '12px'; hint.style.opacity = '0.8';
+    const title = document.createElement('h2'); title.className = 'pb-title'; title.textContent = 'Build a prop (3D)';
+    const hint = document.createElement('p'); hint.className = 'pb-hint'; hint.textContent = 'Click the ground to add a point (x, y, z). Drag a point with the 3 axes, or edit its X/Y/Z values. Drag empty space to orbit, wheel to zoom. Need at least 3 points for an outline; a depth above 0 turns the outline into a solid.';
     const nameInput = document.createElement('input'); nameInput.type = 'text'; nameInput.value = 'my prop'; nameInput.placeholder = 'name';
     const colorInput = document.createElement('input'); colorInput.type = 'color'; colorInput.value = '#8899aa';
     const textureInput = document.createElement('input'); textureInput.type = 'text'; textureInput.placeholder = 'texture URL (optional)';
     // How thick the prop is: 0 keeps the outline as a flat pane, more makes a solid.
     const depthInput = document.createElement('input'); depthInput.type = 'number'; depthInput.step = '10'; depthInput.min = '0'; depthInput.value = '0';
-    const pointsEl = document.createElement('div'); pointsEl.style.cssText = 'font-size:12px;max-height:240px;overflow:auto;';
-    const selTitle = document.createElement('h3'); selTitle.textContent = 'Selected point'; selTitle.style.margin = '8px 0 2px'; selTitle.style.fontSize = '13px';
+    const pointsEl = document.createElement('div'); pointsEl.className = 'pb-points';
+    const selTitle = document.createElement('h3'); selTitle.textContent = 'Selected point';
     const selX = document.createElement('input'); selX.type = 'number'; selX.step = '1';
     const selY = document.createElement('input'); selY.type = 'number'; selY.step = '1';
     const selZ = document.createElement('input'); selZ.type = 'number'; selZ.step = '1';
     const undoBtn = document.createElement('button'); undoBtn.textContent = 'Undo point';
     const clearBtn = document.createElement('button'); clearBtn.textContent = 'Clear';
-    const saveBtn = document.createElement('button'); saveBtn.textContent = 'Save prop';
+    const saveBtn = document.createElement('button'); saveBtn.textContent = 'Save prop'; saveBtn.className = 'pb-primary';
     const cancelBtn = document.createElement('button'); cancelBtn.textContent = 'Cancel';
-    const statusEl = document.createElement('div'); statusEl.style.cssText = 'font-size:12px;opacity:0.8;';
+    const statusEl = document.createElement('div'); statusEl.className = 'pb-status';
     // Prop generator: a few words give a starting shape that the points can still edit.
     const genInput = document.createElement('input');
     genInput.type = 'text';
@@ -399,9 +437,8 @@ export async function openMapEditor() {
       makeRow(undoBtn, clearBtn), makeRow(saveBtn, cancelBtn), statusEl);
 
     function makeField(label: string, input: HTMLElement) {
-      const w = document.createElement('label'); w.style.cssText = 'display:flex;flex-direction:column;gap:2px;font-size:12px;';
-      input.style.width = '100%';
-      input.style.boxSizing = 'border-box';
+      // The label and input look come from the #propbuilder rules.
+      const w = document.createElement('label');
       const l = document.createElement('span'); l.textContent = label;
       w.append(l, input);
       return w;
@@ -700,6 +737,15 @@ export async function openMapEditor() {
       rebuildShape();
       refreshPointsList();
       updateSelectedInputs();
+      // Frame the new shape, so a big prop is not off the screen or too close to see.
+      // Fit the shape to the view, narrow window or not.
+      const size = Math.max(gen.width, gen.height, gen.depth, 200);
+      const halfFov = (camera.fov * Math.PI) / 360;
+      const dist = (size / 2 / Math.tan(halfFov)) / Math.max(0.2, Math.min(1, camera.aspect)) * 1.25;
+      const centreY = gen.height * 0.45;
+      camera.position.set(0, centreY + dist * 0.4, dist * 0.92);
+      controls.target.set(0, centreY, 0);
+      controls.update();
       statusEl.textContent = `${gen.shape}, ${Math.round(gen.width)} x ${Math.round(gen.height)} x ${Math.round(gen.depth)} world units, ${gen.points.length} points. Edit the points or the depth, then save.`;
     }
     genBtn.addEventListener('click', generateFromWords);
@@ -1516,6 +1562,11 @@ export async function openMapEditor() {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = '#0b0d10';
     ctx.fillRect(0, 0, w, h);
+    // A faint dot grid behind the map, so the empty space reads as a work area.
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+    for (let gx = ox % 32; gx < w; gx += 32) {
+      for (let gy = oy % 32; gy < h; gy += 32) ctx.fillRect(gx, gy, 1, 1);
+    }
 
     if (!fitted) fitView();
 
