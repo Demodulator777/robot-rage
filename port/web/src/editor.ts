@@ -425,7 +425,7 @@ export async function openMapEditor() {
     // Prop generator: a few words give a starting shape that the points can still edit.
     const genInput = document.createElement('input');
     genInput.type = 'text';
-    genInput.placeholder = 'e.g. big red star, tall grey wall, green ramp';
+    genInput.placeholder = 'e.g. ruined stone tower, 8 sided pillar, blue ball, three crates';
     const genBtn = document.createElement('button');
     genBtn.textContent = 'Make it';
     side.append(title, hint,
