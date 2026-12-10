@@ -511,6 +511,40 @@ export async function openMapEditor() {
       for (let i = 1; i < points.length - 1; i++) indices.push(0, i, i + 1);
       const geo = new (THREE as any).BufferGeometry();
       geo.setAttribute('position', new (THREE as any).BufferAttribute(positions, 3));
+      // Planar UVs so the texture maps across the pane instead of collapsing to one colour.
+      const uvs = new Float32Array(points.length * 2);
+      {
+        const a = points[0], b = points[1], c = points[2];
+        const ax = b.x - a.x, ay = b.y - a.y, az = b.z - a.z;
+        const cx = c.x - a.x, cy = c.y - a.y, cz = c.z - a.z;
+        let nx = ay * cz - az * cy;
+        let ny = az * cx - ax * cz;
+        let nz = ax * cy - ay * cx;
+        const nlen = Math.hypot(nx, ny, nz) || 1;
+        nx /= nlen; ny /= nlen; nz /= nlen;
+        let ux = -nz, uy = 0, uz = nx;
+        const ulen = Math.hypot(ux, uy, uz) || 1;
+        ux /= ulen; uy /= ulen; uz /= ulen;
+        const vx = ny * uz - nz * uy;
+        const vy = nz * ux - nx * uz;
+        const vz = nx * uy - ny * ux;
+        const vlen = Math.hypot(vx, vy, vz) || 1;
+        const vxn = vx / vlen, vyn = vy / vlen, vzn = vz / vlen;
+        let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+        const us: number[] = [], vs: number[] = [];
+        points.forEach((p) => {
+          const dx = p.x - a.x, dy = p.y - a.y, dz = p.z - a.z;
+          const u = dx * ux + dy * uy + dz * uz;
+          const v = dx * vxn + dy * vyn + dz * vzn;
+          us.push(u); vs.push(v);
+          if (u < minU) minU = u; if (u > maxU) maxU = u;
+          if (v < minV) minV = v; if (v > maxV) maxV = v;
+        });
+        const ru = (maxU - minU) || 1;
+        const rv = (maxV - minV) || 1;
+        us.forEach((u, i) => { uvs[i * 2] = (u - minU) / ru; uvs[i * 2 + 1] = (vs[i] - minV) / rv; });
+      }
+      geo.setAttribute('uv', new (THREE as any).BufferAttribute(uvs, 2));
       geo.setIndex(indices);
       geo.computeVertexNormals();
       const color = parseInt(colorInput.value.replace('#', ''), 16) || 0x8899aa;
@@ -518,7 +552,8 @@ export async function openMapEditor() {
       let mat: any;
       if (texUrl) {
         const tex = new (THREE as any).TextureLoader().load(texUrl);
-        mat = new (THREE as any).MeshStandardMaterial({ map: tex, color, roughness: 0.7, side: (THREE as any).DoubleSide });
+        // Do not tint the texture with the chosen colour; keep it white.
+        mat = new (THREE as any).MeshStandardMaterial({ map: tex, color: 0xffffff, roughness: 0.7, side: (THREE as any).DoubleSide });
       } else {
         mat = new (THREE as any).MeshStandardMaterial({ color, roughness: 0.7, side: (THREE as any).DoubleSide });
       }

@@ -2335,10 +2335,52 @@ function buildCustomPropGroup(def: CustomPropDef): THREE.Group {
       positions[i * 3 + 1] = p[1] ?? 0;
       positions[i * 3 + 2] = p[2] ?? 0;
     });
+    // Planar UVs so a texture maps across the pane instead of collapsing to one colour.
+    const uvs = new Float32Array(pts.length * 2);
+    {
+      const a = pts[0] ?? [0, 0, 0];
+      const b = pts[1] ?? a;
+      const c = pts[2] ?? a;
+      const ax = (b[0] ?? 0) - (a[0] ?? 0);
+      const ay = (b[1] ?? 0) - (a[1] ?? 0);
+      const az = (b[2] ?? 0) - (a[2] ?? 0);
+      const cx = (c[0] ?? 0) - (a[0] ?? 0);
+      const cy = (c[1] ?? 0) - (a[1] ?? 0);
+      const cz = (c[2] ?? 0) - (a[2] ?? 0);
+      let nx = ay * cz - az * cy;
+      let ny = az * cx - ax * cz;
+      let nz = ax * cy - ay * cx;
+      const nlen = Math.hypot(nx, ny, nz) || 1;
+      nx /= nlen; ny /= nlen; nz /= nlen;
+      let ux = -nz, uy = 0, uz = nx;
+      const ulen = Math.hypot(ux, uy, uz) || 1;
+      ux /= ulen; uy /= ulen; uz /= ulen;
+      const vx = ny * uz - nz * uy;
+      const vy = nz * ux - nx * uz;
+      const vz = nx * uy - ny * ux;
+      const vlen = Math.hypot(vx, vy, vz) || 1;
+      const vxn = vx / vlen, vyn = vy / vlen, vzn = vz / vlen;
+      let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
+      const us: number[] = [], vs: number[] = [];
+      pts.forEach((p) => {
+        const dx = (p[0] ?? 0) - (a[0] ?? 0);
+        const dy = (p[1] ?? 0) - (a[1] ?? 0);
+        const dz = (p[2] ?? 0) - (a[2] ?? 0);
+        const u = dx * ux + dy * uy + dz * uz;
+        const v = dx * vxn + dy * vyn + dz * vzn;
+        us.push(u); vs.push(v);
+        if (u < minU) minU = u; if (u > maxU) maxU = u;
+        if (v < minV) minV = v; if (v > maxV) maxV = v;
+      });
+      const ru = (maxU - minU) || 1;
+      const rv = (maxV - minV) || 1;
+      us.forEach((u, i) => { uvs[i * 2] = (u - minU) / ru; uvs[i * 2 + 1] = (vs[i] - minV) / rv; });
+    }
     const indices: number[] = [];
     for (let i = 1; i < pts.length - 1; i++) indices.push(0, i, i + 1);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setIndex(indices);
     geo.computeVertexNormals();
     const mesh = new THREE.Mesh(geo, material);
