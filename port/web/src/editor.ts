@@ -354,13 +354,13 @@ export async function openMapEditor() {
   async function openPropBuilderModal() {
     // Build the modal DOM.
     const overlay = document.createElement('div');
-    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:10000;display:flex;align-items:stretch;justify-content:stretch;';
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.7);z-index:10000;display:flex;align-items:stretch;justify-content:stretch;overflow:hidden;';
     const panel = document.createElement('div');
-    panel.style.cssText = 'flex:1;display:flex;flex-direction:row;gap:8px;padding:8px;box-sizing:border-box;';
+    panel.style.cssText = 'flex:1 1 0%;min-width:0;display:flex;flex-direction:row;gap:8px;padding:8px;box-sizing:border-box;overflow:hidden;';
     const canvas = document.createElement('canvas');
-    canvas.style.cssText = 'flex:1;min-width:0;background:#0b0d10;border-radius:6px;';
+    canvas.style.cssText = 'flex:1 1 0%;min-width:0;background:#0b0d10;border-radius:6px;';
     const side = document.createElement('div');
-    side.style.cssText = 'width:420px;min-width:360px;display:flex;flex-direction:column;gap:8px;padding:8px;background:#1a1d22;color:#e6e6e6;border-radius:6px;overflow:auto;box-sizing:border-box;';
+    side.style.cssText = 'flex:0 0 auto;width:420px;max-width:90vw;min-width:0;display:flex;flex-direction:column;gap:8px;padding:8px;background:#1a1d22;color:#e6e6e6;border-radius:6px;overflow:auto;box-sizing:border-box;';
     panel.append(canvas, side);
     overlay.append(panel);
     document.body.append(overlay);
@@ -429,7 +429,8 @@ export async function openMapEditor() {
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
     }
-    resize();
+    requestAnimationFrame(() => resize());
+    setTimeout(resize, 100);
     window.addEventListener('resize', resize);
 
     camera.position.set(600, 600, 600);
