@@ -359,7 +359,7 @@ const server = createServer(async (req, res) => {
              const token = req.headers["x-admin-token"] || url.searchParams.get("token") || "";
        return token === ADMIN_TOKEN ? send(res, 200, "ok") : send(res, 401, "unauthorized");
     }
-    const mapPaths = new Set(["/maps", "/maps/list", "/maps/get", "/maps/save", "/maps/star", "/maps/share", "/maps/delete", "/maps/editor"]);
+    const mapPaths = new Set(["/maps", "/maps/list", "/maps/get", "/maps/save", "/maps/star", "/maps/share", "/maps/delete", "/maps/editor", "/maps/ingame"]);
     if (mapPaths.has(pathname)) {
       const ms = readMapsStore();
       const sid = url.searchParams.get("sessionid") || req.headers["x-session-id"];
@@ -369,7 +369,12 @@ const server = createServer(async (req, res) => {
       if (pathname === "/maps" && req.method === "GET") {
         const out = {};
         for (const [name, rec] of Object.entries(ms.maps)) {
-          if (admin || rec.public || canViewMap(rec, member, admin)) out[name] = rec.map;
+          if (admin || rec.public || canViewMap(rec, member, admin)) {
+            // A map counts as "in the game" for the person viewing it when an admin has
+            // promoted it, or when they own it themselves.
+            const inGame = !!(rec.inGame || (member && rec.ownerId === member.id));
+            out[name] = { ...rec.map, inGame };
+          }
         }
         return send(res, 200, JSON.stringify(out), { "Content-Type": "application/json" });
       }
@@ -386,6 +391,7 @@ const server = createServer(async (req, res) => {
             publicEdit: !!rec.publicEdit,
             stars: (rec.stars || []).length,
             starred: member ? (rec.stars || []).includes(member.id) : false,
+            inGame: !!rec.inGame,
             canEdit: canEditMap(rec, member, admin),
             isOwner: member ? rec.ownerId === member.id : false,
             updatedAt: rec.updatedAt || 0,
@@ -442,6 +448,7 @@ const server = createServer(async (req, res) => {
           publicEdit: false,
           editors: [],
           stars: [],
+          inGame: false,
           createdAt: now,
         };
         rec.map = map;
@@ -489,6 +496,17 @@ const server = createServer(async (req, res) => {
         if (!rec) return send(res, 404, "not found");
         if (!(postAdmin || (postMember && rec.ownerId === postMember.id))) return send(res, 403, "forbidden");
         delete ms.maps[name.toLowerCase()];
+        writeMapsStore(ms);
+        return send(res, 200, "ok");
+      }
+
+      if (pathname === "/maps/ingame") {
+        const name = String(data.name || "").trim();
+        const rec = ms.maps[name.toLowerCase()];
+        if (!rec) return send(res, 404, "not found");
+        if (!postAdmin) return send(res, 403, "admin token required");
+        rec.inGame = data.inGame === undefined ? true : !!data.inGame;
+        rec.updatedAt = Date.now();
         writeMapsStore(ms);
         return send(res, 200, "ok");
       }

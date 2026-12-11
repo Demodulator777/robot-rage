@@ -176,6 +176,8 @@ export interface GameMap {
   below?: MapBelow;
   /** The drivable area, when the arena has been extended: default FLOOR. */
   extents?: Rect;
+  /** Whether an admin has promoted this shared map into the game's map rotation. */
+  inGame?: boolean;
 }
 
 /** A low kerb: knee height, reads as an edge and still stops the robot. */
@@ -475,7 +477,8 @@ function isMap(v: unknown): v is GameMap {
     (m.below === undefined || MAP_BELOW.includes(m.below)) &&
     (m.extents === undefined ||
       (typeof m.extents === 'object' &&
-        [m.extents.left, m.extents.top, m.extents.right, m.extents.bottom].every((n) => typeof n === 'number')))
+        [m.extents.left, m.extents.top, m.extents.right, m.extents.bottom].every((n) => typeof n === 'number'))) &&
+    (m.inGame === undefined || typeof m.inGame === 'boolean')
   );
 }
 
@@ -543,6 +546,17 @@ export function deleteMap(name: string) {
     body: JSON.stringify({ sessionid: sid, name, ...(token ? { adminToken: token } : {}) }),
   }).then((res) => { if (!res.ok) console.warn('deleteMap: server rejected the delete', res.status); })
     .catch(() => {});
+}
+
+export async function setMapInGame(name: string, inGame: boolean, adminTokenValue: string): Promise<boolean> {
+  try {
+    const res = await fetch('/maps/ingame', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': adminTokenValue },
+      body: JSON.stringify({ name, inGame, adminToken: adminTokenValue }),
+    });
+    return res.ok;
+  } catch { return false; }
 }
 
 export async function starMap(name: string): Promise<{ stars: number; starred: boolean } | null> {
@@ -615,7 +629,7 @@ export function getRandomMapName(): string {
   const maps: string[] = ['test', 'arena'];
   // A saved map that overrides the test arena is that same choice, so it is not added twice.
   const builtIn = (name: string) => maps.some((s) => s.toLowerCase() === name.toLowerCase());
-  for (const m of savedMaps()) if (!builtIn(m.name)) maps.push(m.name);
+  for (const m of savedMaps()) if (!builtIn(m.name) && m.inGame !== false) maps.push(m.name);
   return maps[Math.floor(Math.random() * maps.length)];
 }
 
