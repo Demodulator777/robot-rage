@@ -855,7 +855,8 @@ function otherRobot(bot: HouseBot, rh: number, rv: number): (Waypoint & { d: num
   for (const other of bots) {
     if (other === bot) continue;
     const o = sprite(other.sp).behavior(RobotBehavior);
-    if (!o || !o.state || OUT_OF_PLAY.includes(o.state.name ?? '')) continue;
+    // Dead bots are still on the map: steer around them instead of driving through.
+    if (!o || !o.state || o.state.name === 'init') continue;
     const h = 1200 + o.x / 4;
     const v = 200 + o.y / 4;
     const d = Math.hypot(h - rh, v - rv);
@@ -871,17 +872,25 @@ function otherRobot(bot: HouseBot, rh: number, rv: number): (Waypoint & { d: num
  * against each other, so they would drive through: separate them here, each frame they
  * touch, and take the closing speed out of their velocities.
  */
+function houseBotBySp(sp: number): HouseBot | undefined {
+  return bots.find((b) => b.sp === sp);
+}
+
 function separateBots() {
   for (let i = 0; i < bots.length; i++) {
-    for (let j = i + 1; j < bots.length; j++) separatePair(sprite(bots[i].sp), sprite(bots[j].sp));
+    for (let j = i + 1; j < bots.length; j++) separatePair(bots[i], bots[j]);
   }
 }
 
-function separatePair(sa: ReturnType<typeof sprite>, sb: ReturnType<typeof sprite>) {
+function separatePair(a: HouseBot, b: HouseBot) {
+  const sa = sprite(a.sp);
+  const sb = sprite(b.sp);
   const ba = sa.behavior(RobotBehavior);
   const bb = sb.behavior(RobotBehavior);
   if (!ba || !bb || !ba.state || !bb.state) return;
-  if (OUT_OF_PLAY.includes(ba.state.name ?? '') || OUT_OF_PLAY.includes(bb.state.name ?? '')) return;
+  const aDead = OUT_OF_PLAY.includes(ba.state.name ?? '');
+  const bDead = OUT_OF_PLAY.includes(bb.state.name ?? '');
+  if (aDead && bDead) return;
   if (!intersects(sa, sb)) return;
 
   // The line between their centres, in map pixels (the behavior's x/y are 4x these).
@@ -898,27 +907,15 @@ function separatePair(sa: ReturnType<typeof sprite>, sb: ReturnType<typeof sprit
   ny /= d;
 
   // Half of what they overlap, so the two are clear of each other next frame.
-  const each = Math.max(0, (BOT_WIDTH - d) / 2) + 0.5;
-  ba.x = ba.x + nx * each * 4;
-  ba.y = ba.y + ny * each * 4;
-  bb.x = bb.x - nx * each * 4;
-  bb.y = bb.y - ny * each * 4;
-  // A robot that the other one (or the player) has just run into is rolled back to its
-  // last frame's place by its hit handler; move that place too, or the push is undone.
-  ba.lastx = ba.x;
-  ba.lasty = ba.y;
-  bb.lastx = bb.x;
-  bb.lasty = bb.y;
+  const each = Math.max(0, (BOT_WIDTH - d) / 2) + 1.5;
+  if (!aDead) { ba.x = ba.x + nx * each * 4; ba.y = ba.y + ny * each * 4; ba.lastx = ba.x; ba.lasty = ba.y; }
+  if (!bDead) { bb.x = bb.x - nx * each * 4; bb.y = bb.y - ny * each * 4; bb.lastx = bb.x; bb.lasty = bb.y; }
 
-  // Their velocities along that line: when they are closing, bounce them apart.
-  const closing = (bb.dx - ba.dx) * nx + (bb.dy - ba.dy) * ny;
-  if (closing < 0) {
-    const kick = -closing / 2 + 0.5;
-    ba.dx = ba.dx - nx * kick;
-    ba.dy = ba.dy - ny * kick;
-    bb.dx = bb.dx + nx * kick;
-    bb.dy = bb.dy + ny * kick;
-  }
+  // A living bot that has bumped another (or a wreck) backs off for a moment, or
+  // the two keep pushing into each other and neither can turn away.
+  const now = the.milliSeconds;
+  if (!aDead) { a.lastBump = now; a.detourUntil = now + 500; a.detourSide = -a.detourSide; }
+  if (!bDead) { b.lastBump = now; b.detourUntil = now + 500; b.detourSide = -b.detourSide; }
 }
 
 function step(bot: HouseBot) {
