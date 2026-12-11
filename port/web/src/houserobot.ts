@@ -750,6 +750,7 @@ export function buildBattleBots() {
       console.error('4-way battle: bot ' + slot.sp + ' not built', e);
     }
   });
+  updateBattleHud();
   G.gBattleBotsReady = 1;
 }
 
@@ -800,6 +801,22 @@ function retargetWeapons() {
   }
 }
 
+/**
+ * Show each bot's armour and battery on the three opponent weapon rows. Called every
+ * frame, because each bot's weapon scripts write their own text into those rows.
+ */
+function updateBattleHud() {
+  for (let i = 0; i < 3; i++) {
+    const sp = 20 + i * 10;
+    const out = battleRobotOut(sp);
+    const beh = sprite(sp).behavior(RobotBehavior);
+    const ds = beh?.damageStatus;
+    const armour = ds ? Math.max(0, Math.round(Number(pget(ds, 'pansar')))) : 0;
+    const battery = ds ? Math.max(0, Math.round(Number(pget(ds, 'energy')))) : 0;
+    member('oweapon' + (i + 1) + ' text').text = 'ROBOT ' + sp / 10 + (out ? ' OUT' : '  A:' + armour + '  B:' + battery);
+  }
+}
+
 /** One frame of every battle bot, then the battle's elimination bookkeeping. */
 export function updateBattleBots() {
   if (G.gBattleBotsReady !== 1 || !bots.length) return;
@@ -814,6 +831,8 @@ export function updateBattleBots() {
     for (const bot of bots) if (battleRobotOut(bot.sp)) battleEliminate(bot.sp);
     if (battleRobotOut(10)) battleEliminate(10);
   }
+  // Last, so no bot's weapon text overwrites the battle's own values.
+  updateBattleHud();
 }
 
 /** The robot markers are this wide (map pixels), as rob2's matte is. */
