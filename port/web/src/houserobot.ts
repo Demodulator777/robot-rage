@@ -750,31 +750,7 @@ export function buildBattleBots() {
       console.error('4-way battle: bot ' + slot.sp + ' not built', e);
     }
   });
-  // The match HUD is for one opponent: three bots overwrite the same weapon texts,
-  // so it named one robot but listed another's weapons. Show that this is a 3-AI
-  // battle instead, and use the three weapon rows for the three bots.
-  member('opponent name').text = 'AI robots: 3';
-  // The empty black panel a match puts under its chat box is a hole in a battle HUD.
-  sprite(3).visible = false;
-  updateBattleHud();
   G.gBattleBotsReady = 1;
-}
-
-/**
- * The three opponent weapon rows of the HUD show the three bots instead: one row each,
- * with the bot's number and its armour. Called every frame, because each bot's weapon
- * scripts write their own text into those same rows.
- */
-function updateBattleHud() {
-  for (let i = 0; i < 3; i++) {
-    const sp = 20 + i * 10;
-    const out = battleRobotOut(sp);
-    const beh = sprite(sp).behavior(RobotBehavior);
-    const armour = beh ? Math.max(0, Math.round(Number(beh.damageStatus?.prop('pansar') ?? 0))) : 0;
-    // The num columns of the match HUD are hidden here, so the armour goes in the row.
-    member('oweapon' + (i + 1) + ' text').text = 'ROBOT ' + sp / 10 + (out ? ' OUT' : ' ' + armour);
-    member('oweapon' + (i + 1) + ' num').text = '';
-  }
 }
 
 /** The robots each robot must fight in a 4-way battle. */
@@ -838,8 +814,6 @@ export function updateBattleBots() {
     for (const bot of bots) if (battleRobotOut(bot.sp)) battleEliminate(bot.sp);
     if (battleRobotOut(10)) battleEliminate(10);
   }
-  // Last, so no bot's weapon text overwrites the battle's own rows.
-  updateBattleHud();
 }
 
 /** The robot markers are this wide (map pixels), as rob2's matte is. */

@@ -112,9 +112,16 @@ export class ThrowfireBehavior {
         this.x = this.x + 3 * Math.cos(this.angle * DEG);
         this.y = this.y + 3 * Math.sin(this.angle * DEG);
         sprite(this.sp).loc = point(this.x, this.y);
-        if (intersects(this.sp, this.robot2Sp)) {
+        let target = this.robot2Sp;
+        if (G.gBattle4 === 1) {
+          for (const cand of [10, 20, 30, 40]) {
+            if (cand === this.robotSp) continue;
+            if (intersects(this.sp, cand)) { target = cand; break; }
+          }
+        }
+        if (intersects(this.sp, target)) {
           this.x = -10000;
-          sendSprite(this.robot2Sp, 'damage', dot(G.gPartDescription, 'v2', 'skada'), sym('dirt'));
+          sendSprite(target, 'damage', dot(G.gPartDescription, 'v2', 'skada'), sym('dirt'));
         }
         if (the.milliSeconds > this.pstartTime + 2000) {
           this.state = sym('Remove');

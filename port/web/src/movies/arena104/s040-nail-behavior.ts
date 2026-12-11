@@ -82,17 +82,14 @@ export class NailBehavior {
             return;
           }
         }
-        if (intersects(this.sp, 10)) {
-          playsound('hitnail', 255);
-          sendSprite(10, 'damage', dot(G.gPartDescription, 'v13', 'skada'), sym('nothing'));
-          this.pstartTime = the.milliSeconds;
-          this.state = sym('hit');
-        }
-        if (intersects(this.sp, 20)) {
-          playsound('hitnail', 255);
-          sendSprite(20, 'damage', dot(G.gPartDescription, 'v13', 'skada'), sym('nothing'));
-          this.pstartTime = the.milliSeconds;
-          this.state = sym('hit');
+        for (const target of [10, 20, 30, 40]) {
+          if (intersects(this.sp, target)) {
+            playsound('hitnail', 255);
+            sendSprite(target, 'damage', dot(G.gPartDescription, 'v13', 'skada'), sym('nothing'));
+            this.pstartTime = the.milliSeconds;
+            this.state = sym('hit');
+            break;
+          }
         }
         break;
       case sym('hit'):

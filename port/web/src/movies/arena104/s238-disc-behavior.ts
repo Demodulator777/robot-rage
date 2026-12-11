@@ -149,12 +149,21 @@ export class DiscBehavior {
             c.shader = world().model('discC1').shader;
             this.state = sym('explode');
           }
-          if (intersects(this.sp, this.robot2Sp)) {
+          let discTarget = -1;
+          if (G.gBattle4 === 1) {
+            for (const cand of [10, 20, 30, 40]) {
+              if (cand === this.robotSp) continue;
+              if (intersects(this.sp, cand)) { discTarget = cand; break; }
+            }
+          } else if (intersects(this.sp, this.robot2Sp)) {
+            discTarget = this.robot2Sp;
+          }
+          if (discTarget >= 0) {
             playsound('hit_33', 255);
-            sendSprite(this.robot2Sp, 'damage', dot(G.gPartDescription, 'v26', 'skada'), sym('splitter'));
+            sendSprite(discTarget, 'damage', dot(G.gPartDescription, 'v26', 'skada'), sym('splitter'));
             this.pstartTime = the.milliSeconds;
             this.DoSpark();
-            sp(this.robot2Sp, 'pRobot').addChild(m, sym('preserveWorld'));
+            sp(discTarget, 'pRobot').addChild(m, sym('preserveWorld'));
             const c = m.clone('stuckdisc' + this.suffix + this.sp) as Model;
             c.rotate(random(20), 0, random(20));
             c.translate(0, random(40), 0);

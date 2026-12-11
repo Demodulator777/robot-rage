@@ -65,7 +65,9 @@ export function battleClaim() {
     const info = new LPropList();
     info.addProp('action', 'claimbattlewin');
     info.addProp('sessionid', dot(G.gLobby, 'session'));
-    info.addProp('robotid', dot(G.gGameGlobals, 'userID'));
+    const rid = Number(dot(G.gGameGlobals, 'userID')) || Number(dot(G.gUserData, 'robotid')) || 0;
+    info.addProp('robotid', rid);
+    info.addProp('robotname', dot(G.gUserData, 'robotname'));
     postNetText(url, info);
   } catch {
     // No session (offline play): the battle still runs, it just pays nothing.

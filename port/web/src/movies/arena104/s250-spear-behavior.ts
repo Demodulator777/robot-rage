@@ -60,12 +60,19 @@ export class SpearBehavior {
         this.pCounter = num(this.pCounter) + 1;
         m.translate(0, 0, 200);
         sprite(this.sp).loc = VectorToPoint(div(m.worldPosition, 5.0) as LVector);
-        if (intersects(this.sp, this.robot2Sp)) {
+        let spearTarget = this.robot2Sp;
+        if (G.gBattle4 === 1) {
+          for (const cand of [10, 20, 30, 40]) {
+            if (cand === this.robotSprite) continue;
+            if (intersects(this.sp, cand)) { spearTarget = cand; break; }
+          }
+        }
+        if (intersects(this.sp, spearTarget)) {
           playsound('hit_33', 255);
-          sendSprite(this.robot2Sp, 'damage', dot(G.gPartDescription, 'v24', 'skada'), sym('splitter'));
+          sendSprite(spearTarget, 'damage', dot(G.gPartDescription, 'v24', 'skada'), sym('splitter'));
           this.pstartTime = the.milliSeconds;
-          sp(this.robot2Sp, 'pRobot').addChild(m, sym('preserveWorld'));
-          this.moveit(this.robot2Sp);
+          sp(spearTarget, 'pRobot').addChild(m, sym('preserveWorld'));
+          this.moveit(spearTarget);
           m.shader = world().model('spearC' + this.suffix)?.shader ?? world().model('spearC2')?.shader ?? m.shader;
           this.state = sym('Remove');
         }
