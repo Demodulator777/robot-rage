@@ -355,27 +355,107 @@ function lingoSid(text: string): string | null {
 export async function ensureMapSession(): Promise<string | null> {
   let sid = mapSession();
   if (sid) return sid;
-  const username = window.prompt('Map platform username (email):');
-  if (!username) return null;
-  const password = window.prompt('Password:');
-  if (!password) return null;
-  let text = await mainAsp({ action: 'loginmember', membername: username.trim(), password });
-  let err = lingoErr(text);
-  if (err !== 0) {
-    text = await mainAsp({ action: 'createmember', membername: username.trim(), password });
-    err = lingoErr(text);
-    if (err !== 0) {
-      window.alert('Could not log in or create the account.');
-      return null;
+
+  return new Promise<string | null>((resolve) => {
+    const modal = document.createElement('div');
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:1000;';
+    const box = document.createElement('div');
+    box.style.cssText = 'background:#14171b;border:1px solid #262c34;border-radius:8px;padding:16px;min-width:300px;max-width:90vw;';
+    const title = document.createElement('h3');
+    title.textContent = 'Log in or create an account';
+    title.style.margin = '0 0 12px';
+    box.append(title);
+
+    const status = document.createElement('p');
+    status.style.cssText = 'color:#ff6b6b;font-size:12px;min-height:16px;margin:0 0 8px;';
+    box.append(status);
+
+    const emailInput = document.createElement('input');
+    emailInput.type = 'email';
+    emailInput.placeholder = 'Email';
+    emailInput.style.cssText = 'width:100%;margin-bottom:8px;padding:6px;box-sizing:border-box;';
+    box.append(emailInput);
+
+    const pwWrap = document.createElement('div');
+    pwWrap.style.cssText = 'position:relative;margin-bottom:12px;';
+    const pwInput = document.createElement('input');
+    pwInput.type = 'password';
+    pwInput.placeholder = 'Password';
+    pwInput.style.cssText = 'width:100%;padding:6px 32px 6px 6px;box-sizing:border-box;';
+    const eyeBtn = document.createElement('button');
+    eyeBtn.type = 'button';
+    eyeBtn.textContent = '\u{1F441}';
+    eyeBtn.title = 'Show password';
+    eyeBtn.style.cssText = 'position:absolute;right:4px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;font-size:14px;padding:0 4px;';
+    eyeBtn.addEventListener('click', () => {
+      if (pwInput.type === 'password') { pwInput.type = 'text'; eyeBtn.textContent = '\u{1F648}'; }
+      else { pwInput.type = 'password'; eyeBtn.textContent = '\u{1F441}'; }
+    });
+    pwWrap.append(pwInput, eyeBtn);
+    box.append(pwWrap);
+
+    const btnRow = document.createElement('div');
+    btnRow.className = 'row';
+    const submitBtn = document.createElement('button');
+    submitBtn.textContent = 'Continue';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.textContent = 'Cancel';
+    btnRow.append(submitBtn, cancelBtn);
+    box.append(btnRow);
+
+    modal.append(box);
+    document.body.append(modal);
+
+    function close(result: string | null) {
+      modal.remove();
+      resolve(result);
     }
-  }
-  sid = lingoSid(text);
-  if (!sid) {
-    window.alert('No session returned.');
-    return null;
-  }
-  setMapSession(sid);
-  return sid;
+
+    cancelBtn.addEventListener('click', () => close(null));
+    modal.addEventListener('click', (e) => { if (e.target === modal) close(null); });
+
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Enter') submitBtn.click(); };
+    emailInput.addEventListener('keydown', onKey);
+    pwInput.addEventListener('keydown', onKey);
+
+    submitBtn.addEventListener('click', async () => {
+      const username = emailInput.value.trim();
+      const password = pwInput.value;
+      if (!username || !password) { status.style.color = '#ff6b6b'; status.textContent = 'Enter email and password.'; return; }
+      submitBtn.disabled = true;
+      status.style.color = '#7c8794';
+      status.textContent = 'Signing in...';
+      try {
+        let text = await mainAsp({ action: 'loginmember', membername: username, password });
+        let err = lingoErr(text);
+        if (err !== 0) {
+          text = await mainAsp({ action: 'createmember', membername: username, password });
+          err = lingoErr(text);
+        }
+        if (err !== 0) {
+          status.style.color = '#ff6b6b';
+          status.textContent = 'Could not log in or create the account.';
+          submitBtn.disabled = false;
+          return;
+        }
+        const newSid = lingoSid(text);
+        if (!newSid) {
+          status.style.color = '#ff6b6b';
+          status.textContent = 'No session returned.';
+          submitBtn.disabled = false;
+          return;
+        }
+        setMapSession(newSid);
+        close(newSid);
+      } catch {
+        status.style.color = '#ff6b6b';
+        status.textContent = 'Network error.';
+        submitBtn.disabled = false;
+      }
+    });
+
+    emailInput.focus();
+  });
 }
 
 /** Load maps from the server into the cache. */
