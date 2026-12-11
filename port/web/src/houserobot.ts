@@ -1112,8 +1112,8 @@ function step(bot: HouseBot) {
   // Blocked by a wall or a barrier while driving: back off and turn for a moment.
   if (now - bot.lastProbeAt > 700) {
     const moved = Math.hypot(rh - bot.probeH, rv - bot.probeV);
-    if (bot.probeDriving && driving && keys[2] === '1' && moved < 8) {
-      bot.detourUntil = now + 1400;
+    if (bot.probeDriving && driving && keys[2] === '1' && moved < 12) {
+      bot.detourUntil = now + 1800;
       bot.detourSide = -bot.detourSide;
     }
     bot.lastProbeAt = now;
