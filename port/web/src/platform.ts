@@ -149,7 +149,14 @@ async function render() {
       window.location.href = `index?editor&clean&map=${encodeURIComponent(forked.name)}`;
     });
 
-    row.append(starBtn, forkBtn);
+    const testBtn = document.createElement('button');
+    testBtn.textContent = 'Test';
+    testBtn.title = 'Play this map in the arena';
+    testBtn.addEventListener('click', () => {
+      window.location.href = `index?map=${encodeURIComponent(m.name)}&parts=r1,h2,ma1,b1,v6&pos=f`;
+    });
+
+    row.append(starBtn, forkBtn, testBtn);
 
 
     card.append(titleRow, meta, row);
