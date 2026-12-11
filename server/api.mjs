@@ -448,6 +448,16 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
       return { err: 0, robotid: robot.robotid, amount: value };
     },
 
+    // Claim 50 credits for winning a 4-way battle. Queued like other prizes.
+    claimbattlewin(p, member) {
+      const own = ownRobot(p, member);
+      if (!own) return { err: -1 };
+      const value = queueCredit(own, 50, "4-way battle win");
+      store.save();
+      log(`economy: ${own.robotname} claimed 4-way battle win, ${value} credits queued`);
+      return { err: 0, amount: value };
+    },
+
     // Claim a one-time 10,000 free credits for the selected robot. Queued like other
     // grants: paid into the robot's money when it is next loaded or saved.
     claimfreecredits(p, member) {
