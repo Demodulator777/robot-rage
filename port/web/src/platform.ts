@@ -146,18 +146,11 @@ async function render() {
       if (!newName || !newName.trim()) return;
       const forked = { ...src, name: newName.trim() };
       saveMap(forked);
-      alert(`Forked as "${forked.name}". Open it in the editor to edit.`);
+      window.location.href = `index?editor&clean&map=${encodeURIComponent(forked.name)}`;
     });
 
     row.append(starBtn, forkBtn);
 
-    if (m.canEdit) {
-      const editLink = document.createElement('a');
-      editLink.href = `index?editor&clean&map=${encodeURIComponent(m.name)}`;
-      editLink.textContent = 'Open in editor';
-      editLink.style.color = '#6f8aa6';
-      row.append(editLink);
-    }
 
     card.append(titleRow, meta, row);
     mapsEl.append(card);
