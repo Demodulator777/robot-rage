@@ -8,7 +8,7 @@ import { vector, type Model } from '../../director/s3d';
 import { lingoString, num, sym, type LValue } from '../../lingo';
 import { playsound } from '../robotwars/s030-soundscript';
 import { rocket_decrypt, rocket_encrypt } from '../robotwars/s072-rocket-encrypt';
-import { world } from './weapon-util';
+import { robotSuffix, world } from './weapon-util';
 
 // global gPartDescription, world, gPlayerNumber
 
@@ -37,20 +37,9 @@ export class VapenV26 {
     } else {
       member('oweapon' + this.weaponNumber + ' num').text = lingoString(tamleft);
     }
-    if (rsp === 10) {
-      this.robot2Sp = 20;
-      this.suffix = '1';
-    } else {
-      this.robot2Sp = 10;
-      this.suffix = '2';
-    }
-    if (G.gPlayerNumber === 2) {
-      if (rsp === 10) {
-        this.suffix = '2';
-      } else {
-        this.suffix = '1';
-      }
-    }
+    this.robot2Sp = rsp === 10 ? 20 : 10;
+    // The 3D group's name ends in the model suffix (robot1..robot4).
+    this.suffix = robotSuffix(rsp);
     const disc = world().model('spinndisc' + this.suffix);
     const child = (i: number) => disc.child(i) as Model;
     child(1).shader.texture!.renderFormat = sym('rgba8888');

@@ -8,7 +8,7 @@ import { type Model, type ModelResource } from '../../director/s3d';
 import { LList, lingoString, num, rgb, sym, vector, type LSymbol, type LValue, type LVector } from '../../lingo';
 import { playsound } from '../robotwars/s030-soundscript';
 import { monteringsplats } from '../robotwars/s006-3d-scripts';
-import { eq, sp, world } from './weapon-util';
+import { eq, robotSuffix, sp, world } from './weapon-util';
 
 // global gPartDescription, world, gRobot1, gRobot2, gLastHitTime
 
@@ -106,10 +106,7 @@ export class VapenV10 {
     sprite(this.sp).rotation = angle + 90;
     switch (this.state) {
       case sym('init'): {
-        let suffix = '1';
-        if (this.robotNumber === 2) {
-          suffix = '2';
-        }
+        const suffix = robotSuffix(this.robotSp);
         this.m = world().model(lingoString((dot(G.gPartDescription, 'v10', 'model') as LList).getAt(1)) + suffix);
         if (eq(monteringsplats(sp(this.robotSp, 'robotRD'), sym('v10')), sym('f'))) {
           sprite(this.sp).member = member('v11 f', 1);

@@ -82,8 +82,11 @@ export class IrcLoginFramescript extends Behavior {
     this.ClearMessage();
     if (this.pLost) this.showmessage(LOST);
     this.showmessage('Entry successful.');
-    const onlineCount = (Number(G.gOnline) || 0) + LOBBY_BOTS.filter((b) => !b.inMatch).length;
-    if (onlineCount > 0) this.showmessage('Robots in lobby and battle: ' + lingoString(onlineCount));
+    // Real players from the IRC server's online count, and the local AI robots.
+    const realCount = Number(G.gOnline) || 0;
+    const botCount = LOBBY_BOTS.filter((b) => !b.inMatch).length;
+    this.showmessage('Real players: ' + lingoString(realCount));
+    this.showmessage('AI players: ' + lingoString(botCount));
     (G.gUserData as LPropList).setaProp(sym('online'), sym('online'));
     this.pstartTime = the.milliSeconds;
     this.pState = sym('Welcome');

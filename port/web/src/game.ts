@@ -8,6 +8,7 @@ import { onTouchMode, placeBesideStage } from './mobile';
 import './movies';
 import { installSettings } from './settings-panel';
 import { installPaintshopUpload } from './paintshop-upload';
+import { installBattle4Button } from './lobby-battle';
 
 const query = new URLSearchParams(location.search);
 await loadSystemFonts('/assets');
@@ -15,6 +16,7 @@ const player = boot(document.getElementById('stage') as HTMLDivElement, '/assets
 if (query.get('reporterrors') !== '0') reportErrors(player);
 installSettings(player);
 installPaintshopUpload();
+installBattle4Button(player);
 onTouchMode(() =>
   placeBesideStage(() => {
     const a = player.toPage(0, 0);

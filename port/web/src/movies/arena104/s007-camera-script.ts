@@ -10,11 +10,19 @@ import { PI, add, duplicate, point, rgb, sym, type LSymbol, type LValue } from '
 import { playsound } from '../robotwars/s030-soundscript';
 import { SpringDamp } from '../robotwars/s006-3d-scripts';
 import { theOVerlay } from './s006-arena-3d';
+import { battleAlive, battleWatchSprite } from '../../battle4';
 import { eq, member3dOf, n, sp, world } from './util';
 
 // global world, gRobot1, gRobot2, gPlayerNumber, gGamePlace, pLastcam, pNowCam
 
 const s = (name: string) => sym(name);
+
+/** Spectator orbit: where it looks on the robot, and how far it may zoom. */
+const LOOK_HEIGHT = 250;
+const SPEC_MIN_DIST = 300;
+const SPEC_MAX_DIST = 4000;
+const SPEC_MIN_PITCH = 0.05;
+const SPEC_MAX_PITCH = 1.4;
 
 export class CameraScript {
   camera: Camera3D;
@@ -31,6 +39,16 @@ export class CameraScript {
   pHigh: number;
   pmove: number;
   pready: number;
+  // Spectator camera: when the player is out, the camera orbits and zooms freely
+  // (like the map builder's 3D preview) instead of following one robot.
+  spectating = false;
+  specYaw = 0;
+  specPitch = 0.45;
+  specDist = 900;
+  specDragging = false;
+  specLastX = 0;
+  specLastY = 0;
+  specStage: HTMLElement | null = null;
 
   constructor() {
     this.camera = world().camera(1);
@@ -46,8 +64,8 @@ export class CameraScript {
     this.camdist = 500;
     this.camheight = 200;
     this.pointheight = 400;
-    const alpha = ((180 + n(sp(n(G.gPlayerNumber) * 10, 'angle'))) * PI) / 180;
-    this.trgPos = add((G.gRobot1 as Group3D).worldPosition, vector(this.camdist * Math.cos(alpha), this.z + this.camheight, this.camdist * Math.sin(alpha))) as Vector;
+    const alpha = ((180 + n(sp(this.watchSprite(), 'angle'))) * PI) / 180;
+    this.trgPos = add(this.watchGroup().worldPosition, vector(this.camdist * Math.cos(alpha), this.z + this.camheight, this.camdist * Math.sin(alpha))) as Vector;
     if (this.trgPos.y < this.z) {
       this.trgPos.y = this.z;
     }
@@ -56,7 +74,7 @@ export class CameraScript {
     } else {
       this.camgrp.worldPosition = SpringDamp(this.camgrp.worldPosition, this.trgPos, this.prevTrgPos, 1.0, 0.15, 0.15, 1.1);
     }
-    this.camgrp.pointAt(add((G.gRobot1 as Group3D).worldPosition, vector(0, this.pointheight, 0)) as Vector, vector(0, 1, 0));
+    this.camgrp.pointAt(add(this.watchGroup().worldPosition, vector(0, this.pointheight, 0)) as Vector, vector(0, 1, 0));
     this.prevTrgPos = duplicate(this.trgPos);
     this.state = s('follow');
     this.pHigh = 60;
@@ -152,7 +170,7 @@ export class CameraScript {
       this.state = s('top');
       this.camera.overlay(theOVerlay('spycam')!).blend = 100;
       world().group('camgrp').parent = world().group('world');
-      world().group('camgrp').transform.position = (G.gRobot1 as Group3D).worldPosition;
+      world().group('camgrp').transform.position = this.watchGroup().worldPosition;
       world().group('camgrp').transform.rotation = vector(-90, 0, 0);
       world().group('camgrp').transform.scale = vector(1, 1, 1);
     } else if (eq(nv, 'b')) {
@@ -162,7 +180,7 @@ export class CameraScript {
       this.state = s('back');
       this.camera.transform.rotation = vector(0, 180, 0);
       this.camera.overlay(theOVerlay('back')!).blend = 100;
-      world().group('camgrp').parent = G.gRobot1;
+      world().group('camgrp').parent = this.watchGroup();
       world().group('camgrp').transform.position = vector(0, 150, 0);
       world().group('camgrp').transform.rotation = vector(0, 180, 0);
       world().group('camgrp').transform.scale = vector(1, 1, 1);
@@ -190,10 +208,20 @@ export class CameraScript {
     }
   }
 
-  /** Follow the player's robot: the camera group springs towards a point behind it and looks at it. */
+  /** The sprite and 3D group the camera follows: the player, or a robot still fighting once the player is out. */
+  private watchSprite(): number {
+    return G.gBattle4 === 1 && G.gBattleSpectate === 1 ? battleWatchSprite() : n(G.gPlayerNumber) * 10;
+  }
+
+  private watchGroup(): Group3D {
+    const sp = this.watchSprite();
+    return (sp === 20 ? G.gRobot2 : sp === 30 ? G.gRobot3 : sp === 40 ? G.gRobot4 : G.gRobot1) as Group3D;
+  }
+
+  /** Follow that robot: the camera group springs towards a point behind it and looks at it. */
   private follow() {
-    const alpha = ((180 + n(sp(n(G.gPlayerNumber) * 10, 'angle'))) * PI) / 180;
-    this.trgPos = add((G.gRobot1 as Group3D).worldPosition, vector(this.camdist * Math.cos(alpha), this.z + this.camheight, this.camdist * Math.sin(alpha))) as Vector;
+    const alpha = ((180 + n(sp(this.watchSprite(), 'angle'))) * PI) / 180;
+    this.trgPos = add(this.watchGroup().worldPosition, vector(this.camdist * Math.cos(alpha), this.z + this.camheight, this.camdist * Math.sin(alpha))) as Vector;
     if (this.trgPos.y < this.z) {
       this.trgPos.y = this.z;
     }
@@ -202,11 +230,121 @@ export class CameraScript {
     } else {
       this.camgrp.worldPosition = SpringDamp(this.camgrp.worldPosition, this.trgPos, this.prevTrgPos, 1.0, 0.15, 0.15, 1.1);
     }
-    this.camgrp.pointAt(add((G.gRobot1 as Group3D).worldPosition, vector(0, this.pointheight, 0)) as Vector, vector(0, 1, 0));
+    this.camgrp.pointAt(add(this.watchGroup().worldPosition, vector(0, this.pointheight, 0)) as Vector, vector(0, 1, 0));
     this.prevTrgPos = duplicate(this.trgPos);
   }
 
+  // -------------------------------------------------------------- spectator camera
+
+  /** Take the camera off the spring and let the viewer orbit it. */
+  private startSpectate() {
+    this.spectating = true;
+    this.state = s('spectate');
+    this.camgrp.parent = world().group('world');
+    this.camgrp.transform.scale = vector(1, 1, 1);
+    this.camgrp.transform.rotation = vector(0, 0, 0);
+    // Start from where the spring left it, so the picture does not jump.
+    const target = add(this.watchGroup().worldPosition, vector(0, LOOK_HEIGHT, 0)) as Vector;
+    const p = this.camgrp.worldPosition;
+    const dx = p.x - target.x;
+    const dy = p.y - target.y;
+    const dz = p.z - target.z;
+    const d = Math.hypot(dx, dy, dz);
+    if (d > 1) {
+      this.specDist = Math.max(SPEC_MIN_DIST, Math.min(2500, d));
+      this.specPitch = Math.max(0.2, Math.min(1.0, Math.asin(dy / d)));
+      this.specYaw = Math.atan2(dz, dx);
+    }
+    this.bindSpectateInput();
+  }
+
+  private stopSpectate() {
+    this.spectating = false;
+    this.specDragging = false;
+    this.state = s('follow');
+    this.prevTrgPos = undefined;
+  }
+
+  /** Orbit around the watched robot and zoom; C switches to the next living robot. */
+  private spectateStep() {
+    const target = add(this.watchGroup().worldPosition, vector(0, LOOK_HEIGHT, 0)) as Vector;
+    const cp = Math.cos(this.specPitch);
+    const offset = vector(Math.cos(this.specYaw) * cp * this.specDist, Math.sin(this.specPitch) * this.specDist, Math.sin(this.specYaw) * cp * this.specDist);
+    this.camgrp.worldPosition = add(target, offset) as Vector;
+    this.camgrp.pointAt(target, vector(0, 1, 0));
+  }
+
+  private cycleSpectate() {
+    const alive = battleAlive().filter((n) => n !== 10);
+    if (alive.length < 2) return;
+    const i = alive.indexOf(Number(G.gSpectateTarget));
+    G.gSpectateTarget = alive[(i + 1) % alive.length];
+  }
+
+  private specDown = (e: PointerEvent) => {
+    if (!this.spectating || e.button !== 0) return;
+    this.specDragging = true;
+    this.specLastX = e.clientX;
+    this.specLastY = e.clientY;
+  };
+
+  private specMove = (e: PointerEvent) => {
+    if (!this.spectating || !this.specDragging) return;
+    const dx = e.clientX - this.specLastX;
+    const dy = e.clientY - this.specLastY;
+    this.specLastX = e.clientX;
+    this.specLastY = e.clientY;
+    this.specYaw -= dx * 0.008;
+    this.specPitch = Math.max(SPEC_MIN_PITCH, Math.min(SPEC_MAX_PITCH, this.specPitch + dy * 0.005));
+  };
+
+  private specUp = () => {
+    this.specDragging = false;
+  };
+
+  private specWheel = (e: WheelEvent) => {
+    if (!this.spectating) return;
+    e.preventDefault();
+    this.specDist = Math.max(SPEC_MIN_DIST, Math.min(SPEC_MAX_DIST, this.specDist * Math.exp(e.deltaY * 0.001)));
+  };
+
+  private specKey = (e: KeyboardEvent) => {
+    if (!this.spectating || e.repeat) return;
+    if (e.key.toLowerCase() === 'c') this.cycleSpectate();
+  };
+
+  private bindSpectateInput() {
+    if (this.specStage || typeof document === 'undefined') return;
+    const stage = document.getElementById('stage');
+    if (!stage) return;
+    this.specStage = stage;
+    stage.addEventListener('pointerdown', this.specDown);
+    window.addEventListener('pointermove', this.specMove);
+    window.addEventListener('pointerup', this.specUp);
+    window.addEventListener('keydown', this.specKey);
+    stage.addEventListener('wheel', this.specWheel, { passive: false });
+  }
+
+  endSprite() {
+    if (this.specStage) {
+      this.specStage.removeEventListener('pointerdown', this.specDown);
+      window.removeEventListener('pointermove', this.specMove);
+      window.removeEventListener('pointerup', this.specUp);
+      window.removeEventListener('keydown', this.specKey);
+      this.specStage.removeEventListener('wheel', this.specWheel);
+      this.specStage = null;
+    }
+  }
+
   stepFrame() {
+    // Once the player is out, the camera is the spectator's: orbit, zoom and
+    // switch robots instead of following the player's own robot.
+    if (G.gBattle4 === 1 && G.gBattleSpectate === 1) {
+      if (!this.spectating) this.startSpectate();
+      this.spectateStep();
+      return;
+    }
+    if (this.spectating) this.stopSpectate();
     // The #init case of the first `case` repeats #follow's code, for a state the
     // camera only has inside new().
     if (this.state === s('init')) {
@@ -217,7 +355,7 @@ export class CameraScript {
     } else if (this.state === s('top')) {
       // A position held in a variable is a copy in Adobe's player; the port's is bound, and
       // writing to it put the robot itself in the sky (docs/port-issues.md #95).
-      this.trgPos = duplicate((G.gRobot1 as Group3D).worldPosition);
+      this.trgPos = duplicate(this.watchGroup().worldPosition);
       this.trgPos.y = 10000;
       let tSound: number;
       if (keyPressed('n')) {

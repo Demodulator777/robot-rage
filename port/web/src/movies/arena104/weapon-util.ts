@@ -25,6 +25,16 @@ export function setSp(n: number, name: string, v: unknown) {
 /** global world */
 export const world = (): Shockwave3dMember => G.world;
 
+/**
+ * The model suffix (1..4) of the robot on this sprite channel, from its 3D group's
+ * name. A 4-way battle builds robot3/robot4, and the weapons must reach their copies.
+ */
+export function robotSuffix(robotSp: number): string {
+  const group = robotSp === 10 ? G.gRobot1 : robotSp === 20 ? G.gRobot2 : robotSp === 30 ? G.gRobot3 : robotSp === 40 ? G.gRobot4 : undefined;
+  const name = String((group as { name?: string } | undefined)?.name ?? '').replace(/^robot/, '');
+  return name || (robotSp === 10 ? '1' : '2');
+}
+
 /** `PI / 180`, written out where the originals write `angle * PI / 180`. */
 export const DEG = Math.PI / 180;
 

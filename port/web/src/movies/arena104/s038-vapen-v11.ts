@@ -7,7 +7,7 @@ import { type Model, type ModelResource } from '../../director/s3d';
 import { LList, lingoString, num, rgb, sym, vector, type LSymbol, type LValue, type LVector } from '../../lingo';
 import { playsound } from '../robotwars/s030-soundscript';
 import { monteringsplats } from '../robotwars/s006-3d-scripts';
-import { eq, sp, world } from './weapon-util';
+import { eq, robotSuffix, sp, world } from './weapon-util';
 
 // global gPartDescription, world, gRobot1, gRobot2, gLastHitTime
 
@@ -38,13 +38,8 @@ export class VapenV11 {
       default:
         this.robot2Sp = 10;
     }
-    this.suffix = '1';
-    if (this.robotSp === 30) {
-      // The custom map's second house robot is robot 2's data on a robot3 group.
-      this.suffix = '3';
-    } else if (rn === 2) {
-      this.suffix = '2';
-    }
+    // The 3D group's name ends in the model suffix (robot1..robot4).
+    this.suffix = robotSuffix(this.robotSp);
     sprite(this.sp).ink = 8;
     this.weaponNumber = n;
     this.middlepoint = vector(5.56, -44.72, -5.0);

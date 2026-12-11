@@ -109,37 +109,37 @@ export const LOBBY_BOTS: readonly LobbyBot[] = [
     score: 0, wins: 8, losses: 12, draws: 0,
   }),
   makeBot(-102, 'axe', 'Axe Bot', 'A medium chassis with a power axe on the front.', {
-    ram: 'r2', hjul: 'h3', motor: 'ma2', batteri: 'b2', vapen: ['v8'], wpnPos: ['f'], pansar: 90,
+    ram: 'r2', hjul: 'h3', motor: 'ma2', batteri: 'b2', vapen: ['v8', 'v24'], wpnPos: ['f', 'b'], pansar: 90,
     score: 120, wins: 21, losses: 19, draws: 1,
   }),
   makeBot(-103, 'warrior', 'Warrior Bot', 'A well-rounded arena build: flame thrower, saw and plow.', {
-    ram: 'r3', torn: ['t2'], hjul: 'h4', motor: 'mb2', batteri: 'b3', vapen: ['v2', 'v11', 'v6'], wpnPos: ['f', 't', 'b'], pansar: 120,
+    ram: 'r3', torn: ['t2'], hjul: 'h4', motor: 'mb2', batteri: 'b3', vapen: ['v24', 'v11', 'v6'], wpnPos: ['f', 't', 'b'], pansar: 120,
     score: 480, wins: 54, losses: 31, draws: 3,
   }),
   makeBot(-104, 'doom', 'Doom Bot', 'The strong build: a heavy chassis, a tower and three top weapons.', {
-    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'ma3', batteri: 'b3', vapen: ['v9', 'v4', 'v17'], wpnPos: ['f', 't', 'b'], pansar: 160,
+    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'ma3', batteri: 'b3', vapen: ['v26', 'v9', 'v17'], wpnPos: ['f', 't', 'b'], pansar: 160,
     score: 1650, wins: 132, losses: 44, draws: 7,
   }),
   // Five fresh accounts: each starts from nothing and climbs the ladder with its own
   // build and play style, challenging real players rather than each other.
   makeBot(-105, 'raven', 'Raven', 'A light, fast striker that hits first and keeps moving.', {
-    ram: 'r1', hjul: 'h3', motor: 'ma2', batteri: 'b2', vapen: ['v7', 'v10'], wpnPos: ['f', 'b'], pansar: 60,
+    ram: 'r1', hjul: 'h3', motor: 'ma2', batteri: 'b2', vapen: ['v24', 'v10'], wpnPos: ['f', 'b'], pansar: 60,
     score: 0, wins: 0, losses: 0, draws: 0,
   }),
   makeBot(-106, 'titan', 'Titan', 'A slow heavy tank that soaks damage and grinds opponents down.', {
-    ram: 'r3', torn: ['t2'], hjul: 'h5', motor: 'mb3', batteri: 'b3', vapen: ['v4', 'v9'], wpnPos: ['f', 't'], pansar: 200,
+    ram: 'r3', torn: ['t2'], hjul: 'h5', motor: 'mb3', batteri: 'b3', vapen: ['v24', 'v26'], wpnPos: ['f', 'b'], pansar: 200,
     score: 0, wins: 0, losses: 0, draws: 0,
   }),
   makeBot(-107, 'viper', 'Viper', 'An agile skirmisher that circles and picks at weak points.', {
-    ram: 'r2', hjul: 'h4', motor: 'ma3', batteri: 'b2', vapen: ['v6', 'v15', 'v11'], wpnPos: ['f', 'f', 'b'], pansar: 110,
+    ram: 'r2', hjul: 'h4', motor: 'ma3', batteri: 'b2', vapen: ['v26', 'v15', 'v11'], wpnPos: ['f', 'f', 'b'], pansar: 110,
     score: 0, wins: 0, losses: 0, draws: 0,
   }),
   makeBot(-108, 'phantom', 'Phantom', 'A towered sniper that keeps its distance and fires from range.', {
-    ram: 'r2', torn: ['t1'], hjul: 'h2', motor: 'ma1', batteri: 'b1', vapen: ['v2', 'v13'], wpnPos: ['f', 'b'], pansar: 95,
+    ram: 'r2', torn: ['t1'], hjul: 'h2', motor: 'ma1', batteri: 'b1', vapen: ['v24', 'v13'], wpnPos: ['f', 'b'], pansar: 95,
     score: 0, wins: 0, losses: 0, draws: 0,
   }),
     makeBot(-109, 'colossus', 'Colossus', 'A balanced brawler with a tower weapon and a plow.', {
-    ram: 'r3', torn: ['t3'], hjul: 'h4', motor: 'mb2', batteri: 'b3', vapen: ['v1', 'v17', 'v6'], wpnPos: ['f', 't', 'b'], pansar: 175,
+    ram: 'r3', torn: ['t3'], hjul: 'h4', motor: 'mb2', batteri: 'b3', vapen: ['v24', 'v17', 'v6'], wpnPos: ['f', 't', 'b'], pansar: 175,
     score: 0, wins: 0, losses: 0, draws: 0,
   }),
   // Human-like players: start as fresh robots (0 points, 50 credits, minimal parts)
@@ -357,7 +357,16 @@ export function beginLobbyBotMatch(data: LValue): LobbyBot | undefined {
 export function endLobbyBotMatch() {
   const key = (G as any).gBotKey;
   const bot = LOBBY_BOTS.find((b) => b.key === key);
-    if (bot) bot.inMatch = false;
+  if (bot) bot.inMatch = false;
+  // A 4-way battle takes three bots out of the lobby: put them all back.
+  const battleBots = (G as any).gBattleBots;
+  if (Array.isArray(battleBots)) {
+    for (const card of battleBots as LPropList[]) {
+      const extra = lobbyBotFromOpponent(card);
+      if (extra) extra.inMatch = false;
+    }
+  }
+  (G as any).gBattleBots = undefined;
   (G as any).gHumanBot = 0;
   try { (G as any).gRoom.pRefreshTime = the.milliSeconds - 1; } catch { /* ignore */ }
   G.gBotMatch = 0;

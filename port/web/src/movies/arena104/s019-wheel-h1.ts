@@ -19,10 +19,8 @@ export class WheelH1 {
     this.robot = robot0;
     this.modelList = [];
     this.rsp = rsp0;
-    let suffix = '1';
-    if (rn === 2) {
-      suffix = '2';
-    }
+    // The 3D group's name ends in the model suffix (robot1..robot4).
+    const suffix = String(robot0.name ?? '').replace(/^robot/, '') || (rn === 2 ? '2' : '1');
     for (const mname of L) {
       const tmodel = world().model(String(mname) + suffix);
       if (tmodel !== undefined) {

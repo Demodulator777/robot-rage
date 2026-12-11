@@ -8,7 +8,7 @@ import { div, lingoString, num, sym, type LSymbol, type LValue } from '../../lin
 import { playsound } from '../robotwars/s030-soundscript';
 import { rocket_decrypt, rocket_encrypt } from '../robotwars/s072-rocket-encrypt';
 import { monteringsplats } from '../robotwars/s006-3d-scripts';
-import { eq, sp, world } from './weapon-util';
+import { eq, robotSuffix, sp, world } from './weapon-util';
 
 // global gPartDescription, world, gGamePlace, muInstance, gOpponent, gUseUDP, gPlayerNumber
 
@@ -48,42 +48,34 @@ export class VapenV24 {
     this.robotSp = rsp;
     this.weaponNumber = n;
     sprite(this.sp).ink = 8;
-    if (rsp === 10) {
-      this.robot2Sp = 20;
-      this.suffix = '1';
-    } else {
-      this.robot2Sp = 10;
-      this.suffix = '2';
-    }
-    if (G.gPlayerNumber === 2) {
-      if (rsp === 10) {
-        this.suffix = '2';
-      } else {
-        this.suffix = '1';
-      }
-    }
+    this.robot2Sp = rsp === 10 ? 20 : 10;
+    // The 3D group's name ends in the model suffix (robot1..robot4).
+    this.suffix = robotSuffix(rsp);
     this.gLastHitTime = 0;
     this.state = sym('init');
     const gun = world().model('speargun' + this.suffix);
+    if (!gun) {
+      this.state = sym('idle');
+      return;
+    }
     if (world().model('spearC1') === undefined) {
       gun.child(1).cloneDeep('spear1');
       gun.child(1).cloneDeep('spear2');
       gun.child(1).cloneDeep('spearC1');
       gun.child(1).cloneDeep('spearC2');
-      (gun.child(1) as Model).shader = world().model('spearC' + this.suffix).shader;
-      (gun.child(2) as Model).shader = world().model('spearC' + this.suffix).shader;
-      (gun.child(3) as Model).shader = world().model('spearC' + this.suffix).shader;
-      (gun.child(4) as Model).shader = world().model('spearC' + this.suffix).shader;
-      (gun.child(5) as Model).shader = world().model('spearC' + this.suffix).shader;
+      // The copy for this robot may not exist (robot3/robot4 paint): keep the
+      // gun's own shader then, instead of reading an undefined model.
+      const spearShader = world().model('spearC' + this.suffix)?.shader;
+      if (spearShader) {
+        for (let i = 1; i <= 5; i++) (gun.child(i) as Model).shader = spearShader;
+      }
     }
-    world().model('spear1').parent = world().group('world');
-    world().model('spear2').parent = world().group('world');
-    world().model('spearC1').parent = world().group('world');
-    world().model('spearC2').parent = world().group('world');
-    world().model('spear1').worldPosition = vector(0, -10000, 0);
-    world().model('spear2').worldPosition = vector(0, -10000, 0);
-    world().model('spearC1').worldPosition = vector(0, -10000, 0);
-    world().model('spearC2').worldPosition = vector(0, -10000, 0);
+    for (const name of ['spear1', 'spear2', 'spearC1', 'spearC2']) {
+      const m = world().model(name);
+      if (!m) continue;
+      m.parent = world().group('world');
+      m.worldPosition = vector(0, -10000, 0);
+    }
   }
 
   fire(buttondown: LValue) {

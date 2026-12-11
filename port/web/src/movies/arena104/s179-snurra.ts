@@ -8,7 +8,7 @@ import { add } from '../../lingo';
 import { BuildRobots } from '../robotwars/s006-3d-scripts';
 import { BuildWorld } from './s006-arena-3d';
 import { n } from './util';
-import { buildLobbyBot } from '../../houserobot';
+import { buildBattleBots, buildLobbyBot } from '../../houserobot';
 
 // global world
 
@@ -19,7 +19,8 @@ export class Snurra {
 
   beginSprite() {
     BuildRobots();
-    if (G.gBotMatch === 1) buildLobbyBot();
+    if (G.gBattle4 === 1) buildBattleBots();
+    else if (G.gBotMatch === 1) buildLobbyBot();
     put('done building robots');
     BuildWorld();
     put('done building world');

@@ -9,7 +9,7 @@ import { LList, add, lingoString, mul, num, point, rgb, sym, vector, type LPoint
 import { playsound } from '../robotwars/s030-soundscript';
 import { GetAngle, getDist } from '../robotwars/s007-jump-movie';
 import { PointToVector } from './s006-arena-3d';
-import { DEG, sp, world } from './weapon-util';
+import { DEG, robotSuffix, sp, world } from './weapon-util';
 
 // global gPartDescription, world
 
@@ -38,10 +38,7 @@ export class VapenV8 {
       default:
         this.robot2Sp = 10;
     }
-    let suffix = '1';
-    if (rn === 2) {
-      suffix = '2';
-    }
+    const suffix = robotSuffix(rsp);
     sprite(this.sp).ink = 8;
     this.m = world().model(lingoString((dot(G.gPartDescription, 'v8', 'model') as LList).getAt(1)) + suffix);
     this.weaponNumber = n;

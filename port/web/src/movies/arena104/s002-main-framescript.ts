@@ -22,8 +22,9 @@ import { CameraScript } from './s007-camera-script';
 import { UpdateBatteryHeight, UpdatePansarWidth, VectorToPoint, rankatspel, theOVerlay } from './s006-arena-3d';
 import { floorHoleAt, updateSpikeTrap } from '../../custommap';
 import { eq, n, pget, pset, setSp, sp, world } from './util';
-import { clearLobbyBot, updateLobbyBot } from '../../houserobot';
+import { clearLobbyBot, updateBattleBots, updateLobbyBot } from '../../houserobot';
 import { endLobbyBotMatch, updateLobbyBotStats } from '../../lobbybots';
+import { battleCheckEnd, battleReadyToLeave } from '../../battle4';
 
 // global gDelay, gTimeDiff, gBatt, gFrame, gGamePlace, gCamera, gLastReceivedTime,
 // gWatcher, gLobbydata, gUserData, gopponentdata, world, gRobot1, gRobot2, muInstance,
@@ -353,9 +354,12 @@ export class MainFramescript {
   }
 
   checkCollision() {
-    if (intersects(10, 20)) {
-      if (sp(10, 'state') === s('fast') || sp(20, 'state') === s('fast')) {
-        return;
+    // A 4-way battle has three opponents (sprites 20, 30 and 40); a match has one.
+    const opponents = G.gBattle4 === 1 ? [20, 30, 40] : [this.opponentSp];
+    for (const opp of opponents) {
+      if (!intersects(10, opp)) continue;
+      if (sp(10, 'state') === s('fast') || sp(opp, 'state') === s('fast')) {
+        continue;
       }
       const dx10 = sp(10, 'dx');
       const dy10 = sp(10, 'dy');
@@ -364,11 +368,11 @@ export class MainFramescript {
       if (the.milliSeconds > n(G.gLastHitTime) + 400) {
         playsound('regular_krock', 255);
         sendSprite(this.playerSp, s('damage'), 1, s('no'));
-        sendSprite(this.opponentSp, s('damage'), 1, s('no'));
+        sendSprite(opp, s('damage'), 1, s('no'));
         G.gLastHitTime = the.milliSeconds;
       }
-      sendSprite(10, s('hit'), sp(20, 'dx'), sp(20, 'dy'), sp(20, 'angle'), sp(20, 'speed'));
-      sendSprite(20, s('hit'), dx10, dy10, angle10, speed10);
+      sendSprite(10, s('hit'), sp(opp, 'dx'), sp(opp, 'dy'), sp(opp, 'angle'), sp(opp, 'speed'));
+      sendSprite(opp, s('hit'), dx10, dy10, angle10, speed10);
     }
     const playerHole = floorHoleAt(this.playerSp);
     if (intersects(this.playerSp, 6) || playerHole) {
@@ -654,7 +658,18 @@ export class MainFramescript {
       this.pCounter = 1;
     } else if (st === s('idle')) {
       if (G.gCustomMap) updateSpikeTrap();
-      if (botMatch()) updateLobbyBot();
+      if (G.gBattle4 === 1) {
+        // The battle is on: drive the bots and check for the last survivor.
+        G.gBattleStarted = 1;
+        updateBattleBots();
+        battleCheckEnd();
+        if (battleReadyToLeave()) {
+          sendAllSprites(s('stopshoot'));
+          this.state = s('gameover');
+        }
+      } else if (botMatch()) {
+        updateLobbyBot();
+      }
       this.checkKeys();
       this.checkCollision();
       if (!botMatch()) this.CheckPing();

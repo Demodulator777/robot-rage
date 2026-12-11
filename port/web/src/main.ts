@@ -203,7 +203,8 @@ async function main() {
     useMap(customMap);
     G.gCustomMap = customMap.name;
   }
-  await player.start('arena104', match ? 1 : 'backyard');
+  const battle4 = query.has('battle4');
+  await player.start('arena104', match || battle4 ? 1 : 'backyard');
   if (G.gCustomMap) installCustomMap2D();
 
   // Globals that need the movie's members.
@@ -232,6 +233,17 @@ async function main() {
     G.muInstance = await connect(match === 'host', String(prop(ud, 'robotname')));
   } else {
     G.gopponentdata = createRobotSample2();
+  }
+  if (battle4) {
+    // ?battle4: a local 4-way battle with the player and three bots. The bots are
+    // built by Snurra (houserobot.ts) and the arena's match framescript runs it.
+    G.gBattle4 = 1;
+    G.gBattleOut = new Set<number>();
+    G.gBotMatch = 1;
+    G.gPlayerNumber = 1;
+    G.gPlayer = prop(ud, 'robotname');
+    G.gOpponent = 'Bots';
+    G.gLobbydata = propList(sym('rankgame'), 0);
   }
   // The mrdoktor behavior's copy of the robot data (makedoktor).
   G.gDoktor = rocket_encrypt(G.gUserData);

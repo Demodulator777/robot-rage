@@ -8,7 +8,7 @@ import { div, num, point, sym, type LSymbol, type LValue, type LVector } from '.
 import { GetDistance } from '../robotwars/s004-new-init';
 import { playsound } from '../robotwars/s030-soundscript';
 import { VectorToPoint } from './s006-arena-3d';
-import { sp, world } from './weapon-util';
+import { robotSuffix, sp, world } from './weapon-util';
 
 // global world, gPlog, gPartDescription, gPlayerNumber
 
@@ -41,23 +41,13 @@ export class SpearBehavior {
   constructor(sp0: number, _name: string, _v0: LVector, rsp: number) {
     this.sp = sp0;
     this.pstartTime = the.milliSeconds;
-    if (rsp === 10) {
-      this.robot2Sp = 20;
-      this.suffix = '1';
-    } else {
-      this.robot2Sp = 10;
-      this.suffix = '2';
-    }
-    if (G.gPlayerNumber === 2) {
-      if (rsp === 10) {
-        this.suffix = '2';
-      } else {
-        this.suffix = '1';
-      }
-    }
+    this.robot2Sp = rsp === 10 ? 20 : 10;
+    // The 3D group's name ends in the model suffix (robot1..robot4).
+    this.suffix = robotSuffix(rsp);
     this.robotSprite = rsp;
     this.m = world().model('speargun' + this.suffix).child[1] as Model;
-    this.m.shader = world().model('spear' + this.suffix).shader;
+    // robot3/robot4 may have no separate spear paint copy: keep the gun's own.
+    this.m.shader = world().model('spear' + this.suffix)?.shader ?? this.m.shader;
     world().group('world').addChild(this.m, sym('preserveWorld'));
     sprite(this.sp).rotation = sprite(this.robotSprite).rotation - 90;
     this.state = sym('move');
@@ -76,7 +66,7 @@ export class SpearBehavior {
           this.pstartTime = the.milliSeconds;
           sp(this.robot2Sp, 'pRobot').addChild(m, sym('preserveWorld'));
           this.moveit(this.robot2Sp);
-          m.shader = world().model('spearC2').shader;
+          m.shader = world().model('spearC' + this.suffix)?.shader ?? world().model('spearC2')?.shader ?? m.shader;
           this.state = sym('Remove');
         }
         if (num(GetDistance(sprite(this.sp).loc, point(1200, 400))) > 1000) {

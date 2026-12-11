@@ -18,7 +18,7 @@ import {
 } from './s004-lobby-moviescript';
 import { gameFixes, withRobotDefaults } from '../fixes';
 import { eq, lobbyReentry, setMU } from './util';
-import { beginLobbyBotMatch, lobbyBotCard, lobbyBotFromName, lobbyBotFromOpponent, maybeLobbyBotChallenge, refreshLobbyBotStatsFromServer } from '../../lobbybots';
+import { LOBBY_BOTS, beginLobbyBotMatch, lobbyBotCard, lobbyBotFromName, lobbyBotFromOpponent, maybeLobbyBotChallenge, refreshLobbyBotStatsFromServer } from '../../lobbybots';
 
 // global gOnline, gIRC, P2PmuInstanceListen, P2PmuInstanceConnect, SMUSmuInstance,
 // gChallengeGo, getOpponentState, gopponentdata, gOpponentdata_temp, gLobbydata,
@@ -441,6 +441,45 @@ export class OnlineFramescript extends Behavior {
         }
       }
     }
+  }
+
+  /**
+   * Start a 4-way battle from the lobby: the player and three AI robots from the
+   * lobby list, on a random map. The arena's Snurra (s179) builds the bots.
+   */
+  StartBattle4() {
+    if (this.pState !== sym('waiting')) return;
+    const pool = LOBBY_BOTS.filter((b) => !b.inMatch);
+    if (pool.length < 3) {
+      sendAllSprites('showmessage', 'Need at least 3 AI robots in the lobby.');
+      return;
+    }
+    // Prefer bots without a tower: the arena's tower parts are built for its two
+    // match robots, and a third or fourth copy can lack a model part.
+    const simple = pool.filter((b) => {
+      const rd = b.propertyList.getaProp(sym('robotDescription'));
+      const torn = rd instanceof LPropList ? rd.getaProp(sym('torn')) : undefined;
+      return !(torn instanceof LList) || torn.count === 0;
+    });
+    const source = simple.length >= 3 ? simple : pool;
+    // Any three free bots; the order is shuffled so each battle differs.
+    const picked = [...source].sort(() => Math.random() - 0.5).slice(0, 3);
+    G.gBattle4 = 1;
+    G.gBattleBots = picked.map((b) => lobbyBotCard(b));
+    for (const b of picked) b.inMatch = true;
+    const first = picked[0];
+    G.gBotMatch = 1;
+    G.gBotKey = first.key;
+    G.gBotId = first.id;
+    G.gBotName = first.name;
+    G.gHouseRobot = 0;
+    (G as { gHumanBot?: number }).gHumanBot = 0;
+    G.gopponentdata = (G.gBattleBots as LPropList[])[0].duplicate();
+    pl(G.gGameGlobals).setaProp(sym('challenger'), 1);
+    sendAllSprites('showDoorMessage', ' ', 1);
+    sendAllSprites('doorAction', sym('close'));
+    sendAllSprites('hide3DRobot');
+    this.pState = sym('goChallenge');
   }
 
   AcceptChallenge() {

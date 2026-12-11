@@ -10,7 +10,7 @@ import { playsound } from '../robotwars/s030-soundscript';
 import { GetDistance } from '../robotwars/s004-new-init';
 import { GetAngle } from '../robotwars/s007-jump-movie';
 import { PointToVector, VectorToPoint } from './s006-arena-3d';
-import { DEG, sp, world } from './weapon-util';
+import { DEG, robotSuffix, sp, world } from './weapon-util';
 
 // global world, gPlog, gPartDescription, gPlayerNumber
 
@@ -45,20 +45,9 @@ export class DiscBehavior {
     this.sp = sp0;
     this.pstartTime = the.milliSeconds;
     this.robotSp = rsp;
-    if (rsp === 10) {
-      this.robot2Sp = 20;
-      this.suffix = '1';
-    } else {
-      this.robot2Sp = 10;
-      this.suffix = '2';
-    }
-    if (G.gPlayerNumber === 2) {
-      if (rsp === 10) {
-        this.suffix = '2';
-      } else {
-        this.suffix = '1';
-      }
-    }
+    this.robot2Sp = rsp === 10 ? 20 : 10;
+    // The 3D group's name ends in the model suffix (robot1..robot4).
+    this.suffix = robotSuffix(rsp);
     this.g = world().newGroup('discGRP' + this.sp);
     const m = (this.m = world().model('disc' + this.suffix).clone('disc' + this.sp) as Model);
     this.m2 = world().model('flame' + this.suffix).clone('flame' + this.sp) as Model;

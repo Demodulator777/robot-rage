@@ -60,6 +60,7 @@ const BOT_MIN_MATCH_MS = 5_000;
 const REPORT_KEEP_MS = 90 * 24 * 60 * 60_000; // abuse reports are dropped after this
 const REPORTS_MAX = 500; // and only the latest are kept
 const REPORT_CHAT_MAX = 4000; // the end of the match's chat kept with a report
+const BATTLE_WIN_COOLDOWN_MS = 10 * 60_000; // one 4-way prize per robot per 10 minutes
 
 // Mirrors the client's check in its "load robot" behavior:
 // md5(StringToCapital(cleanSpace(props & friends & stats) & salt)).
@@ -449,9 +450,19 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
     },
 
     // Claim 50 credits for winning a 4-way battle. Queued like other prizes.
+    // The robot comes from the session (the arena's own robot id can be 0 when a
+    // saved robot had no parts yet), and one robot is paid once per cooldown so a
+    // repeated call cannot farm credits.
     claimbattlewin(p, member) {
-      const own = ownRobot(p, member);
+      let own = ownRobot(p, member);
+      if (!own && member) own = store.robotsOf(member.id)[0];
       if (!own) return { err: -1 };
+      const now = Date.now();
+      const last = Number(own.battleWinAt) || 0;
+      if (now - last < BATTLE_WIN_COOLDOWN_MS) {
+        return { err: 0, amount: 0, wait: BATTLE_WIN_COOLDOWN_MS - (now - last) };
+      }
+      own.battleWinAt = now;
       const value = queueCredit(own, 50, "4-way battle win");
       store.save();
       log(`economy: ${own.robotname} claimed 4-way battle win, ${value} credits queued`);

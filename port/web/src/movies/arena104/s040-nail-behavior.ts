@@ -30,6 +30,7 @@ export class NailBehavior {
     this.pstartTime = the.milliSeconds;
     let robot2Sp: number;
     let suffix: string;
+    // Only the two match robots have their own spike model; bots 3 and 4 reuse 2's.
     if (rsp === 10) {
       robot2Sp = 20;
       suffix = '1';
@@ -38,7 +39,7 @@ export class NailBehavior {
       suffix = '2';
     }
     void robot2Sp;
-    if (G.gPlayerNumber === 2) {
+    if (G.gPlayerNumber === 2 && rsp !== 30 && rsp !== 40) {
       if (rsp === 10) {
         suffix = '2';
       } else {
@@ -48,7 +49,8 @@ export class NailBehavior {
     this.m = world().newModel('nail' + this.sp);
     this.m.resource = world().modelResource('spik');
     this.m.parent = world().group('world');
-    this.m.shader = world().model('spik' + suffix).shader;
+    const spikModel = world().model('spik' + suffix) ?? world().model('spik1');
+    if (spikModel?.shader) this.m.shader = spikModel.shader;
     this.V = v0;
     this.m.worldPosition = mul(this.V, 5) as LVector;
     this.m.scale(0.1);

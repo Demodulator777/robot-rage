@@ -61,6 +61,9 @@ export function SpringDamp(currPos: LVector, trgPos: LVector, prevTrgPos: LVecto
 export function monteringsplats(rd: LPropList, e: LValue): LValue {
   let plats = 0;
   plats = list(prop(rd, 'vapen')).getOne(e);
+  // A weapon script can run before its robot's data is set (a slot about to
+  // start): there is no mount then, and getAt(0) would be a script error.
+  if (!plats) return 0;
   return list(prop(rd, 'wpnPos')).getAt(plats);
 }
 
@@ -94,6 +97,9 @@ export function BuildRobot(groupName: string, robotlist: LPropList, dstMember: S
   } else if (eq(groupName, 'robot3')) {
     // The custom map's second house robot (houserobot.ts): its own copy of the parts.
     suffix = '3';
+  } else if (eq(groupName, 'robot4')) {
+    // The 4-way battle's third bot (houserobot.ts): its own copy of the parts.
+    suffix = '4';
   } else {
     suffix = '1';
   }
@@ -209,12 +215,16 @@ export function updateRobotTexture(m: Shockwave3dMember, robot: Node3D, name: st
   }
   let modelpart: Model;
   if (contains(the.movieName, 'arena') || contains(the.movieName, 'lobby')) {
-    if (rnum === 1 || rnum === 2 || rnum === 3) {
+    if (rnum === 1 || rnum === 2 || rnum === 3 || rnum === 4) {
       modelpartname = modelpartname + String(rnum);
     }
     modelpart = robot.child(modelpartname) as Model;
   } else {
     modelpart = member3d('robot').model(modelpartname + '1');
+  }
+  if (!modelpart) {
+    put('updateRobotTexture: no part ' + modelpartname + ' in ' + robot.name);
+    return;
   }
   modelpart.shaderList = tshader;
   let ttexture = m.texture(name);
@@ -252,9 +262,14 @@ export function InstallByggPart(botGroup: Group3D, srcMember: Shockwave3dMember,
         }
         dstMember.model(name).cloneDeep(name + suffix);
         dstMember.deleteModel(name);
-        dstMember.model(name + suffix).transform = srcMember.model(name).getWorldTransform();
-        dstMember.model(name + suffix).worldPosition = srcMember.model(name).worldPosition;
-        dstMember.model(name + suffix).rotate(vector(0, 180, 0), sym('parent'));
+        const made = dstMember.model(name + suffix);
+        if (made === undefined) {
+          put('Model clone failed: ' + name + suffix);
+          continue;
+        }
+        made.transform = srcMember.model(name).getWorldTransform();
+        made.worldPosition = srcMember.model(name).worldPosition;
+        made.rotate(vector(0, 180, 0), sym('parent'));
         if (eq(prop(part, 'namn'), 'mini-gun')) {
           for (let i = 1; i <= dstMember.model(name + suffix).child.count; i++) {
             if (contains(dstMember.model(name + suffix).child(i).name, 'flame')) {
@@ -269,9 +284,14 @@ export function InstallByggPart(botGroup: Group3D, srcMember: Shockwave3dMember,
         }
         dstMember.model(name).cloneDeep(name + suffix);
         dstMember.deleteModel(name);
-        dstMember.model(name + suffix).transform = srcMember.model(name).getWorldTransform();
-        dstMember.model(name + suffix).worldPosition = srcMember.model(name).worldPosition;
-        dstMember.model(name + suffix).rotate(vector(0, 0, 0), sym('parent'));
+        const made = dstMember.model(name + suffix);
+        if (made === undefined) {
+          put('Model clone failed: ' + name + suffix);
+          continue;
+        }
+        made.transform = srcMember.model(name).getWorldTransform();
+        made.worldPosition = srcMember.model(name).worldPosition;
+        made.rotate(vector(0, 0, 0), sym('parent'));
         if (contains(name, 'hjul')) {
           dstMember.model(name + suffix).shaderList.specular = rgb(0, 0, 0);
         }
@@ -292,13 +312,17 @@ export function InstallByggPart(botGroup: Group3D, srcMember: Shockwave3dMember,
             dummy.visibility = sym('none');
           }
           if (contains(name, 'laserkanon')) {
-            const ray = dstMember.model('laserray').cloneDeep('laserray' + suffix) as Model;
-            ray.shader.texture!.renderFormat = sym('rgba8888');
-            ray.parent = dstMember.model(name + suffix);
-            ray.transform.rotation = vector(0, -90, 0);
-            ray.transform.position = vector(-200, 0, 0);
-            ray.transform.scale.x = 10;
-            ray.transform.scale.y = 10;
+            // The arena's shared laser model may be absent from a match world.
+            const base = dstMember.model('laserray');
+            const ray = base ? (base.cloneDeep('laserray' + suffix) as Model | undefined) : undefined;
+            if (ray) {
+              ray.shader.texture!.renderFormat = sym('rgba8888');
+              ray.parent = dstMember.model(name + suffix);
+              ray.transform.rotation = vector(0, -90, 0);
+              ray.transform.position = vector(-200, 0, 0);
+              ray.transform.scale.x = 10;
+              ray.transform.scale.y = 10;
+            }
           }
         }
         botGroup.addChild(dstMember.model(name + suffix), sym('preserveParent'));

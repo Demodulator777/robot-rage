@@ -8,7 +8,7 @@ import { lingoString, num, type LValue } from '../../lingo';
 import { playsound } from '../robotwars/s030-soundscript';
 import { rocket_decrypt, rocket_encrypt } from '../robotwars/s072-rocket-encrypt';
 import { PointToVector } from './s006-arena-3d';
-import { world } from './weapon-util';
+import { robotSuffix, world } from './weapon-util';
 
 // global gPartDescription, world, gPlayerNumber
 
@@ -29,21 +29,13 @@ export class VapenV13 {
       this.robot2Sp = 20;
     }
     this.weaponNumber = n;
-    let suffix: string;
     if (rsp === 10) {
       this.robot2Sp = 20;
-      suffix = '1';
     } else {
       this.robot2Sp = 10;
-      suffix = '2';
     }
-    if (G.gPlayerNumber === 2) {
-      if (rsp === 10) {
-        suffix = '2';
-      } else {
-        suffix = '1';
-      }
-    }
+    // The 3D group's name ends in the model suffix (robot1..robot4).
+    const suffix = robotSuffix(rsp);
     world().model('spik' + suffix).worldPosition = vector(0, -10000, 0);
     sprite(this.sp).ink = 8;
     const tamleft = 25;

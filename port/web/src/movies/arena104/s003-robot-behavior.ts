@@ -21,6 +21,7 @@ import { playsound } from '../robotwars/s030-soundscript';
 import { updateRobotTexture } from '../robotwars/s006-3d-scripts';
 import { FindLineIntersection, PointToVector, VectorToPoint, getOrtoDist, rankatspel } from './s006-arena-3d';
 import { arenaFixes } from './enhancements';
+import { battleEliminate } from '../../battle4';
 import { eq, n, pget, pset, sp as spProp, setSp, world } from './util';
 
 // global gRobot1, gRobot2, gCamera, gPlayerNumber, muInstance, gUseUDP, gWinnerID,
@@ -91,7 +92,11 @@ export class RobotBehavior extends Behavior {
   texNum: number = 1;
 
   beginSprite() {
-    this.sp = the.currentSpriteNum;
+    const current = the.currentSpriteNum;
+    if (current !== undefined) this.sp = current;
+    // houserobot.deploy starts a bot right after it makes the behavior; a late
+    // beginSprite must not reset it to the default start (x -1200, y -1200).
+    if (this.state?.name === 'move') return;
     this.grav = 0.5;
     this.state = s('init');
     this.speed = 0;
@@ -147,10 +152,11 @@ export class RobotBehavior extends Behavior {
       // map's second house robot is the same robot on sprite 30 with its own 3D group.
       this.angle = 90;
       this.y = -1200;
-      this.pRobot = this.sp === 30 ? (G.gRobot3 as Group3D) : G.gRobot2;
+      // Sprite 40 is the 4-way battle's third bot (houserobot.ts).
+      this.pRobot = this.sp === 30 ? (G.gRobot3 as Group3D) : this.sp === 40 ? (G.gRobot4 as Group3D) : G.gRobot2;
       this.robotNumber = 2;
     }
-    if (eq(G.gPlayerNumber, 2) && this.sp !== 30) {
+    if (eq(G.gPlayerNumber, 2) && this.sp !== 30 && this.sp !== 40) {
       this.robotNumber = 2;
       this.pRobot = G.gRobot2;
       if (this.sp === 20) {
@@ -162,7 +168,11 @@ export class RobotBehavior extends Behavior {
     if (this.robotNumber === 2) {
       this.suffix = '2';
     }
-    this.texNum = this.sp === 30 ? 3 : this.robotNumber;
+    // A bot on sprite 30 or 40 has its own 3D group and model suffix, so the
+    // shake and paint updates reach the right copies.
+    if (this.sp === 30) this.suffix = '3';
+    if (this.sp === 40) this.suffix = '4';
+    this.texNum = this.sp === 30 ? 3 : this.sp === 40 ? 4 : this.robotNumber;
     let srcMap: DImage = memberImage('map' + this.robotNumber + 'A');
     this.mapA = new DImage(srcMap.width, srcMap.height, 8);
     this.mapA.copyPixels(srcMap, srcMap.rect, srcMap.rect);
@@ -269,12 +279,13 @@ export class RobotBehavior extends Behavior {
     // their damage, so they take it here. A lobby bot also has no remote arena to report
     // its loss, so its death ends the round here.
     const localBot = this.robotNumber === 2 && botMatch();
-    if (this.robotNumber === 2 && (localBot || (eq(G.gHouseRobot, 1) && G.gGamePlace === s('backyard')))) {
+    const battle = G.gBattle4 === 1;
+    if (this.robotNumber === 2 && (localBot || (eq(G.gHouseRobot, 1) && G.gGamePlace === s('backyard')) || battle)) {
       if (n(pget(ds, 'pansar')) > 0) {
         pset(ds, 'pansar', sub(pget(ds, 'pansar'), Amount));
         if (n(pget(ds, 'pansar')) < 0) pset(ds, 'pansar', 0);
       }
-      if (localBot && n(pget(ds, 'pansar')) <= 0) this.MakeLoser();
+      if ((localBot || battle) && n(pget(ds, 'pansar')) <= 0) this.MakeLoser();
     }
     if (this.robotNumber === 1) {
       if (eq(G.gShield, 1)) {
@@ -288,7 +299,9 @@ export class RobotBehavior extends Behavior {
         if (n(pget(ds, 'pansar')) <= 0) {
           pset(ds, 'pansar', 0);
           this.MakeLoser();
-          if (G.gGamePlace !== s('backyard')) {
+          // A 4-way battle has three opponents: the player's own target must not be
+          // knocked out, or one bot would lose as soon as the player breaks.
+          if (G.gGamePlace !== s('backyard') && G.gBattle4 !== 1) {
             setSp(this.sp2, 'state', s('over'));
             sendAllSprites('stopshoot');
           } else {
@@ -768,6 +781,18 @@ export class RobotBehavior extends Behavior {
       sendSprite(0, 'gameover');
       return;
     }
+    // A 4-way battle does not end when one robot breaks: the robot is out, and
+    // the battle goes on. A knocked-out player keeps watching (battle4.ts).
+    if (G.gBattle4 === 1) {
+      if (this.state !== s('hopp')) {
+        this.state = s('broken');
+      } else {
+        this.prestate = s('broken');
+      }
+      this.breakdown();
+      battleEliminate(this.sp);
+      return;
+    }
     if (this.state !== s('hopp')) {
       sendAllSprites('stopshoot');
       this.state = s('broken');
@@ -979,6 +1004,16 @@ export class RobotBehavior extends Behavior {
     } else if (st === s('battery')) {
       this.CheckKeyQueue();
       this.handleMove();
+      // A robot that runs out of battery and gets pushed off the roof must fall,
+      // not drive.
+      if (this.state === s('battery')) {
+        const floor = getFallBounds();
+        const rh = 1200 + this.x / 4;
+        const rv = 200 + this.y / 4;
+        if (rh < floor.left || rh > floor.right || rv < floor.top || rv > floor.bottom) {
+          this.fall();
+        }
+      }
       this.UpdateRobot();
     } else if (st === s('mini')) {
       this.CheckKeyQueue();

@@ -57,5 +57,8 @@ export async function devLobby() {
     [sym('friendslist'), new LList()],
   ]);
   console.log('dev lobby as', lingoString(G.gGameGlobals));
+  // The real lobby (src/game.ts) shows this button too; keep the dev lobby the same.
+  const { installBattle4Button } = await import('../../lobby-battle');
+  installBattle4Button(player);
   await player.start('lobby060_', q.get('frame') ?? 1);
 }

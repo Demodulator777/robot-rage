@@ -25,9 +25,11 @@ import { type Group3D, type Shockwave3dMember } from './director/s3d';
 import { LList, LPropList, TAB, item, itemCount, num, setItemDelimiter, sym, type LValue } from './lingo';
 import { text2image } from './movies/robotwars/s007-jump-movie';
 import { currentMap } from './custommap';
+import { getFallBounds } from './robot';
 import { lobbyBotFromOpponent } from './lobbybots';
 import { ARENA_LAYOUT, mapExtents, type GameMap } from './mapdata';
 import { RobotBehavior } from './movies/arena104/s003-robot-behavior';
+import { BATTLE_SPRITES, battleEliminate, battleRobotOut } from './battle4';
 import { initWeapons, initWheels } from './movies/arena104/s006-arena-3d';
 import { BuildRobot } from './movies/robotwars/s006-3d-scripts';
 import { eq } from './movies/arena104/weapon-util';
@@ -383,7 +385,7 @@ interface HouseBot {
   sp: number;
   /** Its 3D group in the world, and the global that holds it. */
   group: string;
-  global: 'gRobot2' | 'gRobot3';
+  global: 'gRobot2' | 'gRobot3' | 'gRobot4';
   start: Waypoint;
   maxArmour: number;
   /** Its waypoints, or null for the robot that searches the whole map. */
@@ -406,6 +408,8 @@ interface HouseBot {
   firing: boolean;
   lastMap: string;
   lastBurst: number;
+  /** When it last backed off another robot, so a bump cannot repeat every frame. */
+  lastBump: number;
   detourUntil: number;
   detourSide: number;
   lastProbeAt: number;
@@ -430,7 +434,7 @@ function paintMaps() {
   }
 }
 
-function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3', start: Waypoint, patrol: Waypoint[] | null, maxArmour: number, armed: boolean, clawSlots: number[] = [], respawnAfterDeath = true, human = false, hasNails = false): HouseBot {
+function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRobot4', start: Waypoint, patrol: Waypoint[] | null, maxArmour: number, armed: boolean, clawSlots: number[] = [], respawnAfterDeath = true, human = false, hasNails = false): HouseBot {
   return {
     sp,
     group,
@@ -444,13 +448,14 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3', start
     human,
     hasNails,
     droppingNails: false,
-    dropUntil: 0,
+    dropUntil: 0,
     deadUntil: 0,
     waypoint: 0,
     chasing: false,
     firing: false,
     lastMap: '',
     lastBurst: 0,
+    lastBump: 0,
     detourUntil: 0,
     detourSide: 1,
     lastProbeAt: 0,
@@ -529,10 +534,16 @@ function deploy(bot: HouseBot) {
     // it as the sprite's event so the behavior picks up its channel.
     player.sendToInstances(bot.sp, marker.scriptInstanceList, 'beginSprite', []);
   }
+  // The event may not carry the channel (the director's beginSprite) and a late
+  // beginSprite must not undo this start: pin the channel here, not from the event.
+  behavior.sp = bot.sp;
 
   // Fresh start: the first waypoint, facing along its route, full armour.
   behavior.InitRobot();
   sendSprite(bot.sp, sym('setrob'), robotUnits(bot.start.h, bot.start.v), 0);
+  // InitRobot may have reset the marker; put it back on the start point.
+  marker.locH = bot.start.h;
+  marker.locV = bot.start.v;
   pset(behavior.damageStatus, 'pansar', bot.maxArmour);
   pset(behavior.damageStatus, 'energy', 100);
   bot.deadUntil = 0;
@@ -595,7 +606,7 @@ export function buildLobbyBot() {
   const vapen = rd.getaProp(sym('vapen'));
   let hasNails = false;
   if (vapen instanceof LList) for (let i = 1; i <= vapen.count; i++) if (eq(vapen.getAt(i), sym('v13'))) hasNails = true;
-  bots = [makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails)];
+  bots = [makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails)];
 
   let group = w.group('robot2');
   if (!group) {
@@ -615,8 +626,220 @@ export function updateLobbyBot() {
 
 export function clearLobbyBot() {
   G.gLobbyBot = 0;
+  G.gBattleBotsReady = 0;
+  // The next match must not inherit the battle's state.
+  G.gBattle4 = 0;
+  G.gBattleOut = undefined;
+  G.gBattleStarted = 0;
+  G.gBattleOver = 0;
+  G.gBattleSpectate = 0;
+  G.gSpectateTarget = undefined;
   bots = [];
   nav = null;
+}
+
+/** How far inside the floor edge a battle robot's corner start is (map pixels). */
+const BATTLE_MARGIN = 90;
+
+/**
+ * The three spare corners of the floor. The player starts in the bottom-right
+ * corner (InitRobot: h 1500, v 500), so the bots get top-left, top-right and
+ * bottom-left. Each corner is a different place, not one point clamped twice.
+ */
+function battleStartCorners(nav: NavGrid): Waypoint[] {
+  const l = nav.boundsLeft + BATTLE_MARGIN;
+  const r = nav.boundsRight - BATTLE_MARGIN;
+  const t = nav.boundsTop + BATTLE_MARGIN;
+  const b = nav.boundsBottom - BATTLE_MARGIN;
+  return [
+    { h: l, v: t },
+    { h: r, v: t },
+    { h: l, v: b },
+  ];
+}
+
+/** A free start cell at a corner, moved off a cell another bot already has. */
+function cornerStart(nav: NavGrid, wanted: Waypoint, used: Set<string>): Waypoint {
+  const key = (c: NavCell) => c.i + ',' + c.j;
+  let cell = nearestFreeCell(nav, wanted.h, wanted.v);
+  if (cell && used.has(key(cell))) {
+    // Another corner snapped to the same free cell: look a little further out.
+    for (let r = 60; r <= 300 && used.has(key(cell)); r += 60) {
+      for (const [dh, dv] of [[r, 0], [-r, 0], [0, r], [0, -r]]) {
+        const other = nearestFreeCell(nav, wanted.h + dh, wanted.v + dv);
+        if (other && !used.has(key(other))) {
+          cell = other;
+          break;
+        }
+      }
+    }
+  }
+  if (!cell) return wanted;
+  used.add(key(cell));
+  return cellCenter(nav, cell);
+}
+
+/**
+ * Build the three bots of a 4-way battle on sprites 20, 30 and 40. They reuse the
+ * arena's own robot behavior and the AI above; each gets its own 3D group and paint.
+ * The main framescript calls updateBattleBots() each frame.
+ */
+/** Put a bot's paint text into map2A/map2B, before its InitRobot snapshots them. */
+function paintBattleMap(data: LValue) {
+  let text = String(pget(data as LPropList, 'map') ?? '');
+  if (!text) {
+    const bot = lobbyBotFromOpponent(data);
+    if (bot) text = String(bot.map ?? '');
+  }
+  setItemDelimiter(TAB);
+  text2image(member('map2A').image, text ? item(text, 1) : undefined);
+  if (text && itemCount(text) > 1) text2image(member('map2B').image, item(text, 2));
+  else text2image(member('map2B').image, undefined);
+}
+
+export function buildBattleBots() {
+  const w = G.world as Shockwave3dMember | undefined;
+  if (!w) return;
+  // The lobby puts the three chosen bots' cards here. The dev shortcut (?battle4)
+  // has none, so every slot uses the opponent data (the sample robot).
+  const cards = Array.isArray(G.gBattleBots) ? (G.gBattleBots as LPropList[]) : [];
+  G.gHouseRobot = 0;
+  G.gLobbyBot = 1;
+  nav = buildNavGrid(currentMap());
+  const human = (G as { gHumanBot?: number }).gHumanBot === 1;
+  bots = [];
+  const slots: { sp: number; group: string; global: 'gRobot2' | 'gRobot3' | 'gRobot4' }[] = [
+    { sp: 20, group: 'robot2', global: 'gRobot2' },
+    { sp: 30, group: 'robot3', global: 'gRobot3' },
+    { sp: 40, group: 'robot4', global: 'gRobot4' },
+  ];
+  const corners = battleStartCorners(nav!);
+  const usedStarts = new Set<string>();
+  slots.forEach((slot, i) => {
+    // One bot that cannot be built must not stop the others.
+    try {
+    // Each lobby bot brings its own robot description and paint map.
+    const data = cards[i] ?? G.gopponentdata;
+    const pl = pget(data, 'propertyList');
+    const rd = pget(pl, 'robotDescription');
+    if (!(rd instanceof LPropList)) return;
+    // Slot 20 was already painted by the lobby (P2PConnectFramescript).
+    if (i > 0 && cards[i]) paintBattleMap(data);
+    const armour = Math.max(1, num(pget(pl, 'pansar')) || 80);
+    const vapen = rd.getaProp(sym('vapen'));
+    let hasNails = false;
+    if (vapen instanceof LList) for (let k = 1; k <= vapen.count; k++) if (eq(vapen.getAt(k), sym('v13'))) hasNails = true;
+    const start = cornerStart(nav!, corners[i] ?? corners[0], usedStarts);
+    const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails);
+    bots.push(bot);
+    let group = w.group(slot.group);
+    if (!group) {
+      group = BuildRobot(slot.group, rd, w);
+      group.scale(2.0);
+    }
+    G[slot.global] = group;
+    if (!sprite(slot.sp + 2).scriptInstanceList.length) initWeapons(group, rd, 2, slot.sp);
+    if (!sprite(slot.sp + 1).scriptInstanceList.length) initWheels(group, rd, 2, slot.sp);
+    // InitRobot reads robot 2's data from gopponentdata: point it at this slot's bot
+    // while that robot starts, then put the real opponent back for the frame script.
+    const savedOpponent = G.gopponentdata;
+    if (i > 0) G.gopponentdata = data;
+    deploy(bot);
+    if (i > 0) G.gopponentdata = savedOpponent;
+    } catch (e) {
+      console.error('4-way battle: bot ' + slot.sp + ' not built', e);
+    }
+  });
+  // The match HUD is for one opponent: three bots overwrite the same weapon texts,
+  // so it named one robot but listed another's weapons. Show that this is a 3-AI
+  // battle instead, and use the three weapon rows for the three bots.
+  member('opponent name').text = 'AI robots: 3';
+  // The empty black panel a match puts under its chat box is a hole in a battle HUD.
+  sprite(3).visible = false;
+  updateBattleHud();
+  G.gBattleBotsReady = 1;
+}
+
+/**
+ * The three opponent weapon rows of the HUD show the three bots instead: one row each,
+ * with the bot's number and its armour. Called every frame, because each bot's weapon
+ * scripts write their own text into those same rows.
+ */
+function updateBattleHud() {
+  for (let i = 0; i < 3; i++) {
+    const sp = 20 + i * 10;
+    const out = battleRobotOut(sp);
+    const beh = sprite(sp).behavior(RobotBehavior);
+    const armour = beh ? Math.max(0, Math.round(Number(beh.damageStatus?.prop('pansar') ?? 0))) : 0;
+    // The num columns of the match HUD are hidden here, so the armour goes in the row.
+    member('oweapon' + (i + 1) + ' text').text = 'ROBOT ' + sp / 10 + (out ? ' OUT' : ' ' + armour);
+    member('oweapon' + (i + 1) + ' num').text = '';
+  }
+}
+
+/** The robots each robot must fight in a 4-way battle. */
+const BATTLE_ENEMIES: Record<number, number[]> = {
+  10: [20, 30, 40],
+  20: [10, 30, 40],
+  30: [10, 20, 40],
+  40: [10, 20, 30],
+};
+
+/**
+ * A weapon's scripts aim at one robot (`robot2Sp`), because a match has one opponent.
+ * In a 4-way battle the player's weapons must reach all three bots, and a bot's weapons
+ * must reach the player and the other bots. Point every weapon at the robot it touches,
+ * or else at the nearest robot still fighting.
+ */
+function retargetWeapons() {
+  for (const sp of BATTLE_SPRITES) {
+    if (battleRobotOut(sp)) continue;
+    const enemies = BATTLE_ENEMIES[sp].filter((e) => !battleRobotOut(e));
+    if (!enemies.length) continue;
+    // Weapons live on channels sp+2..sp+4; sp+1 is the wheels.
+    for (let slot = 2; slot <= 4; slot++) {
+      const weaponSp = sp + slot;
+      const me = sprite(sp);
+      let target = 0;
+      for (const e of enemies) {
+        if (intersects(weaponSp, e)) {
+          target = e;
+          break;
+        }
+      }
+      if (!target) {
+        let bestD = Infinity;
+        for (const e of enemies) {
+          const d = Math.hypot(sprite(e).locH - me.locH, sprite(e).locV - me.locV);
+          if (d < bestD) {
+            bestD = d;
+            target = e;
+          }
+        }
+      }
+      for (const inst of sprite(weaponSp).scriptInstanceList) {
+        if (inst && 'robot2Sp' in (inst as object)) (inst as { robot2Sp: number }).robot2Sp = target;
+      }
+    }
+  }
+}
+
+/** One frame of every battle bot, then the battle's elimination bookkeeping. */
+export function updateBattleBots() {
+  if (G.gBattleBotsReady !== 1 || !bots.length) return;
+  // Every weapon must be able to reach every other robot, not just one opponent.
+  retargetWeapons();
+  for (const bot of bots) {
+    if (battleRobotOut(bot.sp)) continue;
+    step(bot);
+  }
+  separateBots();
+  if (G.gBattleStarted === 1) {
+    for (const bot of bots) if (battleRobotOut(bot.sp)) battleEliminate(bot.sp);
+    if (battleRobotOut(10)) battleEliminate(10);
+  }
+  // Last, so no bot's weapon text overwrites the battle's own rows.
+  updateBattleHud();
 }
 
 /** The robot markers are this wide (map pixels), as rob2's matte is. */
@@ -627,11 +850,20 @@ const AVOID = 80;
 const OUT_OF_PLAY = ['init', 'stop', 'fall', 'broken', 'over'];
 
 /** Where the other house robot is, in map pixels, or null when it is not in the game. */
-function otherRobot(bot: HouseBot): Waypoint | null {
-  const other = bots.find((b) => b !== bot);
-  const o = other && sprite(other.sp).behavior(RobotBehavior);
-  if (!o || !o.state || OUT_OF_PLAY.includes(o.state.name ?? '')) return null;
-  return { h: 1200 + o.x / 4, v: 200 + o.y / 4 };
+/** The nearest robot still fighting, and its place. In a 4-way battle, any of the
+ * other three can be in the way, so pick the closest one rather than the first. */
+function otherRobot(bot: HouseBot, rh: number, rv: number): (Waypoint & { d: number }) | null {
+  let best: (Waypoint & { d: number }) | null = null;
+  for (const other of bots) {
+    if (other === bot) continue;
+    const o = sprite(other.sp).behavior(RobotBehavior);
+    if (!o || !o.state || OUT_OF_PLAY.includes(o.state.name ?? '')) continue;
+    const h = 1200 + o.x / 4;
+    const v = 200 + o.y / 4;
+    const d = Math.hypot(h - rh, v - rv);
+    if (!best || d < best.d) best = { h, v, d };
+  }
+  return best;
 }
 
 /**
@@ -642,9 +874,12 @@ function otherRobot(bot: HouseBot): Waypoint | null {
  * touch, and take the closing speed out of their velocities.
  */
 function separateBots() {
-  if (bots.length < 2) return;
-  const sa = sprite(bots[0].sp);
-  const sb = sprite(bots[1].sp);
+  for (let i = 0; i < bots.length; i++) {
+    for (let j = i + 1; j < bots.length; j++) separatePair(sprite(bots[i].sp), sprite(bots[j].sp));
+  }
+}
+
+function separatePair(sa: ReturnType<typeof sprite>, sb: ReturnType<typeof sprite>) {
   const ba = sa.behavior(RobotBehavior);
   const bb = sb.behavior(RobotBehavior);
   if (!ba || !bb || !ba.state || !bb.state) return;
@@ -712,16 +947,35 @@ function step(bot: HouseBot) {
     marker.setProp('state', sym('stop'));
     return;
   }
-  // Keep a depleted bot moving via the battery-free trick instead of flashing to full.
-
   const rh = 1200 + b.x / 4;
   const rv = 200 + b.y / 4;
-  const ph = sprite(10).locH;
-  const pv = sprite(10).locV;
+  // The sprite marker is what `intersects` uses (collisions, weapons, separation).
+  // A match's frame script moves the opponent's marker from the network; a bot has no
+  // network, so keep it on the behavior's own place every frame.
+  marker.locH = rh;
+  marker.locV = rv;
+  // In a 4-way battle a bot hunts the nearest robot still fighting, not just the
+  // player. Otherwise (Training, a lobby bot match) it hunts sprite 10.
+  let targetSp = 10;
+  if (G.gBattle4 === 1) {
+    let bestD = Infinity;
+    for (const sp of BATTLE_SPRITES) {
+      if (sp === bot.sp || battleRobotOut(sp)) continue;
+      const d = Math.hypot(sprite(sp).locH - rh, sprite(sp).locV - rv);
+      if (d < bestD) {
+        bestD = d;
+        targetSp = sp;
+      }
+    }
+    // Its weapons aim at the same robot the AI drives at.
+    b.sp2 = targetSp;
+  }
+  const ph = sprite(targetSp).locH;
+  const pv = sprite(targetSp).locV;
   const pdist = Math.hypot(ph - rh, pv - rv);
 
-  // The player has crashed: there is nothing to hunt.
-  const playerState = sprite(10).getProp('state') as { name?: string } | undefined;
+  // The target has crashed: there is nothing to hunt.
+  const playerState = sprite(targetSp).getProp('state') as { name?: string } | undefined;
   const playerOut = !!playerState && ['stop', 'broken', 'fall', 'over'].includes(playerState.name ?? '');
 
   const holding = b.state?.name === 'slow';
@@ -799,19 +1053,33 @@ function step(bot: HouseBot) {
     // Keep energy for the trick: prefer turning keys (they push forward for free).
   }
 
+  const other = otherRobot(bot, rh, rv);
+  // Just bumped another robot: drive out of the clinch for a moment. Both bots
+  // otherwise keep ramming each other and neither can turn away.
+  if (other && other.d < BOT_WIDTH + 24 && now - bot.lastBump < 1500) {
+    const ax = rh - other.h;
+    const av = rv - other.v;
+    const len = Math.hypot(ax, av) || 1;
+    goal = { h: rh + (ax / len) * 220, v: rv + (av / len) * 220 };
+  }
   const steer = routePoint(bot, rh, rv, goal, now);
   const dx = steer.h - rh;
   const dy = steer.v - rv;
   let want = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
 
-  // The other house robot is in the way: turn out around it instead of driving into it
-  // (both hunt the player, so they constantly meet on the way).
-  const other = otherRobot(bot);
+  // The other robot is in the way: turn out around it instead of driving into it.
   if (other) {
     const towards = ((Math.atan2(other.v - rv, other.h - rh) * 180) / Math.PI + 360) % 360;
     const away = (((towards - b.angle + 540) % 360) + 360) % 360 - 180;
-    if (Math.hypot(other.h - rh, other.v - rv) < AVOID && Math.abs(away) < 70) {
+    if (other.d < AVOID && Math.abs(away) < 70) {
       want = (towards + (away >= 0 ? -90 : 90) + 360) % 360;
+    }
+    // Head-on with another robot and almost touching: back off for a moment, or
+    // the two push into each other and neither can turn away.
+    if (other.d < BOT_WIDTH + 10 && Math.abs(away) < 55 && now - bot.lastBump > 900) {
+      bot.detourUntil = now + 650;
+      bot.detourSide = -bot.detourSide;
+      bot.lastBump = now;
     }
   }
 
@@ -844,7 +1112,7 @@ function step(bot: HouseBot) {
     }
   } else if (driving && !closeEnough) {
     keys[2] = '1';
-  }
+  }
 
   // Blocked by a wall or a barrier while driving: back off and turn for a moment.
   if (now - bot.lastProbeAt > 700) {
@@ -880,7 +1148,7 @@ function step(bot: HouseBot) {
     }
     if (bot.firing) keys[4] = keys[5] = keys[6] = '1';
   } else if (holding) {
-    // Dragging: keep the claw pressed until the opponent is on a hazard, then let go so
+    // Dragging: keep the claw pressed until the opponent is on a hazard, then let go so
     // they are dropped there. No other weapons while dragging.
     if (!opponentOnHazard) {
       for (const slot of bot.clawSlots) {
@@ -921,6 +1189,8 @@ function respawn(bot: HouseBot, b: RobotBehavior) {
   }
   b.InitRobot();
   sendSprite(bot.sp, sym('setrob'), robotUnits(bot.start.h, bot.start.v), 0);
+  marker.locH = bot.start.h;
+  marker.locV = bot.start.v;
   pset(b.damageStatus, 'pansar', bot.maxArmour);
   pset(b.damageStatus, 'energy', 100);
   bot.deadUntil = 0;
