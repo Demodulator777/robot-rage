@@ -8,6 +8,8 @@ import {
   saveMap,
   ensureAdminToken,
   setMapInGame,
+  shareMap,
+  adminToken,
 } from './mapdata';
 
 const mapsEl = document.getElementById('maps') as HTMLDivElement;
@@ -42,6 +44,33 @@ function openSettings(m: any) {
   inGameLine.style.fontSize = '12px';
   inGameLine.textContent = m.inGame ? 'This map is in the game rotation.' : 'This map is not in the game rotation.';
   box.append(inGameLine);
+
+  const canManageSharing = !!m.isOwner || !!adminToken();
+  if (canManageSharing) {
+    const shareLine = document.createElement('p');
+    shareLine.style.color = '#7c8794';
+    shareLine.style.fontSize = '12px';
+    shareLine.textContent = m.public ? 'This map is shared (public).' : 'This map is private.';
+    box.append(shareLine);
+
+    const shareBtn = document.createElement('button');
+    shareBtn.textContent = m.public ? 'Unshare (make private)' : 'Share (make public)';
+    shareBtn.style.marginRight = '8px';
+    shareBtn.addEventListener('click', async () => {
+      const makePublic = !m.public;
+      const ok = await shareMap(m.name, makePublic, makePublic);
+      if (ok) {
+        m.public = makePublic;
+        m.publicEdit = makePublic;
+        shareLine.textContent = m.public ? 'This map is shared (public).' : 'This map is private.';
+        shareBtn.textContent = m.public ? 'Unshare (make private)' : 'Share (make public)';
+        alert(m.public ? 'Shared.' : 'Unshared.');
+      } else {
+        alert('Could not change sharing (login/admin token?).');
+      }
+    });
+    box.append(shareBtn);
+  }
 
   const addBtn = document.createElement('button');
   addBtn.textContent = m.inGame ? 'Remove from the game' : 'Add the map to the game';
@@ -145,6 +174,7 @@ async function render() {
       const newName = window.prompt('Name for your copy:', `${m.name} (fork)`);
       if (!newName || !newName.trim()) return;
       const forked = { ...src, name: newName.trim() };
+      delete (forked as any).inGame;
       saveMap(forked);
       window.location.href = `index?editor&clean&map=${encodeURIComponent(forked.name)}`;
     });
