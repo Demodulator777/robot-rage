@@ -1,0 +1,13 @@
+import { chromium } from 'playwright-core';
+const browser = await chromium.launch({ executablePath: 'C:/Users/Admin/AppData/Local/ms-playwright/chromium-1217/chrome-win64/chrome.exe', headless: true, args: ['--headless=new'] });
+const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+const logs = [];
+page.on('console', m => logs.push(m.type() + ': ' + m.text()));
+page.on('pageerror', e => logs.push('PAGEERROR: ' + e.message));
+await page.goto('http://127.0.0.1:8092/index.html?battle4&parts=robotDescription', { waitUntil: 'networkidle' });
+await new Promise(r => setTimeout(r, 12000));
+console.log('TITLE:', await page.title());
+console.log('LOGS:', logs.slice(-20).join('\n'));
+await page.screenshot({ path: 'C:/tmp/battle4-late2.png' });
+await browser.close();
+console.log('done');

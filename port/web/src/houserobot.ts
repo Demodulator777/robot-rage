@@ -750,6 +750,8 @@ export function buildBattleBots() {
       console.error('4-way battle: bot ' + slot.sp + ' not built', e);
     }
   });
+  // The empty chat panel a match puts under its chat box is a hole in a battle HUD.
+  sprite(3).visible = false;
   updateBattleHud();
   G.gBattleBotsReady = 1;
 }
@@ -807,13 +809,16 @@ function retargetWeapons() {
  */
 function updateBattleHud() {
   for (let i = 0; i < 3; i++) {
+    // Keep each stat on one line inside its weapon slot.
+    member('oweapon' + (i + 1) + ' text').wordWrap = false;
     const sp = 20 + i * 10;
     const out = battleRobotOut(sp);
     const beh = sprite(sp).behavior(RobotBehavior);
     const ds = beh?.damageStatus;
     const armour = ds ? Math.max(0, Math.round(Number(pget(ds, 'pansar')))) : 0;
     const battery = ds ? Math.max(0, Math.round(Number(pget(ds, 'energy')))) : 0;
-    member('oweapon' + (i + 1) + ' text').text = 'ROBOT ' + sp / 10 + (out ? ' OUT' : '  A:' + armour + '  B:' + battery);
+    member('oweapon' + (i + 1) + ' text').text = out ? ('R' + sp / 10 + ' OUT') : ('R' + sp / 10 + ' ' + armour + '/' + battery);
+    member('oweapon' + (i + 1) + ' num').text = '';
   }
 }
 
