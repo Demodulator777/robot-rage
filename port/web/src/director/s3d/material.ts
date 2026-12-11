@@ -76,6 +76,8 @@ export interface DirectorMaterialParams {
 }
 
 const vertexShader = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
 uniform int uNumLights;
 uniform int uLightType[${MAX_LIGHTS}];
 uniform vec3 uLightColor[${MAX_LIGHTS}];
@@ -153,11 +155,13 @@ void main() {
     vec2 dv = (uTexTransform[i] * vec4(t + 0.5, 0.0, 1.0)).xy;
     vUv[i] = vec2(dv.x, 1.0 - dv.y);
   }
-  gl_Position = projectionMatrix * viewMatrix * wp;
-}
-`;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+#include <logdepthbuf_vertex>
+}`;
 
 const fragmentShader = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
 uniform float uOpacity;
 uniform int uNumLayers;
 uniform sampler2D uTex0;
@@ -188,6 +192,7 @@ void main() {
   if (uNumLayers > 2) col = combine(col, texture2D(uTex2, vUv[2]), 2);
   if (col.a < 0.004) discard;
   // Fixed-function specular is added after texturing.
+#include <logdepthbuf_fragment>
   gl_FragColor = vec4(clamp(col.rgb + (gl_FrontFacing ? vSpecular : vBackSpecular), 0.0, 1.0), col.a);
 }
 `;
@@ -200,6 +205,9 @@ export function makeDirectorMaterial(rig: LightRig, p: DirectorMaterialParams, h
     vertexShader,
     fragmentShader,
     defines: hasUv1 ? { HAS_UV1: '' } : {},
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
     uniforms: {
       ...rig.uniforms,
       uEmissive: { value: new THREE.Vector3() },

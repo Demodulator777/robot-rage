@@ -57,8 +57,8 @@ function basic(color: number, opacity = 1): THREE.MeshBasicMaterial {
   if (material) return material;
   material =
     opacity >= 1
-      ? new THREE.MeshBasicMaterial({ color })
-      : new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
+      ? new THREE.MeshBasicMaterial({ color, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })
+      : new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   material.userData.shared = true;
   materials.set(key, material);
   return material;
@@ -3148,7 +3148,7 @@ function facadeBox(w: number, h: number, d: number, id: string, theme: BelowThem
   const geometry = new THREE.BoxGeometry(w, h, d);
   // One texture repeat is four windows wide and four storeys tall.
   tileFacade(geometry, w, h, d, 1600);
-  return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: facadeTexture(id, theme) }));
+  return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: facadeTexture(id, theme), polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
 }
 
 /**
@@ -3222,7 +3222,9 @@ export function buildBelow(
   }
 
   // Four facade walls, flush with the floor's edge, running down to the street.
-  const height = roofY - streetY;
+  // Their top sits a few units below the roof so it does not share a plane with the
+  // floor's underside or the cornice above it (z-fighting under the log-depth buffer).
+  const height = roofY - streetY - 6;
   const thick = 260;
   const wall = (x: number, z: number, bw: number, bd: number) => {
     const mesh = facadeBox(bw, height, bd, id, theme);
@@ -3239,7 +3241,7 @@ export function buildBelow(
   const cornice = slabWithHoles(
     { left: rect.left - 350, top: rect.top - 350, right: rect.right + 350, bottom: rect.bottom + 350 },
     240,
-    roofY,
+    roofY - 12,
     holes,
     shade(theme.facade, 0.55),
   );
@@ -3258,10 +3260,12 @@ export function buildBelow(
   // The street, with a larger dark skirt under it so the ground has no visible edge.
   const street = new THREE.Mesh(
     new THREE.PlaneGeometry(CITY_SIZE, CITY_SIZE),
-    new THREE.MeshBasicMaterial({ map: streetTexture(id, theme) }),
+    new THREE.MeshBasicMaterial({ map: streetTexture(id, theme), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
   );
   street.rotation.x = -Math.PI / 2;
-  street.position.set(cx, streetY, cz);
+  // A couple of units below the blocks' bases, so the asphalt and the block bottoms do
+  // not share a plane (z-fighting under the log-depth buffer).
+  street.position.set(cx, streetY - 2, cz);
   g.add(street);
   const skirt = new THREE.Mesh(new THREE.PlaneGeometry(CITY_SIZE * 3, CITY_SIZE * 3), basic(shade(theme.street, 0.6)));
   skirt.rotation.x = -Math.PI / 2;
@@ -3283,10 +3287,10 @@ export function buildBelow(
       // A lighter roof slab, a lit plant box, then an aerial or a chimney on some of them:
       // from the roof next door these are mostly what is seen of the city below.
       const cap = solidBox(fw * 0.94, 140, fd * 0.94, shade(theme.block, 1.9));
-      cap.position.set(bx, streetY + bh + 70, bz);
+      cap.position.set(bx, streetY + bh + 72, bz);
       g.add(cap);
       const plant = solidBox(fw * 0.34, 200, fd * 0.3, shade(theme.block, 1.45));
-      plant.position.set(bx - fw * 0.2, streetY + bh + 240, bz + fd * 0.2);
+      plant.position.set(bx - fw * 0.2, streetY + bh + 242, bz + fd * 0.2);
       g.add(plant);
       if (theme.low && random() > 0.55) {
         const chimney = cyl(120, 160, 1200, shade(theme.block, 1.05), 10);

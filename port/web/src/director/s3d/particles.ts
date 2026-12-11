@@ -32,6 +32,8 @@ export interface ParticleParams {
 }
 
 const vertexShader = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_vertex>
 attribute vec3 offset;
 attribute float tween; // 0 (start values) to 1 (end values); < 0 when dead
 uniform vec3 uColorStart;
@@ -52,17 +54,21 @@ void main() {
   // A camera-facing square of side \`size\` world units.
   center.xy += position.xy * size;
   gl_Position = projectionMatrix * center;
+#include <logdepthbuf_vertex>
   vUv = position.xy + 0.5;
   vColor = vec4(mix(uColorStart, uColorEnd, tween), mix(uBlendStart, uBlendEnd, tween) / 100.0);
 }
 `;
 
 const fragmentShader = /* glsl */ `
+#include <common>
+#include <logdepthbuf_pars_fragment>
 uniform sampler2D uTexture;
 varying vec2 vUv;
 varying vec4 vColor;
 void main() {
   vec4 t = texture2D(uTexture, vec2(vUv.x, 1.0 - vUv.y));
+#include <logdepthbuf_fragment>
   gl_FragColor = vec4(t.rgb * vColor.rgb, t.a * vColor.a);
   if (gl_FragColor.a < 0.004) discard;
 }

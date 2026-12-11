@@ -205,7 +205,7 @@ export class Shockwave3dRenderer implements SpriteRenderer {
     Object.assign(canvas.style, { position: 'absolute', pointerEvents: 'none', display: 'block' });
     canvas.dataset.sprite = String(s.spriteNum);
     p.el.append(canvas);
-    const gl = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+    const gl = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, logarithmicDepthBuffer: true });
     gl.outputColorSpace = THREE.LinearSRGBColorSpace;
     v = {
       canvas,

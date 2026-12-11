@@ -195,7 +195,7 @@ export function buildMapScene(map: GameMap): MapScene {
     const floor = new THREE.Mesh(
       new THREE.ExtrudeGeometry(floorShape, { depth: 200, bevelEnabled: false }),
       [
-        new THREE.MeshBasicMaterial({ map: checkerTexture(), side: THREE.DoubleSide }),
+        new THREE.MeshBasicMaterial({ map: checkerTexture(), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 0 }),
         // The cut faces: the sides of the slab and the rim of the pit. Mid grey, so the
         // thickness of the floor reads at the pit and at the arena's edge.
         new THREE.MeshBasicMaterial({ color: 0x4a545f, side: THREE.DoubleSide }),
@@ -234,17 +234,17 @@ export function buildMapScene(map: GameMap): MapScene {
   }
 
   // Paint on the floor (decals): drawn just above it, never collided with.
-  for (const d of map.decals) {
+  map.decals.forEach((d, di) => {
     const w = (d.right - d.left) * 20;
     const dd = (d.bottom - d.top) * 20;
     const paint = new THREE.Mesh(
       new THREE.PlaneGeometry(w, dd),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(d.color), side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(d.color), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     );
     paint.rotation.x = -Math.PI / 2;
-    paint.position.set(stageX((d.left + d.right) / 2), GROUND + 2, stageZ((d.top + d.bottom) / 2));
+    paint.position.set(stageX((d.left + d.right) / 2), GROUND + 2 + di * 0.5, stageZ((d.top + d.bottom) / 2));
     group.add(paint);
-  }
+  });
 
   // A wall texture skins every wall (or kerb) automatically. The topmost matching layer wins,
   // so it can be changed without touching the individual obstacles.
@@ -298,7 +298,7 @@ export function buildMapScene(map: GameMap): MapScene {
     firePit = { x: pitX, z: pitZ, radius };
     const grate = new THREE.Mesh(
       new THREE.CircleGeometry(radius, 40),
-      new THREE.MeshBasicMaterial({ color: 0x15181d, side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ color: 0x15181d, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
     );
     grate.rotation.x = -Math.PI / 2;
     grate.position.set(pitX, GROUND + 1, pitZ);
@@ -329,6 +329,7 @@ export function buildMapScene(map: GameMap): MapScene {
     // A texture layer the map puts on this prop, before it is turned and placed.
     if (prop.skin) applyPropSkin(built, prop.skin, prop.skinTile);
     built.name = `prop-${index}`;
+    built.renderOrder = index;
     built.position.set(stageX(prop.h), GROUND + prop.elevation, stageZ(prop.v));
     built.rotation.y = THREE.MathUtils.degToRad(prop.rotation);
     built.scale.setScalar(Math.max(0.1, prop.scale));
@@ -519,7 +520,7 @@ function buildTrap(group: THREE.Group, r: Rect): Trap {
   const trapD = (r.bottom - r.top) * 20;
   const plate = new THREE.Mesh(
     new THREE.BoxGeometry(trapW, 8, trapD),
-    new THREE.MeshBasicMaterial({ color: 0x2a2f38 }),
+    new THREE.MeshBasicMaterial({ color: 0x2a2f38, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
   );
   plate.position.set(trapX, GROUND + 1, trapZ);
   group.add(plate);
@@ -700,6 +701,9 @@ function buildImageLayers(group: THREE.Group, map: GameMap) {
       opacity,
       side: THREE.DoubleSide,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
     const mesh = new THREE.Mesh(geometry, material);
     const x = stageX(area.h);
@@ -708,7 +712,7 @@ function buildImageLayers(group: THREE.Group, map: GameMap) {
     if (layer.mode === 'floor') {
       // A hair above the slab, under the paint, decals and hazard bars (those sit at
       // GROUND + 1 to +4), and one small step per layer so floor textures stack.
-      mesh.position.set(x, GROUND + layer.elevation + 0.5 + index * 0.2, z);
+      mesh.position.set(x, GROUND + layer.elevation + 1 + index * 2, z);
       mesh.rotation.y = rotation;
     } else {
       mesh.position.set(x, GROUND + layer.elevation + height / 2, z);
@@ -756,8 +760,8 @@ function hazardStripes(group: THREE.Group, x0: number, z0: number, x1: number, z
   const length = Math.hypot(x1 - x0, z1 - z0);
   const count = Math.max(1, Math.round(length / 420));
   const angle = Math.atan2(z1 - z0, x1 - x0);
-  const warning = new THREE.MeshBasicMaterial({ color: 0xd8a72c });
-  const dark = new THREE.MeshBasicMaterial({ color: 0x1b1f26 });
+  const warning = new THREE.MeshBasicMaterial({ color: 0xd8a72c, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const dark = new THREE.MeshBasicMaterial({ color: 0x1b1f26, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   for (let i = 0; i < count; i++) {
     const t = (i + 0.5) / count;
     const bar = new THREE.Mesh(

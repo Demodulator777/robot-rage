@@ -41,7 +41,7 @@ export interface MapPreview {
 export function createMapPreview(canvas: HTMLCanvasElement): MapPreview {
   THREE.ColorManagement.enabled = false;
 
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
   renderer.setPixelRatio(devicePixelRatio || 1);
 
