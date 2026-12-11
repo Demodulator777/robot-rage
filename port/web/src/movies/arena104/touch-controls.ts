@@ -86,7 +86,7 @@ class TouchControls {
   private readonly presses = new Map<string, { el: HTMLDivElement; time: number; stop: boolean }>();
   /** Keys lifted by a tap that wait TAP_MS from the press before they go up. */
   private readonly releases = new Map<string, number>();
-  private stickPointer: number | null = null;
+  private stickPointers = new Map<number, { clientX: number; clientY: number }>();
   private shown = false;
   private labels = '';
   private size = '';
@@ -141,7 +141,7 @@ class TouchControls {
     for (const id of this.releases.values()) clearTimeout(id);
     this.releases.clear();
     for (const k of [...this.held]) this.set(k, false);
-    this.stickPointer = null;
+    this.stickPointers.clear();
     this.knob.style.transform = '';
     this.presses.clear();
     this.locked.clear();
@@ -239,41 +239,77 @@ class TouchControls {
 
   private bindStick() {
     const el = this.stick;
-    const move = (e: PointerEvent) => {
+    const recompute = () => {
       const r = el.getBoundingClientRect();
       const R = r.width / 2;
-      let dx = (e.clientX - r.left - R) / R;
-      let dy = (e.clientY - r.top - R) / R;
-      const len = Math.hypot(dx, dy);
-      // Eight directions of 45 degrees each, past a dead zone in the middle.
-      const go = len > 0.22;
-      const ux = go ? dx / len : 0;
-      const uy = go ? dy / len : 0;
       const T = Math.sin(Math.PI / 8);
+      let sx = 0;
+      let sy = 0;
+      let count = 0;
+      let kx = 0;
+      let ky = 0;
+      for (const pt of this.stickPointers.values()) {
+        let dx = (pt.clientX - r.left - R) / R;
+        let dy = (pt.clientY - r.top - R) / R;
+        const len = Math.hypot(dx, dy);
+        if (len <= 0.22) continue;
+        const ux = dx / len;
+        const uy = dy / len;
+        sx += ux;
+        sy += uy;
+        count++;
+        kx += Math.max(-1, Math.min(1, dx));
+        ky += Math.max(-1, Math.min(1, dy));
+      }
+      let ux = 0;
+      let uy = 0;
+      if (count > 0) {
+        const len = Math.hypot(sx, sy);
+        if (len > 0) {
+          ux = sx / len;
+          uy = sy / len;
+        }
+      }
       this.set('ArrowUp', uy < -T);
       this.set('ArrowDown', uy > T);
       this.set('ArrowLeft', ux < -T);
       this.set('ArrowRight', ux > T);
-      if (len > 0.6) (dx *= 0.6 / len), (dy *= 0.6 / len);
-      this.knob.style.transform = `translate(${dx * R}px, ${dy * R}px)`;
+      if (count > 0) {
+        let dx = ux;
+        let dy = uy;
+        if (Math.hypot(dx, dy) > 0.6) {
+          const l = Math.hypot(dx, dy);
+          dx *= 0.6 / l;
+          dy *= 0.6 / l;
+        }
+        this.knob.style.transform = `translate(${dx * R}px, ${dy * R}px)`;
+      } else {
+        this.knob.style.transform = '';
+      }
     };
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      if (this.stickPointer !== null) return;
-      this.stickPointer = e.pointerId;
-      el.setPointerCapture(e.pointerId);
-      move(e);
+      if (this.stickPointers.has(e.pointerId)) return;
+      this.stickPointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+      try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      recompute();
     });
     el.addEventListener('pointermove', (e) => {
-      if (e.pointerId === this.stickPointer) move(e);
+      if (!this.stickPointers.has(e.pointerId)) return;
+      this.stickPointers.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
+      recompute();
     });
     const end = (e: PointerEvent) => {
       e.stopPropagation();
-      if (e.pointerId !== this.stickPointer) return;
-      this.stickPointer = null;
-      for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) this.set(k, false);
-      this.knob.style.transform = '';
+      if (!this.stickPointers.has(e.pointerId)) return;
+      this.stickPointers.delete(e.pointerId);
+      if (this.stickPointers.size === 0) {
+        for (const k of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) this.set(k, false);
+        this.knob.style.transform = '';
+      } else {
+        recompute();
+      }
     };
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
