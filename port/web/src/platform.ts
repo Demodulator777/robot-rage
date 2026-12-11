@@ -10,6 +10,9 @@ import {
   setMapInGame,
   shareMap,
   adminToken,
+  FLOOR,
+  mapExtents,
+  KERB_HEIGHT,
 } from './mapdata';
 
 const mapsEl = document.getElementById('maps') as HTMLDivElement;
@@ -101,6 +104,76 @@ function openSettings(m: any) {
   settingsModal = modal;
 }
 
+function drawMapPreview(canvas: HTMLCanvasElement, map: any) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.fillStyle = '#0b0d10';
+  ctx.fillRect(0, 0, w, h);
+  const ext = mapExtents(map);
+  const pad = 8;
+  const scale = Math.min((w - pad * 2) / Math.max(1, ext.right - ext.left), (h - pad * 2) / Math.max(1, ext.bottom - ext.top));
+  const ox = (w - (ext.right - ext.left) * scale) / 2 - ext.left * scale;
+  const oy = (h - (ext.bottom - ext.top) * scale) / 2 - ext.top * scale;
+  const px = (x: number) => ox + x * scale;
+  const py = (y: number) => oy + y * scale;
+  // floor
+  ctx.fillStyle = '#151b22';
+  ctx.fillRect(px(ext.left), py(ext.top), (ext.right - ext.left) * scale, (ext.bottom - ext.top) * scale);
+  // walls
+  for (const wl of map.walls ?? []) {
+    ctx.fillStyle = wl.height <= KERB_HEIGHT ? '#8e97a6' : '#4aa09a';
+    ctx.fillRect(px(wl.left), py(wl.top), (wl.right - wl.left) * scale, (wl.bottom - wl.top) * scale);
+  }
+  // pit
+  if (map.pit) {
+    const p = map.pit;
+    ctx.fillStyle = '#7d8895';
+    ctx.fillRect(px(p.left - 6), py(p.top - 6), (p.right - p.left + 12) * scale, (p.bottom - p.top + 12) * scale);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(px(p.left), py(p.top), (p.right - p.left) * scale, (p.bottom - p.top) * scale);
+  }
+  // fire pit
+  if (map.firePit) {
+    ctx.beginPath();
+    ctx.arc(px(map.firePit.h), py(map.firePit.v), map.firePit.radius * scale, 0, Math.PI * 2);
+    ctx.fillStyle = '#15181d';
+    ctx.fill();
+    ctx.strokeStyle = '#5a6270';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  // traps
+  for (const t of map.traps ?? []) {
+    ctx.fillStyle = '#2a2f38';
+    ctx.fillRect(px(t.left), py(t.top), (t.right - t.left) * scale, (t.bottom - t.top) * scale);
+    ctx.strokeStyle = '#b3703a';
+    ctx.strokeRect(px(t.left) + 0.5, py(t.top) + 0.5, (t.right - t.left) * scale, (t.bottom - t.top) * scale);
+  }
+  // fences
+  for (const f of map.fences ?? []) {
+    ctx.strokeStyle = '#8b95a3';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(px(f.h), py(f.top));
+    ctx.lineTo(px(f.h), py(f.bottom));
+    ctx.stroke();
+  }
+  // floor holes
+  for (const hole of map.floorHoles ?? []) {
+    ctx.fillStyle = '#0b0d10';
+    ctx.fillRect(px(hole.left), py(hole.top), (hole.right - hole.left) * scale, (hole.bottom - hole.top) * scale);
+  }
+  // props as small dots
+  for (const prop of map.props ?? []) {
+    ctx.fillStyle = '#6f8aa6';
+    ctx.beginPath();
+    ctx.arc(px(prop.h), py(prop.v), 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 async function render() {
   mapsEl.textContent = 'Loading...';
   const maps = await listMaps();
@@ -120,6 +193,17 @@ async function render() {
     const card = document.createElement('div');
     card.className = 'card';
     card.style.position = 'relative';
+
+    const previewCanvas = document.createElement('canvas');
+    previewCanvas.width = 240;
+    previewCanvas.height = 140;
+    previewCanvas.style.width = '100%';
+    previewCanvas.style.height = '140px';
+    previewCanvas.style.display = 'block';
+    previewCanvas.style.borderRadius = '6px';
+    previewCanvas.style.marginBottom = '8px';
+    previewCanvas.style.background = '#0b0d10';
+    card.append(previewCanvas);
 
     const titleRow = document.createElement('div');
     titleRow.className = 'row';
@@ -190,6 +274,7 @@ async function render() {
 
 
     card.append(titleRow, meta, row);
+    void getMap(m.name).then((map) => { if (map) drawMapPreview(previewCanvas, map); });
     mapsEl.append(card);
   }
 }
