@@ -223,6 +223,20 @@ export class MultiuserXtra {
   }
 
   /**
+   * Not Director's: a practice match against a bot listens like a match host, so the
+   * relay lists it and copies its frames to spectators (server/relay.mjs). `opponent`
+   * is the bot's name, for the lobby's list. Nothing ever connects to it as a player.
+   */
+  publishPractice(user: string, opponent: string): number {
+    this.userID = user;
+    this.mode = 'smus';
+    this.listener = true;
+    this.peers = [];
+    this.open(`${wsBase()}/ws/p2p/listen?addr=${encodeURIComponent(myAddress())}&user=${encodeURIComponent(user)}${sidParam()}&practice=${encodeURIComponent(opponent)}`, null, false);
+    return 0;
+  }
+
+  /**
    * sendNetMessage(recipients, subject, content) or
    * sendNetMessage([#recipients:, #subject:, #content:, #udp:]). Recipients are a name or
    * a list of names. In #text mode only the content goes out, as text.

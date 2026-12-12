@@ -41,13 +41,16 @@ export function InitMultiUser() {
  * A spectator's arena shows the two players' robots: a message from the player who
  * owns robot 1 (gUserData) moves sprite 10, one from the other player moves sprite 20.
  */
-function watcherRobot(sender: LValue): number {
-  // The relay tags each frame with the side that sent it (multiuser.ts).
+function watcherRobot(sender: LValue, content: LValue): number {
+  // A practice match sends both robots' frames from one page, each with its sprite
+  // (`sp`); a match's relay tags each frame with the side that sent it (multiuser.ts).
+  const own = objectp(content) ? Number(pget(content, 'sp')) : NaN;
+  if (own === 10 || own === 20) return own;
   return lingoString(sender) === '(player1)' ? 10 : 20;
 }
 
 function watcherFrame(sender: LValue, subject: LValue, content: LValue) {
-  const sp = watcherRobot(sender);
+  const sp = watcherRobot(sender, content);
   if (eq(subject, '!')) {
     sendSprite(sp, s('receivedEvent'), pget(content, 'x'), pget(content, 'y'), pget(content, 'dx'), pget(content, 'dy'), pget(content, 'angle'), pget(content, 'speed'), 0);
     sendSprite(sp, s('keyEvent'), pget(content, 'keymap'), 0);

@@ -242,7 +242,7 @@ export class Relay {
   // `clientAddress`: the player's real address (for kicks and the log); `admit(user)`
   // a reason to refuse that robot, or undefined.
   // `authenticate(sid, name)`: whether the session owns that robot (see the top).
-  listen(ws, { addr, user, sid }, { clientAddress = "", admit = () => undefined, authenticate = () => false } = {}) {
+  listen(ws, { addr, user, sid, practice }, { clientAddress = "", admit = () => undefined, authenticate = () => false } = {}) {
     if (!addr || !user) return ws.close(1008, "addr and user required");
     ws.clientAddress = clientAddress;
     const refused = admit(user);
@@ -254,7 +254,9 @@ export class Relay {
       this.log(`relay: ${user} refused at ${addr} (${previous.user} listens there, ${clientAddress})`);
       return ws.close(1008, "address in use");
     }
-    const host = { ws, user, authenticated, peers: new Map(), watchers: new Set(), state: { buffer: Buffer.alloc(0) } };
+    // A practice match against a bot has no peer: it only publishes its frames, and
+    // `practice` is the bot's name (the lobby lists it like a match).
+    const host = { ws, user, authenticated, practice: practice ? String(practice) : undefined, peers: new Map(), watchers: new Set(), state: { buffer: Buffer.alloc(0) } };
     this.hosts.set(addr, host);
     if (previous) {
       previous.replaced = true;
@@ -447,6 +449,10 @@ export class Relay {
   liveMatches() {
     const list = [];
     for (const [addr, host] of this.hosts) {
+      if (host.practice) {
+        list.push({ addr, host: host.user, players: [host.user, host.practice], practice: true });
+        continue;
+      }
       if (!host.peers.size) continue;
       list.push({ addr, host: host.user, players: [host.user, ...[...host.peers.values()].map((p) => p.name)] });
     }

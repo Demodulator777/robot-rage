@@ -224,7 +224,10 @@ export function updateSpikeTrap() {
   const now = the.milliSeconds;
   for (const trap of traps) {
     const on = new Set<number>();
-    for (const n of [10, 20]) {
+    // A 4-way battle has three bots on sprites 20, 30 and 90; every robot that stands on
+    // the plate is hurt.
+    const sprites = G.gBattle4 === 1 ? [10, 20, 30, 90] : [10, 20];
+    for (const n of sprites) {
       const s = sprite(n);
       if (!s || !s.member || !onPlate(trap.rect, s)) continue;
       const state = (s.getProp('state') as { name?: string } | undefined)?.name;

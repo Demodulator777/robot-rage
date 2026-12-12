@@ -12,6 +12,8 @@ interface LiveMatch {
   addr: string;
   host: string;
   players: string[];
+  /** A practice match against a bot: no player to connect, the page publishes its frames. */
+  practice?: boolean;
 }
 
 const REFRESH_MS = 5000;
@@ -53,6 +55,8 @@ const watchCss = [
 function watchUrl(match: LiveMatch): string {
   const [p1 = '', p2 = ''] = match.players;
   const q = new URLSearchParams({ watch: match.addr, p1, p2 });
+  // A bot has no profile on the server: the spectator builds it from the lobby's list.
+  if (match.practice) q.set('practice', '1');
   return `/index.html?${q}`;
 }
 

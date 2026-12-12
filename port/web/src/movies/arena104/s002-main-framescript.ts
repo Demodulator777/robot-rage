@@ -356,23 +356,30 @@ export class MainFramescript {
   checkCollision() {
     // A 4-way battle has three opponents (sprites 20, 30 and 90); a match has one.
     const opponents = G.gBattle4 === 1 ? [20, 30, 90] : [this.opponentSp];
+    // The robots to compare: this page's own robot and each opponent. Robot 1 is on
+    // sprite 10 and robot 2 on sprite 20, but the player who joined is robot 2, and an
+    // opponent sprite of 10 would make `intersects(10, opp)` test sprite 10 against
+    // itself: always true. So the two robots lose 1 armour every 400 ms and the joining
+    // player breaks about 20 s after the countdown. Compare the two robots instead.
+    const mine = G.gBattle4 === 1 ? 10 : this.playerSp;
     for (const opp of opponents) {
-      if (!intersects(10, opp)) continue;
-      if (sp(10, 'state') === s('fast') || sp(opp, 'state') === s('fast')) {
+      if (opp === mine) continue;
+      if (!intersects(mine, opp)) continue;
+      if (sp(mine, 'state') === s('fast') || sp(opp, 'state') === s('fast')) {
         continue;
       }
-      const dx10 = sp(10, 'dx');
-      const dy10 = sp(10, 'dy');
-      const angle10 = sp(10, 'angle');
-      const speed10 = sp(10, 'speed');
+      const dxMine = sp(mine, 'dx');
+      const dyMine = sp(mine, 'dy');
+      const angleMine = sp(mine, 'angle');
+      const speedMine = sp(mine, 'speed');
       if (the.milliSeconds > n(G.gLastHitTime) + 400) {
         playsound('regular_krock', 255);
         sendSprite(this.playerSp, s('damage'), 1, s('no'));
         sendSprite(opp, s('damage'), 1, s('no'));
         G.gLastHitTime = the.milliSeconds;
       }
-      sendSprite(10, s('hit'), sp(opp, 'dx'), sp(opp, 'dy'), sp(opp, 'angle'), sp(opp, 'speed'));
-      sendSprite(opp, s('hit'), dx10, dy10, angle10, speed10);
+      sendSprite(mine, s('hit'), sp(opp, 'dx'), sp(opp, 'dy'), sp(opp, 'angle'), sp(opp, 'speed'));
+      sendSprite(opp, s('hit'), dxMine, dyMine, angleMine, speedMine);
     }
     // A robot on the pit or on a floor hole tips into it. In a 4-way battle all four
     // robots are simulated here, so every one of them can fall; in a match the
@@ -484,6 +491,30 @@ export class MainFramescript {
     infoList.addProp('action', 'PING');
     this.pnetId = RobotWarsSend(lingoString(dot(G.gVersionList, 'mainasp', 'version')), infoList);
     this.state = s('waitforpong');
+  }
+
+  /**
+   * A practice match's frames for its spectators: the relay copies what this page sends
+   * (director/multiuser.publishPractice) to every watch socket. The player and the bot go
+   * in their own '!' message, each with the sprite it belongs to (`sp`), because one
+   * page sends both sides.
+   */
+  private publishFrame() {
+    if (G.gPublishMatch !== 1 || !G.gBotMatch) return;
+    const m = G.muInstance;
+    if (!m || !m.connected) return;
+    for (const n0 of [this.playerSp, this.opponentSp]) {
+      const ds = sp(n0, 'damageStatus');
+      if (!ds) continue;
+      m.sendNetMessage(
+        new LList(),
+        '!',
+        propList(
+          s('x'), sp(n0, 'x'), s('y'), sp(n0, 'y'), s('dx'), sp(n0, 'dx'), s('dy'), sp(n0, 'dy'), s('angle'), sp(n0, 'angle'),
+          s('speed'), sp(n0, 'speed'), s('keymap'), lingoString(sp(n0, 'keymap')), s('ds'), ds, s('SL'), 0, s('sp'), n0,
+        ),
+      );
+    }
   }
 
   /** The countdown's numbers grow, turn and fade in over a second (t ms). */
@@ -669,6 +700,8 @@ export class MainFramescript {
         }
       } else if (botMatch()) {
         updateLobbyBot();
+        // A practice match publishes both robots for its spectators (see publishFrame).
+        if (mod(this.pCounter, 15) === 0) this.publishFrame();
       }
       if (G.gWatchMatch !== 1) {
         // A spectator drives nothing and reports nothing: its robots are the two
@@ -908,6 +941,10 @@ export class MainFramescript {
       puppetSprite(i, 0);
     }
     the.actorList = [];
+    // A practice match's published frames end with the round: no ghost entry in the
+    // lobby's list, and the spectators' connections close (server/relay.mjs).
+    if (G.gPublishMatch === 1 && G.muInstance) G.muInstance.breakConnection();
+    G.gPublishMatch = 0;
   }
 
   gameover() {

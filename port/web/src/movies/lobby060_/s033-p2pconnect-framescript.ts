@@ -86,7 +86,11 @@ export class P2PConnectFramescript extends Behavior {
         G.gPlayer = dot(G.gUserData, 'robotname');
         G.gOpponent = bot.name;
         G.gPlayerNumber = 1;
+        // The practice match publishes its two robots, so the lobby's live list can
+        // offer it to spectators (s002 publishFrame, server/relay.mjs).
         G.muInstance = newMultiuser();
+        G.gPublishMatch = 1;
+        G.muInstance.publishPractice(String(dot(G.gUserData, 'robotname')), bot.name);
         if (G.gLobbydata instanceof LPropList) G.gLobbydata.setaProp(sym('rankgame'), 0);
         const infoList = new LPropList();
         infoList.addProp(sym('action'), 'beginbotmatch');

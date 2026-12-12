@@ -37,6 +37,7 @@ import { parseIniFile } from './movies/loader002/s004-ini';
 import { text2image } from './movies/robotwars/s007-jump-movie';
 import { rocket_encrypt } from './movies/robotwars/s072-rocket-encrypt';
 import { parts } from './parts';
+import { lobbyBotCard, lobbyBotFromName } from './lobbybots';
 
 const query = new URLSearchParams(location.search);
 const API = `${location.origin}/api/`;
@@ -178,8 +179,13 @@ async function main() {
       if (prop(r, 'err') !== 0 || !(prop(r, 'propertyList') instanceof LPropList)) throw new Error(`no robot ${name}`);
       return r;
     };
+    // A practice match's opponent is a lobby bot: it has no server profile, so it is
+    // built from the lobby's own list (the watch URL carries practice=1).
+    const practiceWatch = query.get('practice') === '1';
+    const bot = practiceWatch ? lobbyBotFromName(query.get('p2') ?? '') : undefined;
+    if (practiceWatch && !bot) throw new Error(`no bot ${query.get('p2') ?? ''}`);
     const p1 = await byName(query.get('p1') ?? '');
-    const p2 = await byName(query.get('p2') ?? '');
+    const p2 = bot ? lobbyBotCard(bot) : await byName(query.get('p2') ?? '');
     ud = p1;
     opponent = p2;
   }

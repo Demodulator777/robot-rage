@@ -95,7 +95,7 @@ function makeBot(
     draws: chassis.draws,
         ranked: id <= -105 || human,
     human,
-    room: human ? `rw${String(1 + Math.floor(Math.random() * 14)).padStart(2, '0')}${['e', 'w', 'n', 's', '1', '2', '3'][Math.floor(Math.random() * 7)]}` : 'rw01e',
+    room: human ? `rw${String(1 + Math.floor(Math.random() * 14)).padStart(2, '0')}${['e', 'w', 'n', 's', '1', '2', '3'][Math.floor(Math.random() * 7)]}` : 'rw11e',
     inMatch: false,
     propertyList: pl,
     map: '',
