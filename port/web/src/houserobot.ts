@@ -479,6 +479,8 @@ interface HouseBot {
   holdSlots: number[];
   /** Until this time (ms) the bot backs away and turns the other way to break a circling dance. */
   escapeUntil: number;
+  /** Time (ms) at which a scheduled escape should start (random 5-10s after detection). */
+  escapePendingAt: number;
   /** Turn direction used while escaping: +1 left, -1 right. */
   escapeSide: number;
   /** Last time the circling check ran (ms). */
@@ -551,6 +553,7 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     dropUntil: 0,
     retreatUntil: 0,
     escapeUntil: 0,
+    escapePendingAt: 0,
     escapeSide: Math.random() < 0.5 ? 1 : -1,
     circleCheckAt: 0,
     circleAngleStart: 0,
@@ -658,6 +661,7 @@ function deploy(bot: HouseBot) {
   bot.deadUntil = 0;
   bot.retreatUntil = 0;
   bot.escapeUntil = 0;
+  bot.escapePendingAt = 0;
   bot.circleCheckAt = 0;
   bot.circleAngleStart = 0;
   bot.circleDistStart = 0;
@@ -1143,13 +1147,19 @@ function step(bot: HouseBot) {
   if (bot.chasing && now - bot.circleCheckAt > 2000) {
     const angleDelta = (((b.angle - bot.circleAngleStart + 540) % 360) + 360) % 360 - 180;
     const distChange = Math.abs(pdist - bot.circleDistStart);
-    if (Math.abs(angleDelta) > 90 && distChange < 40 && now > bot.escapeUntil + 1000) {
-      bot.escapeUntil = now + 5000 + Math.random() * 5000;
+    if (Math.abs(angleDelta) > 90 && distChange < 40 && bot.escapePendingAt === 0 && now > bot.escapeUntil + 1000) {
+      // Start backing up after a random 5-10s, not immediately.
+      bot.escapePendingAt = now + 5000 + Math.random() * 5000;
       bot.escapeSide = angleDelta > 0 ? -1 : 1;
     }
     bot.circleCheckAt = now;
     bot.circleAngleStart = b.angle;
     bot.circleDistStart = pdist;
+  }
+  // When the scheduled time arrives, begin a short back-up + turn.
+  if (bot.escapePendingAt > 0 && now >= bot.escapePendingAt) {
+    bot.escapePendingAt = 0;
+    bot.escapeUntil = now + 1200;
   }
   const armourNow = num(pget(ds, 'pansar'));
   // Low armour: retreat for a while instead of staying in the fight.
@@ -1268,15 +1278,9 @@ function step(bot: HouseBot) {
     }
   }
 
-  // More randomness keeps movement unpredictable and breaks lock-step dances.
-  if (bot.chasing) {
-    if (Math.random() < 0.08) {
-      want = (want + (Math.random() < 0.5 ? -55 : 55) + bot.moveBias * 20 + 360) % 360;
-    }
-    if (Math.random() < 0.04) {
-      // Occasional short pause: stop driving but keep turning.
-      // (handled below by clearing the forward key sometimes)
-    }
+  // A little randomness keeps two bots from circling each other forever.
+  if (bot.chasing && Math.random() < 0.03) {
+    want = (want + (Math.random() < 0.5 ? -35 : 35) + 360) % 360;
   }
   let diff = want - b.angle;
   diff = (((diff + 540) % 360) + 360) % 360 - 180;
@@ -1312,11 +1316,7 @@ function step(bot: HouseBot) {
     // Target is behind: reverse to bring the back weapons to bear.
     keys[3] = '1';
   } else if (driving && !closeEnough) {
-    if (Math.random() < 0.06) {
-      keys[2] = '0'; // brief random pause
-    } else {
-      keys[2] = '1';
-    }
+    keys[2] = '1';
   }
 
   // Blocked by a wall or a barrier while driving: back off and turn for a moment.
@@ -1376,7 +1376,7 @@ function step(bot: HouseBot) {
       }
     }
     bot.firing = false;
-  } else if (inRange && batteryOk && now >= bot.escapeUntil) {
+  } else if (inRange && batteryOk) {
     // Normal weapons fire in bursts; razor discs fire as fast as possible (rapid spam).
     if (now - bot.lastBurst > BURST_MS) {
       bot.firing = !bot.firing;
@@ -1428,8 +1428,14 @@ function step(bot: HouseBot) {
     for (const slot of bot.clawSlots) {
       if (slot >= 0 && slot < 3) keys[4 + slot] = '1';
     }
-    // Hold weapons (drill/saw/rolling pin): keep the button down continuously while in
-    // range, so the weapon stays active instead of spinning up and stopping each burst.
+  } else {
+    bot.firing = false;
+    bot.razorFiring = false;
+  }
+
+  // Hold weapons (saw/drill/rolling pin): keep them on for the whole battle instead of
+  // toggling each burst, so the saw stays spinning until the battle is over.
+  if (bot.chasing && batteryOk) {
     for (const slot of bot.holdSlots) {
       if (slot < 0 || slot >= 3) continue;
       const isBack = bot.backSlots.includes(slot);
@@ -1437,9 +1443,6 @@ function step(bot: HouseBot) {
       if (!isBack && targetBehind) continue;
       keys[4 + slot] = '1';
     }
-  } else {
-    bot.firing = false;
-    bot.razorFiring = false;
   }
 
   const map = keys.join('');
@@ -1468,6 +1471,7 @@ function respawn(bot: HouseBot, b: RobotBehavior) {
   bot.deadUntil = 0;
   bot.retreatUntil = 0;
   bot.escapeUntil = 0;
+  bot.escapePendingAt = 0;
   bot.circleCheckAt = 0;
   bot.circleAngleStart = 0;
   bot.circleDistStart = 0;
