@@ -554,7 +554,12 @@ export class MainFramescript {
       this.makeTie();
       G.gBatt = 0;
     }
-    const st = this.state;
+    let st = this.state;
+    // A spectator never runs the match's countdown: go straight to idle.
+    if (G.gWatchMatch === 1 && st && ['sendready', 'waitOpponent', 'ping', 'three', 'wait3', 'two', 'wait2', 'one', 'wait1', 'Run', 'initfadeout', 'fadeOut', 'Activate'].includes(st.name)) {
+      st = s('idle');
+      this.state = s('idle');
+    }
     if (st === s('init')) {
       this.pCounter = 0;
       this.pCounterTime = the.milliSeconds;
@@ -719,7 +724,7 @@ export class MainFramescript {
       } else if (botMatch()) {
         updateLobbyBot();
         // A practice match publishes both robots for its spectators (see publishFrame).
-        if (mod(this.pCounter, 15) === 0) this.publishFrame();
+        if (mod(this.pCounter, 5) === 0) this.publishFrame();
       }
       if (G.gWatchMatch !== 1) {
         // A spectator drives nothing and reports nothing: its robots are the two
@@ -731,6 +736,8 @@ export class MainFramescript {
           if (!botMatch()) this.sendPosition(this.getKeyMap());
           this.updateBattery();
         }
+      } else if (mod(this.pCounter, 5) === 0) {
+        this.updateBattery();
       }
     } else if (st === s('showResult')) {
       const r = G.gMatchResult;
@@ -969,6 +976,7 @@ export class MainFramescript {
   }
 
   gameover() {
+    if (G.gPublishMatch === 1) send('gameover', propList(s('result'), G.gMatchResult), 'upd', 0);
     sprite(204).locV = sprite(204).locV + 100;
     sprite(205).locV = sprite(205).locV + 100;
     sprite(214).locV = sprite(214).locV + 100;

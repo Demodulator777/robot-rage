@@ -51,15 +51,25 @@ function watcherRobot(sender: LValue, content: LValue): number {
 
 function watcherFrame(sender: LValue, subject: LValue, content: LValue) {
   const sp = watcherRobot(sender, content);
+  if (eq(subject, 'gameover')) {
+    const r = objectp(content) ? pget(content, 'result') : undefined;
+    if (r !== undefined) G.gMatchResult = r;
+    sendSprite(0, s('hideOverlay'));
+    sendSprite(0, s('gameover'));
+    const fr = G.gFrame as { state?: unknown } | undefined;
+    if (fr) fr.state = s('showResult');
+    return;
+  }
   if (eq(subject, '!')) {
     sendSprite(sp, s('receivedEvent'), pget(content, 'x'), pget(content, 'y'), pget(content, 'dx'), pget(content, 'dy'), pget(content, 'angle'), pget(content, 'speed'), 0);
     sendSprite(sp, s('keyEvent'), pget(content, 'keymap'), 0);
     sendSprite(sp, s('updateDamage'), pget(content, 'ds'));
   } else if (eq(subject, 'ready')) {
     sendSprite(sp, s('receivedEvent'), pget(content, 'x'), pget(content, 'y'), pget(content, 'dx'), pget(content, 'dy'), pget(content, 'angle'), pget(content, 'speed'), 0);
-    // A new round: reset this robot so it does not stay frozen from the last round.
+    // A new round: un-freeze this robot so it moves again. Keep its synced position;
+    // re-running InitRobot would reset it to the start and fight the received frame.
     const inst = sprite(sp).scriptInstanceList[0] as { state?: unknown } | undefined;
-    if (inst) inst.state = s('init');
+    if (inst && (inst.state === s('init') || inst.state === s('broken') || inst.state === s('over') || inst.state === s('stop'))) inst.state = s('move');
     sendSprite(0, s('hideOverlay'));
     const fr = G.gFrame as { state?: unknown } | undefined;
     if (fr) fr.state = s('idle');
@@ -69,7 +79,7 @@ function watcherFrame(sender: LValue, subject: LValue, content: LValue) {
     sendSprite(0, s('hideOverlay'));
     for (const n of [10, 20]) {
       const inst = sprite(n).scriptInstanceList[0] as { state?: unknown } | undefined;
-      if (inst) inst.state = s('init');
+      if (inst && (inst.state === s('init') || inst.state === s('broken') || inst.state === s('over') || inst.state === s('stop'))) inst.state = s('move');
     }
     const fr = G.gFrame as { state?: unknown } | undefined;
     if (fr) fr.state = s('idle');
@@ -161,7 +171,7 @@ export function ArenaMessageHandler(me: LValue, Msg: LPropList) {
 
 /** The subjects a spectator applies to a robot (the rest are chat and requests). */
 function kindOfHandled(subject: LValue): boolean {
-  return eq(subject, '!') || eq(subject, 'ready') || eq(subject, 'revenge1') || eq(subject, 'revenge2') || eq(subject, 'draw1') || eq(subject, 'draw2');
+  return eq(subject, '!') || eq(subject, 'ready') || eq(subject, 'revenge1') || eq(subject, 'revenge2') || eq(subject, 'draw1') || eq(subject, 'draw2') || eq(subject, 'gameover');
 }
 
 export function getArenaInfo() {

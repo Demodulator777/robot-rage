@@ -878,8 +878,15 @@ export class RobotBehavior extends Behavior {
     if (n(pget(ds, 'pansar')) > 250) {
       return;
     }
+    const oldPansar = n(pget(this.damageStatus, 'pansar'));
     pset(this.damageStatus, 'energy', pget(ds, 'energy'));
     pset(this.damageStatus, 'pansar', pget(ds, 'pansar'));
+    const newPansar = n(pget(ds, 'pansar'));
+    // A spectator has no collisions of its own: take the death from the host's damage.
+    if (G.gWatchMatch === 1 && oldPansar > 0 && newPansar <= 0 && this.state === s('move')) {
+      this.state = s('broken');
+      this.breakdown();
+    }
   }
 
   receivedEvent(x0: LValue, y0: LValue, dx0: LValue, dy0: LValue, angle0: LValue, speed0: LValue, lag: LValue) {
