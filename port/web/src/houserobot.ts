@@ -477,6 +477,16 @@ interface HouseBot {
   razorSlots: number[];
   /** Weapon slots (0-based) whose weapon stays active while the button is held (drill/saw/rolling pin). */
   holdSlots: number[];
+  /** Until this time (ms) the bot backs away and turns the other way to break a circling dance. */
+  escapeUntil: number;
+  /** Turn direction used while escaping: +1 left, -1 right. */
+  escapeSide: number;
+  /** Last time the circling check ran (ms). */
+  circleCheckAt: number;
+  /** Bot angle when the circling check window started. */
+  circleAngleStart: number;
+  /** Distance to target when the circling check window started. */
+  circleDistStart: number;
   /** When to retreat to start (ms). */
   retreatUntil: number;
   /** Random side bias for movement. */
@@ -540,6 +550,11 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     droppingNails: false,
     dropUntil: 0,
     retreatUntil: 0,
+    escapeUntil: 0,
+    escapeSide: Math.random() < 0.5 ? 1 : -1,
+    circleCheckAt: 0,
+    circleAngleStart: 0,
+    circleDistStart: 0,
     moveBias: Math.random() * 2 - 1,
     deadUntil: 0,
     waypoint: 0,
@@ -642,6 +657,10 @@ function deploy(bot: HouseBot) {
   pset(behavior.damageStatus, 'energy', 100);
   bot.deadUntil = 0;
   bot.retreatUntil = 0;
+  bot.escapeUntil = 0;
+  bot.circleCheckAt = 0;
+  bot.circleAngleStart = 0;
+  bot.circleDistStart = 0;
   bot.waypoint = 0;
   bot.chasing = false;
   bot.firing = false;
@@ -1113,6 +1132,25 @@ function step(bot: HouseBot) {
   // The target has crashed: there is nothing to hunt.
   const playerState = sprite(targetSp).getProp('state') as { name?: string } | undefined;
   const playerOut = !!playerState && ['stop', 'broken', 'fall', 'over'].includes(playerState.name ?? '');
+
+  // Detect a circling dance: the bot keeps turning around the player without closing in.
+  // Break it by backing away and turning the other way for a random 5-10 seconds.
+  if (bot.circleCheckAt === 0) {
+    bot.circleCheckAt = now;
+    bot.circleAngleStart = b.angle;
+    bot.circleDistStart = pdist;
+  }
+  if (bot.chasing && now - bot.circleCheckAt > 2000) {
+    const angleDelta = (((b.angle - bot.circleAngleStart + 540) % 360) + 360) % 360 - 180;
+    const distChange = Math.abs(pdist - bot.circleDistStart);
+    if (Math.abs(angleDelta) > 90 && distChange < 40 && now > bot.escapeUntil + 1000) {
+      bot.escapeUntil = now + 5000 + Math.random() * 5000;
+      bot.escapeSide = angleDelta > 0 ? -1 : 1;
+    }
+    bot.circleCheckAt = now;
+    bot.circleAngleStart = b.angle;
+    bot.circleDistStart = pdist;
+  }
   const armourNow = num(pget(ds, 'pansar'));
   // Low armour: retreat for a while instead of staying in the fight.
   if (armourNow > 0 && armourNow < 25 && bot.retreatUntil === 0) {
@@ -1230,9 +1268,15 @@ function step(bot: HouseBot) {
     }
   }
 
-  // A little randomness keeps two bots from circling each other forever.
-  if (bot.chasing && Math.random() < 0.03) {
-    want = (want + (Math.random() < 0.5 ? -35 : 35) + 360) % 360;
+  // More randomness keeps movement unpredictable and breaks lock-step dances.
+  if (bot.chasing) {
+    if (Math.random() < 0.08) {
+      want = (want + (Math.random() < 0.5 ? -55 : 55) + bot.moveBias * 20 + 360) % 360;
+    }
+    if (Math.random() < 0.04) {
+      // Occasional short pause: stop driving but keep turning.
+      // (handled below by clearing the forward key sometimes)
+    }
   }
   let diff = want - b.angle;
   diff = (((diff + 540) % 360) + 360) % 360 - 180;
@@ -1268,7 +1312,11 @@ function step(bot: HouseBot) {
     // Target is behind: reverse to bring the back weapons to bear.
     keys[3] = '1';
   } else if (driving && !closeEnough) {
-    keys[2] = '1';
+    if (Math.random() < 0.06) {
+      keys[2] = '0'; // brief random pause
+    } else {
+      keys[2] = '1';
+    }
   }
 
   // Blocked by a wall or a barrier while driving: back off and turn for a moment.
@@ -1290,6 +1338,16 @@ function step(bot: HouseBot) {
     keys[2] = '0';
     keys[bot.detourSide > 0 ? 1 : 0] = '1';
     keys[3] = '1';
+  }
+
+  // Break a circling dance: back up and turn the opposite way for a random 5-10s.
+  if (now < bot.escapeUntil) {
+    keys[0] = '0';
+    keys[1] = '0';
+    keys[2] = '0';
+    keys[3] = '1';
+    if (bot.escapeSide > 0) keys[1] = '1';
+    else keys[0] = '1';
   }
 
   // Shots come in bursts, aimed forward: the behavior fires when a weapon key goes
@@ -1318,7 +1376,7 @@ function step(bot: HouseBot) {
       }
     }
     bot.firing = false;
-  } else if (inRange && batteryOk) {
+  } else if (inRange && batteryOk && now >= bot.escapeUntil) {
     // Normal weapons fire in bursts; razor discs fire as fast as possible (rapid spam).
     if (now - bot.lastBurst > BURST_MS) {
       bot.firing = !bot.firing;
@@ -1409,6 +1467,10 @@ function respawn(bot: HouseBot, b: RobotBehavior) {
   pset(b.damageStatus, 'energy', 100);
   bot.deadUntil = 0;
   bot.retreatUntil = 0;
+  bot.escapeUntil = 0;
+  bot.circleCheckAt = 0;
+  bot.circleAngleStart = 0;
+  bot.circleDistStart = 0;
   bot.waypoint = 0;
   bot.chasing = false;
   bot.firing = false;
