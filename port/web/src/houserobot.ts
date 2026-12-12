@@ -485,10 +485,14 @@ interface HouseBot {
   escapeSide: number;
   /** Last time the circling check ran (ms). */
   circleCheckAt: number;
+  /** Per-bot interval (ms) between circling checks, to desync bots. */
+  circleCheckInterval: number;
   /** Bot angle when the circling check window started. */
   circleAngleStart: number;
   /** Distance to target when the circling check window started. */
   circleDistStart: number;
+  /** How long (ms) an escape backs up and turns. */
+  escapeDuration: number;
   /** When to retreat to start (ms). */
   retreatUntil: number;
   /** Random side bias for movement. */
@@ -556,8 +560,10 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     escapePendingAt: 0,
     escapeSide: Math.random() < 0.5 ? 1 : -1,
     circleCheckAt: 0,
+    circleCheckInterval: 1600 + Math.floor(Math.random() * 1000),
     circleAngleStart: 0,
     circleDistStart: 0,
+    escapeDuration: 900 + Math.floor(Math.random() * 700),
     moveBias: Math.random() * 2 - 1,
     deadUntil: 0,
     waypoint: 0,
@@ -663,8 +669,10 @@ function deploy(bot: HouseBot) {
   bot.escapeUntil = 0;
   bot.escapePendingAt = 0;
   bot.circleCheckAt = 0;
+  bot.circleCheckInterval = 1600 + Math.floor(Math.random() * 1000);
   bot.circleAngleStart = 0;
   bot.circleDistStart = 0;
+  bot.escapeDuration = 900 + Math.floor(Math.random() * 700);
   bot.waypoint = 0;
   bot.chasing = false;
   bot.firing = false;
@@ -1072,8 +1080,8 @@ function separatePair(a: HouseBot, b: HouseBot) {
   // A living bot that has bumped another (or a wreck) backs off for a moment, or
   // the two keep pushing into each other and neither can turn away.
   const now = the.milliSeconds;
-  if (!aDead) { a.lastBump = now; a.detourUntil = now + 900; a.detourSide = Math.random() < 0.5 ? 1 : -1; }
-  if (!bDead) { b.lastBump = now; b.detourUntil = now + 900; b.detourSide = Math.random() < 0.5 ? 1 : -1; }
+  if (!aDead) { a.lastBump = now; a.detourUntil = now + 700 + Math.floor(Math.random() * 600); a.detourSide = Math.random() < 0.5 ? 1 : -1; }
+  if (!bDead) { b.lastBump = now; b.detourUntil = now + 700 + Math.floor(Math.random() * 600); b.detourSide = Math.random() < 0.5 ? 1 : -1; }
 }
 
 function step(bot: HouseBot) {
@@ -1116,7 +1124,8 @@ function step(bot: HouseBot) {
     let bestD = Infinity;
     for (const sp of BATTLE_SPRITES) {
       if (sp === bot.sp || battleRobotOut(sp)) continue;
-      const d = Math.hypot(sprite(sp).locH - rh, sprite(sp).locV - rv);
+      // Jitter the distance so bots do not all lock onto the same nearest target.
+      const d = Math.hypot(sprite(sp).locH - rh, sprite(sp).locV - rv) * (0.75 + Math.random() * 0.5);
       if (d < bestD) {
         bestD = d;
         targetSp = sp;
@@ -1144,22 +1153,23 @@ function step(bot: HouseBot) {
     bot.circleAngleStart = b.angle;
     bot.circleDistStart = pdist;
   }
-  if (bot.chasing && now - bot.circleCheckAt > 2000) {
+  if (bot.chasing && now - bot.circleCheckAt > bot.circleCheckInterval) {
     const angleDelta = (((b.angle - bot.circleAngleStart + 540) % 360) + 360) % 360 - 180;
     const distChange = Math.abs(pdist - bot.circleDistStart);
     if (Math.abs(angleDelta) > 90 && distChange < 40 && bot.escapePendingAt === 0 && now > bot.escapeUntil + 1000) {
-      // Start backing up after a random 5-10s, not immediately.
-      bot.escapePendingAt = now + 5000 + Math.random() * 5000;
-      bot.escapeSide = angleDelta > 0 ? -1 : 1;
+      // Start backing up after a random 4-9s, not immediately.
+      bot.escapePendingAt = now + 4000 + Math.random() * 5000;
+      bot.escapeSide = Math.random() < 0.5 ? -bot.escapeSide : (angleDelta > 0 ? -1 : 1);
     }
     bot.circleCheckAt = now;
+    bot.circleCheckInterval = 1600 + Math.floor(Math.random() * 1000);
     bot.circleAngleStart = b.angle;
     bot.circleDistStart = pdist;
   }
   // When the scheduled time arrives, begin a short back-up + turn.
   if (bot.escapePendingAt > 0 && now >= bot.escapePendingAt) {
     bot.escapePendingAt = 0;
-    bot.escapeUntil = now + 1200;
+    bot.escapeUntil = now + bot.escapeDuration;
   }
   const armourNow = num(pget(ds, 'pansar'));
   // Low armour: retreat for a while instead of staying in the fight.
@@ -1272,16 +1282,17 @@ function step(bot: HouseBot) {
     // Head-on with another robot and almost touching: back off for a moment, or
     // the two push into each other and neither can turn away.
     if (other.d < BOT_SIZE + 10 && Math.abs(away) < 55 && now - bot.lastBump > 900) {
-      bot.detourUntil = now + 650;
+      bot.detourUntil = now + 500 + Math.floor(Math.random() * 400);
       bot.detourSide = -bot.detourSide;
       bot.lastBump = now;
     }
   }
 
-  // A little randomness keeps two bots from circling each other forever.
-  if (bot.chasing && Math.random() < 0.03) {
-    want = (want + (Math.random() < 0.5 ? -35 : 35) + 360) % 360;
+  // Randomness keeps bots from acting in sync.
+  if (bot.chasing && Math.random() < 0.12) {
+    want = (want + (Math.random() < 0.5 ? -55 : 55) + 360) % 360;
   }
+
   let diff = want - b.angle;
   diff = (((diff + 540) % 360) + 360) % 360 - 180;
 
@@ -1320,10 +1331,10 @@ function step(bot: HouseBot) {
   }
 
   // Blocked by a wall or a barrier while driving: back off and turn for a moment.
-  if (now - bot.lastProbeAt > 700) {
+  if (now - bot.lastProbeAt > 500 + Math.floor(Math.random() * 400)) {
     const moved = Math.hypot(rh - bot.probeH, rv - bot.probeV);
     if (bot.probeDriving && driving && keys[2] === '1' && moved < 12) {
-      bot.detourUntil = now + 1800;
+      bot.detourUntil = now + 1500 + Math.floor(Math.random() * 800);
       bot.detourSide = -bot.detourSide;
     }
     bot.lastProbeAt = now;
@@ -1473,8 +1484,10 @@ function respawn(bot: HouseBot, b: RobotBehavior) {
   bot.escapeUntil = 0;
   bot.escapePendingAt = 0;
   bot.circleCheckAt = 0;
+  bot.circleCheckInterval = 1600 + Math.floor(Math.random() * 1000);
   bot.circleAngleStart = 0;
   bot.circleDistStart = 0;
+  bot.escapeDuration = 900 + Math.floor(Math.random() * 700);
   bot.waypoint = 0;
   bot.chasing = false;
   bot.firing = false;
