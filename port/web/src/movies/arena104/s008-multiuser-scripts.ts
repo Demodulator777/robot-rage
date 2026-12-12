@@ -37,11 +37,39 @@ export function InitMultiUser() {
   }
 }
 
+/**
+ * A spectator's arena shows the two players' robots: a message from the player who
+ * owns robot 1 (gUserData) moves sprite 10, one from the other player moves sprite 20.
+ */
+function watcherRobot(sender: LValue): number {
+  // The relay tags each frame with the side that sent it (multiuser.ts).
+  return lingoString(sender) === '(player1)' ? 10 : 20;
+}
+
+function watcherFrame(sender: LValue, subject: LValue, content: LValue) {
+  const sp = watcherRobot(sender);
+  if (eq(subject, '!')) {
+    sendSprite(sp, s('receivedEvent'), pget(content, 'x'), pget(content, 'y'), pget(content, 'dx'), pget(content, 'dy'), pget(content, 'angle'), pget(content, 'speed'), 0);
+    sendSprite(sp, s('keyEvent'), pget(content, 'keymap'), 0);
+    sendSprite(sp, s('updateDamage'), pget(content, 'ds'));
+  } else if (eq(subject, 'ready')) {
+    sendSprite(sp, s('receivedEvent'), pget(content, 'x'), pget(content, 'y'), pget(content, 'dx'), pget(content, 'dy'), pget(content, 'angle'), pget(content, 'speed'), 0);
+  }
+}
+
 export function ArenaMessageHandler(me: LValue, Msg: LPropList) {
   void me;
   const errorCode = n(pget(Msg, 'errorCode'));
   const subject = pget(Msg, 'subject');
   const content = pget(Msg, 'content');
+  // A spectator sends nothing back, and nothing it receives is a result or a request.
+  if (G.gWatchMatch === 1) {
+    if (kindOfHandled(subject)) {
+      watcherFrame(pget(Msg, 'senderID'), subject, content);
+      return undefined;
+    }
+    if (eq(subject, 'ConnectionProblem') || eq(subject, 'ConnectToNetServer')) return undefined;
+  }
   let fel: number | undefined;
   if (errorCode !== 0) {
     if (errorCode === -2147216214) {
@@ -109,6 +137,11 @@ export function ArenaMessageHandler(me: LValue, Msg: LPropList) {
     G.gopponentdata = (content as LList).getAt(1);
   }
   return undefined;
+}
+
+/** The subjects a spectator applies to a robot (the rest are chat and requests). */
+function kindOfHandled(subject: LValue): boolean {
+  return eq(subject, '!') || eq(subject, 'ready');
 }
 
 export function getArenaInfo() {

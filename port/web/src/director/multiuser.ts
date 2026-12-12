@@ -127,6 +127,8 @@ export class MultiuserXtra {
   private closedByUs = false;
   private scheduled = false;
   private recvBuffer = new Uint8Array(0);
+  /** A spectator of a match: each frame comes with a byte saying whose message it is. */
+  private watching = false;
   /** Direct links: the joiner's to the host (key ''), the host's to each peer (lowercased userID). */
   private links = new Map<string, DirectLink>();
   /** The relay answered our hello: it does control messages (server/relay.mjs). */
@@ -203,6 +205,20 @@ export class MultiuserXtra {
     this.listener = true;
     this.peers = [];
     this.open(`${wsBase()}/ws/p2p/listen?addr=${encodeURIComponent(myAddress())}&user=${encodeURIComponent(user)}${sidParam()}`, null, false);
+    return 0;
+  }
+
+  /**
+   * Not Director's: follow a running match. The relay copies every message of the
+   * host's match, both ways, to this socket (server/relay.mjs watch). Nothing is sent.
+   */
+  watchMatch(host: string): number {
+    this.userID = '';
+    this.mode = 'smus';
+    this.watching = true;
+    this.listener = false;
+    this.peers = [];
+    this.open(`${wsBase()}/ws/p2p/watch?addr=${encodeURIComponent(host)}`, null, false);
     return 0;
   }
 
@@ -498,20 +514,27 @@ export class MultiuserXtra {
     buf.set(this.recvBuffer);
     buf.set(chunk, this.recvBuffer.length);
     let pos = 0;
-    while (buf.length - pos >= 6) {
-      const view = new DataView(buf.buffer, buf.byteOffset + pos);
+    // A spectator's frames start with the side byte the relay adds (server/relay.mjs).
+    const lead = this.watching ? 1 : 0;
+    while (buf.length - pos >= 6 + lead) {
+      const side = lead ? buf[pos] : 0;
+      const start = pos + lead;
+      const view = new DataView(buf.buffer, buf.byteOffset + start);
       if (view.getUint16(0) !== MUS_HEADER) {
         pos = buf.length;
         break;
       }
       const total = 6 + view.getUint32(2);
-      if (buf.length - pos < total) break;
+      if (buf.length - start < total) break;
       try {
-        this.receive(decodeMessage(buf.subarray(pos + 6, pos + total)));
+        const m = decodeMessage(buf.subarray(start + 6, start + total));
+        // Whose message it is: the names are not needed, only the two sides.
+        if (lead) m.senderID = side === 1 ? '(player1)' : '(player2)';
+        this.receive(m);
       } catch (e) {
         console.warn('Multiuser: bad message', e);
       }
-      pos += total;
+      pos = start + total;
     }
     this.recvBuffer = buf.slice(pos);
   }

@@ -210,6 +210,8 @@ export class CameraScript {
 
   /** The sprite and 3D group the camera follows: the player, or a robot still fighting once the player is out. */
   private watchSprite(): number {
+    // A spectator of a match watches robot 1 or robot 2, whichever it switched to.
+    if (G.gWatchMatch === 1) return Number(G.gWatchRobot) === 20 ? 20 : 10;
     return G.gBattle4 === 1 && G.gBattleSpectate === 1 ? battleWatchSprite() : n(G.gPlayerNumber) * 10;
   }
 
@@ -275,6 +277,11 @@ export class CameraScript {
   }
 
   private cycleSpectate() {
+    if (G.gWatchMatch === 1) {
+      // A watched match: switch between its two robots.
+      G.gWatchRobot = Number(G.gWatchRobot) === 20 ? 10 : 20;
+      return;
+    }
     const alive = battleAlive().filter((n) => n !== 10);
     if (alive.length < 2) return;
     const i = alive.indexOf(Number(G.gSpectateTarget));
@@ -339,7 +346,7 @@ export class CameraScript {
   stepFrame() {
     // Once the player is out, the camera is the spectator's: orbit, zoom and
     // switch robots instead of following the player's own robot.
-    if (G.gBattle4 === 1 && G.gBattleSpectate === 1) {
+    if ((G.gBattle4 === 1 && G.gBattleSpectate === 1) || G.gWatchMatch === 1) {
       if (!this.spectating) this.startSpectate();
       this.spectateStep();
       return;

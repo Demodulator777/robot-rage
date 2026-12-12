@@ -341,6 +341,9 @@ const server = createServer(async (req, res) => {
           const reply = handleMainAsp(params, { trusted: isLocal(req), address });
           return typeof reply === "string" ? send(res, 200, Buffer.from(reply, "latin1"), LATIN1) : send(res, reply.status, reply.body);
         }
+        case "live":
+          // The matches a spectator can watch (the lobby's list).
+          return send(res, 200, JSON.stringify(relay.liveMatches()), { "Content-Type": "application/json", "Cache-Control": "no-store" });
         case "ip.php":
           // The page supplies the real per-tab address as the sw1 param.
           return send(res, 200, "");
@@ -774,6 +777,8 @@ server.on("upgrade", (req, socket, head) => {
         return relay.listen(ws, params, admission);
       case "/ws/p2p/connect":
         return relay.connect(ws, params, admission);
+      case "/ws/p2p/watch":
+        return relay.watch(ws, params);
       default:
         ws.close(1008, "unknown endpoint");
     }

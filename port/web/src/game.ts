@@ -9,6 +9,7 @@ import './movies';
 import { installSettings } from './settings-panel';
 import { installPaintshopUpload } from './paintshop-upload';
 import { installBattle4Button } from './lobby-battle';
+import { installLiveMatches } from './live-matches';
 
 const query = new URLSearchParams(location.search);
 await loadSystemFonts('/assets');
@@ -17,6 +18,7 @@ if (query.get('reporterrors') !== '0') reportErrors(player);
 installSettings(player);
 installPaintshopUpload();
 installBattle4Button(player);
+installLiveMatches(player);
 onTouchMode(() =>
   placeBesideStage(() => {
     const a = player.toPage(0, 0);

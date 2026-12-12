@@ -132,11 +132,15 @@ async function main() {
   }
   await loadSystemFonts('/assets');
   const match = query.get('match');
+  // ?watch=<addr>&p1=<robot>&p2=<robot>: a spectator of a running match. The relay
+  // copies both players' messages here (server/relay.mjs watch); this page builds
+  // their two robots and follows them. No login: nothing is played or reported.
+  const watch = query.get('watch');
   if (query.get('addr')) sessionStorage.rrAddress = query.get('addr');
 
   // What the login and garage leave: the session, the robot, the part table...
   let account: Account | null = null;
-  if (!query.get('parts')) {
+  if (!query.get('parts') && !watch) {
     account = await login(query.get('user') ?? 'tester@home.lan', query.get('pass') ?? 'rage2005', query.get('robot'));
   }
   let ud = account?.robot ?? offlineRobot();
@@ -165,6 +169,19 @@ async function main() {
       );
       await mainAsp({ action: 'setrwgames', gamegescription: lingoString(description), sessionid: account.sid });
     }
+  }
+
+  // A watched match: both players' robots, by name (the lobby's list has them).
+  if (watch) {
+    const byName = async (name: string) => {
+      const r = value(await mainAsp({ action: 'getrobotbyname', robotname: name })) as LPropList;
+      if (prop(r, 'err') !== 0 || !(prop(r, 'propertyList') instanceof LPropList)) throw new Error(`no robot ${name}`);
+      return r;
+    };
+    const p1 = await byName(query.get('p1') ?? '');
+    const p2 = await byName(query.get('p2') ?? '');
+    ud = p1;
+    opponent = p2;
   }
 
   // Test robots for a match, the same on both tabs.
@@ -204,7 +221,7 @@ async function main() {
     G.gCustomMap = customMap.name;
   }
   const battle4 = query.has('battle4');
-  await player.start('arena104', match || battle4 ? 1 : 'backyard');
+  await player.start('arena104', match || battle4 || watch ? 1 : 'backyard');
   if (G.gCustomMap) installCustomMap2D();
 
   // Globals that need the movie's members.
@@ -229,8 +246,18 @@ async function main() {
     G.gOpponent = prop(opponent, 'robotname');
     G.gLobbydata = propList(sym('rankgame'), query.get('ranked') === '1' ? 1 : 0);
     ud.setaProp(sym('server'), match === 'host' ? 1 : 0);
-    G.gPlayerNumber = match === 'host' ? 1 : 2;
-    G.muInstance = await connect(match === 'host', String(prop(ud, 'robotname')));
+    G.gPlayerNumber = watch ? 1 : match === 'host' ? 1 : 2;
+    if (watch) {
+      // The arena follows the two robots it was given, not a robot of its own. Both
+      // players' paint maps go in now that the movie's members exist.
+      loadMaps(1, String(prop(ud, 'map') ?? ''));
+      loadMaps(2, String(prop(opponent, 'map') ?? ''));
+      G.gWatchMatch = 1;
+      G.gWatchRobot = 10;
+      G.muInstance = watchConnection(watch);
+    } else {
+      G.muInstance = await connect(match === 'host', String(prop(ud, 'robotname')));
+    }
   } else {
     G.gopponentdata = createRobotSample2();
   }
@@ -249,6 +276,13 @@ async function main() {
   G.gDoktor = rocket_encrypt(G.gUserData);
   player.paused = false;
   document.title += ' (ready)';
+}
+
+/** A spectator's connection: the relay sends it both players' match messages. */
+function watchConnection(addr: string): MultiuserXtra {
+  const mu = newMultiuser();
+  mu.watchMatch(addr);
+  return mu;
 }
 
 /** The lobby's P2P connection: the host listens, the client connects to the host's address. */

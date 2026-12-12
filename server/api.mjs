@@ -266,6 +266,20 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
       };
     },
 
+    // Any robot by name, without a session: a spectator builds both robots of a
+    // match it watches (server/relay.mjs liveMatches gives the names).
+    getrobotbyname(p) {
+      const robot = store.robotByName(String(p.robotname ?? "").trim());
+      if (!robot) return { err: -1 };
+      return {
+        err: 0,
+        ...robotCard(robot),
+        propertyList: raw(robot.propertyList || "[]"),
+        GameStats: raw(gameStatsOf(robot)),
+        map: robot.map ?? "",
+      };
+    },
+
     // Plain text, not a property list: the client splits it on TAB.
     getrobotmap(p, member) {
       return ownRobot(p, member)?.map ?? "";
@@ -704,7 +718,7 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
   }
 
   // Actions that can be called without a session.
-  const PUBLIC = new Set(["createmember", "loginmember", "PingPayMember", "getrobotall", "getbotstats", "setrwgames", "setrobotmap", "setrobotmapNew", ...ADMIN]);
+  const PUBLIC = new Set(["createmember", "loginmember", "PingPayMember", "getrobotall", "getrobotbyname", "getbotstats", "setrwgames", "setrobotmap", "setrobotmapNew", ...ADMIN]);
 
   /** A session's member, unless the session has expired or its account is banned (then it ends). */
   function sessionMember(sid) {

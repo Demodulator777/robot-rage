@@ -254,7 +254,7 @@ export class Relay {
       this.log(`relay: ${user} refused at ${addr} (${previous.user} listens there, ${clientAddress})`);
       return ws.close(1008, "address in use");
     }
-    const host = { ws, user, authenticated, peers: new Map(), state: { buffer: Buffer.alloc(0) } };
+    const host = { ws, user, authenticated, peers: new Map(), watchers: new Set(), state: { buffer: Buffer.alloc(0) } };
     this.hosts.set(addr, host);
     if (previous) {
       previous.replaced = true;
@@ -281,10 +281,13 @@ export class Relay {
           continue;
         }
         for (const peer of this.recipientsOf(host, env.recipients)) this.forward(peer.ws, frame);
+        this.toWatchers(host, frame, 1);
       }
     });
     ws.on("close", () => {
       if (this.hosts.get(addr) === host) this.hosts.delete(addr);
+      for (const watcher of host.watchers) watcher.close(1001, "the match ended");
+      host.watchers.clear();
       for (const peer of host.peers.values()) {
         this.notify(peer.ws, { errorCode: ERR_NO_CONNECTION, subject: "ConnectionProblem", sender: user, recipient: peer.name });
         this.dropPeer(peer, "host left");
@@ -367,6 +370,7 @@ export class Relay {
           if (env.subject === "Logon") continue;
         }
         this.forward(host.ws, frame);
+        this.toWatchers(host, frame, 2);
       }
     });
     ws.on("close", () => {
@@ -409,6 +413,44 @@ export class Relay {
     }
     if (target?.signalling && target.readyState === target.OPEN) send(target, out);
     else if (msg.t !== "unsupported") send(ws, { t: "unsupported", from: ws === host.ws ? msg.to : undefined });
+  }
+
+  /**
+   * Spectators: a watch socket gets a copy of every message of a running match, both
+   * directions, so a spectator page can follow it without being a player. It sends
+   * nothing, and the match never hears of it.
+   */
+  watch(ws, { addr } = {}) {
+    const host = this.hosts.get(addr);
+    if (!host) return ws.close(1000, "nobody listening");
+    host.watchers.add(ws);
+    this.meter(ws, () => `a watcher of ${host.user}`);
+    ws.on("close", () => host.watchers.delete(ws));
+    this.log(`relay: watching ${host.user} at ${addr}`);
+  }
+
+  /**
+   * Copies a match frame to every spectator of its host (see watch). `side` says whose
+   * message it is: 1 the host's robot, 2 the other player's (a byte before the frame).
+   */
+  toWatchers(host, frame, side) {
+    if (!host.watchers?.size) return;
+    const tagged = Buffer.concat([Buffer.from([side]), frame]);
+    for (const watcher of host.watchers) if (watcher.readyState === watcher.OPEN) watcher.send(tagged);
+  }
+
+  /**
+   * The matches a spectator can watch: a listening host with at least one peer. The
+   * lobby lists them. Names are the robots' names, and addr is the host's address at
+   * the relay, which a watch socket opens with.
+   */
+  liveMatches() {
+    const list = [];
+    for (const [addr, host] of this.hosts) {
+      if (!host.peers.size) continue;
+      list.push({ addr, host: host.user, players: [host.user, ...[...host.peers.values()].map((p) => p.name)] });
+    }
+    return list;
   }
 
   contentString(content) {

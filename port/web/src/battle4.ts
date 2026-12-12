@@ -7,8 +7,9 @@
 // houserobot.ts, and the arena's match framescript calls battleCheckEnd() each
 // frame.
 
-import { G, dot, postNetText, sendSprite, sprite } from './director';
+import { G, dot, sendSprite, sprite } from './director';
 import { LPropList, lingoString, sym } from './lingo';
+import { RobotWarsReceive, RobotWarsSend } from './movies/robotwars/s019-net-lingo';
 
 /** The four robot sprites, in slot order. Sprite 10 is always the local player. */
 export const BATTLE_SPRITES = [10, 20, 30, 90];
@@ -63,19 +64,45 @@ export function battleEliminate(sp: number) {
   }
 }
 
+/** The claim waiting for the server's reply (battleClaimReply), or undefined. */
+let claimId: number | undefined;
+
 /** The last-survivor prize: 50 credits, queued by the server like other prizes. */
 export function battleClaim() {
+  claimId = undefined;
   try {
-    const url = lingoString(G.gUrl) + lingoString(dot(G.gVersionList, 'mainasp', 'version'));
     const info = new LPropList();
     info.addProp('action', 'claimbattlewin');
     info.addProp('sessionid', dot(G.gLobby, 'session'));
     const rid = Number(dot(G.gGameGlobals, 'userID')) || Number(dot(G.gUserData, 'robotid')) || 0;
     info.addProp('robotid', rid);
     info.addProp('robotname', dot(G.gUserData, 'robotname'));
-    postNetText(url, info);
+    claimId = RobotWarsSend(lingoString(dot(G.gVersionList, 'mainasp', 'version')), info);
   } catch {
     // No session (offline play): the battle still runs, it just pays nothing.
+  }
+}
+
+/**
+ * The reply to the prize claim, said in the chat: the credits paid, or why nothing was
+ * paid. A robot can win one prize per ten minutes (server/api.mjs, claimbattlewin), and
+ * the battle must say so instead of promising credits it did not get. Called each frame
+ * while the result is up.
+ */
+export function battleClaimReply() {
+  if (claimId === undefined) return;
+  const r = RobotWarsReceive(claimId);
+  // Not a property list yet: the server has not answered.
+  if (!(r instanceof LPropList)) return;
+  claimId = undefined;
+  const amount = Number(r.getaProp(sym('amount')) ?? 0);
+  const wait = Number(r.getaProp(sym('wait')) ?? 0);
+  if (amount > 0) {
+    sendSprite(211, sym('addChatLine'), 'You won the battle: ' + amount + ' credits.');
+  } else if (wait > 0) {
+    sendSprite(211, sym('addChatLine'), 'No prize this time: this robot won a battle in the last 10 minutes. Try again in ' + Math.ceil(wait / 60000) + ' min.');
+  } else {
+    sendSprite(211, sym('addChatLine'), 'No prize this time.');
   }
 }
 
@@ -112,7 +139,7 @@ export function battleCheckEnd(): boolean {
     sendSprite(211, sym('addChatLine'), 'Every robot is out of battery. The battle is a draw.');
   } else if (winner === 10) {
     battleClaim();
-    sendSprite(211, sym('addChatLine'), 'You are the last robot standing: 50 credits!');
+    sendSprite(211, sym('addChatLine'), 'You are the last robot standing.');
   } else if (winner === undefined) {
     sendSprite(211, sym('addChatLine'), 'The battle is over: no robot is left.');
   } else {

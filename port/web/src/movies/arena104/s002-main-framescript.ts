@@ -24,10 +24,10 @@ import { floorHoleAt, updateSpikeTrap } from '../../custommap';
 import { eq, n, pget, pset, setSp, sp, world } from './util';
 import { clearLobbyBot, updateBattleBots, updateLobbyBot } from '../../houserobot';
 import { endLobbyBotMatch, updateLobbyBotStats } from '../../lobbybots';
-import { battleCheckEnd, battleReadyToLeave } from '../../battle4';
+import { BATTLE_SPRITES, battleCheckEnd, battleClaimReply, battleReadyToLeave } from '../../battle4';
 
 // global gDelay, gTimeDiff, gBatt, gFrame, gGamePlace, gCamera, gLastReceivedTime,
-// gWatcher, gLobbydata, gUserData, gopponentdata, world, gRobot1, gRobot2, muInstance,
+// gWatchMatch, gLobbydata, gUserData, gopponentdata, world, gRobot1, gRobot2, muInstance,
 // gPlayer, gOpponent, gPlayerNumber, gpingtime, gUseUDP, gOpponentReady, gWinnerName,
 // gWinnerID, gMatchResult, gMatchscore, gLastHitTime, gGameGlobals, gMyIP, gOpIP,
 // gWonGames, gLostGames, gVersionList, gArenaStartTime, gRev, gCHat, gdraw
@@ -374,28 +374,24 @@ export class MainFramescript {
       sendSprite(10, s('hit'), sp(opp, 'dx'), sp(opp, 'dy'), sp(opp, 'angle'), sp(opp, 'speed'));
       sendSprite(opp, s('hit'), dx10, dy10, angle10, speed10);
     }
-    const playerHole = floorHoleAt(this.playerSp);
-    if (intersects(this.playerSp, 6) || playerHole) {
-      if (sp(this.playerSp, 'state') === s('move')) {
-        if (playerHole) sendSprite(this.playerSp, s('tip'), playerHole.h, playerHole.v);
-        else sendSprite(this.playerSp, s('tip'));
-        if (!botMatch()) {
-          const tipMsg = propList(s('sp'), this.playerSp);
-          if (playerHole) {
-            tipMsg.addProp(s('h'), playerHole.h);
-            tipMsg.addProp(s('v'), playerHole.v);
-          }
-          send('tip', tipMsg, 'upd', 0);
+    // A robot on the pit or on a floor hole tips into it. In a 4-way battle all four
+    // robots are simulated here, so every one of them can fall; in a match the
+    // opponent falls on its own page and only tells this one (subject 'tip').
+    const pitting = G.gBattle4 === 1 ? BATTLE_SPRITES : [this.playerSp, ...(botMatch() ? [this.opponentSp] : [])];
+    for (const robotSp of pitting) {
+      if (sp(robotSp, 'state') !== s('move')) continue;
+      const hole = floorHoleAt(robotSp);
+      if (!intersects(robotSp, 6) && !hole) continue;
+      if (hole) sendSprite(robotSp, s('tip'), hole.h, hole.v);
+      else sendSprite(robotSp, s('tip'));
+      // Only this page's own robot is reported to the other player.
+      if (robotSp === this.playerSp && !botMatch()) {
+        const tipMsg = propList(s('sp'), robotSp);
+        if (hole) {
+          tipMsg.addProp(s('h'), hole.h);
+          tipMsg.addProp(s('v'), hole.v);
         }
-      }
-    }
-    // In a bot match there is no opponent client to report its own fall into the
-    // pit, so detect it locally and tip the bot (sprite 20) the same way.
-    const botHole = botMatch() ? floorHoleAt(this.opponentSp) : null;
-    if (botMatch() && (intersects(this.opponentSp, 6) || botHole)) {
-      if (sp(this.opponentSp, 'state') === s('move')) {
-        if (botHole) sendSprite(this.opponentSp, s('tip'), botHole.h, botHole.v);
-        else sendSprite(this.opponentSp, s('tip'));
+        send('tip', tipMsg, 'upd', 0);
       }
     }
   }
@@ -535,6 +531,9 @@ export class MainFramescript {
       the.actorList.push(G.gCamera);
       this.pstartTime = the.milliSeconds;
       G.gLastReceivedTime = this.pSeconds;
+      // A spectator's arena has no robot of its own to ready, and no countdown:
+      // it follows the two robots of the match it watches (battle4.ts, watch mode).
+      if (G.gWatchMatch === 1) this.state = s('idle');
     } else if (st === s('sendready')) {
       const ps = this.playerSp;
       if (botMatch()) {
@@ -663,6 +662,7 @@ export class MainFramescript {
         G.gBattleStarted = 1;
         updateBattleBots();
         battleCheckEnd();
+        battleClaimReply();
         if (battleReadyToLeave()) {
           sendAllSprites(s('stopshoot'));
           this.state = s('gameover');
@@ -670,12 +670,16 @@ export class MainFramescript {
       } else if (botMatch()) {
         updateLobbyBot();
       }
-      this.checkKeys();
-      this.checkCollision();
-      if (!botMatch()) this.CheckPing();
-      if (mod(this.pCounter, 15) === 0) {
-        if (!botMatch()) this.sendPosition(this.getKeyMap());
-        this.updateBattery();
+      if (G.gWatchMatch !== 1) {
+        // A spectator drives nothing and reports nothing: its robots are the two
+        // players' robots, moved by their own messages.
+        this.checkKeys();
+        this.checkCollision();
+        if (!botMatch()) this.CheckPing();
+        if (mod(this.pCounter, 15) === 0) {
+          if (!botMatch()) this.sendPosition(this.getKeyMap());
+          this.updateBattery();
+        }
       }
     } else if (st === s('showResult')) {
       const r = G.gMatchResult;
