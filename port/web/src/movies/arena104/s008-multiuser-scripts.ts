@@ -61,6 +61,9 @@ function watcherFrame(sender: LValue, subject: LValue, content: LValue) {
     const inst = sprite(sp).scriptInstanceList[0] as { state?: unknown } | undefined;
     if (inst) inst.state = s('init');
     sendSprite(0, s('hideOverlay'));
+    const fr = G.gFrame as { state?: unknown } | undefined;
+    if (fr) fr.state = s('idle');
+    G.gMatchResult = s('nada');
   } else if (eq(subject, 'revenge1') || eq(subject, 'revenge2') || eq(subject, 'draw1') || eq(subject, 'draw2')) {
     // The players agreed to continue: drop the result overlay and reset both robots.
     sendSprite(0, s('hideOverlay'));
@@ -68,6 +71,9 @@ function watcherFrame(sender: LValue, subject: LValue, content: LValue) {
       const inst = sprite(n).scriptInstanceList[0] as { state?: unknown } | undefined;
       if (inst) inst.state = s('init');
     }
+    const fr = G.gFrame as { state?: unknown } | undefined;
+    if (fr) fr.state = s('idle');
+    G.gMatchResult = s('nada');
   }
 }
 
@@ -155,7 +161,7 @@ export function ArenaMessageHandler(me: LValue, Msg: LPropList) {
 
 /** The subjects a spectator applies to a robot (the rest are chat and requests). */
 function kindOfHandled(subject: LValue): boolean {
-  return eq(subject, '!') || eq(subject, 'ready');
+  return eq(subject, '!') || eq(subject, 'ready') || eq(subject, 'revenge1') || eq(subject, 'revenge2') || eq(subject, 'draw1') || eq(subject, 'draw2');
 }
 
 export function getArenaInfo() {

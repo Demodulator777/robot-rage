@@ -159,6 +159,7 @@ export class MainFramescript {
     // the machineType is 256 (Windows): no Mac character conversion.
     if (contains(str, 'PLAY AGAIN')) {
       if (botMatch()) {
+        if (G.gPublishMatch === 1) send('revenge1', propList(s('text'), s1), 'upd', 0);
         sendSprite(211, s('addChatLine'), s1, 1);
         this.state = s('gorevenge');
         return;
@@ -169,6 +170,7 @@ export class MainFramescript {
     } else {
       if (contains(str, 'OK')) {
         if (botMatch()) {
+          if (G.gPublishMatch === 1) send('revenge2', propList(s('text'), s1), 'upd', 0);
           sendSprite(211, s('addChatLine'), s1, 0);
           this.state = s('gorevenge');
           return;
@@ -569,6 +571,22 @@ export class MainFramescript {
       const ps = this.playerSp;
       if (botMatch()) {
         G.gOpponentReady = 1;
+        if (G.gPublishMatch === 1) {
+          const ps = this.playerSp;
+          const os = this.opponentSp;
+          send(
+            'ready',
+            propList(s('x'), sp(ps, 'x'), s('y'), sp(ps, 'y'), s('dx'), sp(ps, 'dx'), s('dy'), sp(ps, 'dy'), s('angle'), sp(ps, 'angle'), s('speed'), sp(ps, 'speed'), s('keymap'), lingoString(sp(ps, 'keymap')), s('sp'), ps),
+            'upd',
+            0,
+          );
+          send(
+            'ready',
+            propList(s('x'), sp(os, 'x'), s('y'), sp(os, 'y'), s('dx'), sp(os, 'dx'), s('dy'), sp(os, 'dy'), s('angle'), sp(os, 'angle'), s('speed'), sp(os, 'speed'), s('keymap'), lingoString(sp(os, 'keymap')), s('sp'), os),
+            'upd',
+            0,
+          );
+        }
       } else {
         send(
           'ready',
