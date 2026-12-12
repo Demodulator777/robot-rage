@@ -184,8 +184,10 @@ async function main() {
     const practiceWatch = query.get('practice') === '1';
     const bot = practiceWatch ? lobbyBotFromName(query.get('p2') ?? '') : undefined;
     if (practiceWatch && !bot) throw new Error(`no bot ${query.get('p2') ?? ''}`);
-    const p1 = await byName(query.get('p1') ?? '');
-    const p2 = bot ? lobbyBotCard(bot) : await byName(query.get('p2') ?? '');
+    let p1: LPropList;
+    let p2: LPropList;
+    try { p1 = await byName(query.get('p1') ?? ''); } catch { p1 = offlineRobot(); }
+    try { p2 = bot ? lobbyBotCard(bot) : await byName(query.get('p2') ?? ''); } catch { p2 = offlineRobot(); }
     ud = p1;
     opponent = p2;
   }

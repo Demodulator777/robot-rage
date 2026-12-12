@@ -68,7 +68,8 @@ function watcherFrame(sender: LValue, subject: LValue, content: LValue) {
     sendSprite(sp, s('receivedEvent'), pget(content, 'x'), pget(content, 'y'), pget(content, 'dx'), pget(content, 'dy'), pget(content, 'angle'), pget(content, 'speed'), 0);
     // A new round: un-freeze this robot so it moves again. Keep its synced position;
     // re-running InitRobot would reset it to the start and fight the received frame.
-    const inst = sprite(sp).scriptInstanceList[0] as { state?: unknown } | undefined;
+    const spr = sprite(sp);
+    const inst = spr ? (spr.scriptInstanceList[0] as { state?: unknown } | undefined) : undefined;
     if (inst && (inst.state === s('init') || inst.state === s('broken') || inst.state === s('over') || inst.state === s('stop'))) inst.state = s('move');
     sendSprite(0, s('hideOverlay'));
     const fr = G.gFrame as { state?: unknown } | undefined;
@@ -78,7 +79,8 @@ function watcherFrame(sender: LValue, subject: LValue, content: LValue) {
     // The players agreed to continue: drop the result overlay and reset both robots.
     sendSprite(0, s('hideOverlay'));
     for (const n of [10, 20]) {
-      const inst = sprite(n).scriptInstanceList[0] as { state?: unknown } | undefined;
+      const spr = sprite(n);
+      const inst = spr ? (spr.scriptInstanceList[0] as { state?: unknown } | undefined) : undefined;
       if (inst && (inst.state === s('init') || inst.state === s('broken') || inst.state === s('over') || inst.state === s('stop'))) inst.state = s('move');
     }
     const fr = G.gFrame as { state?: unknown } | undefined;
