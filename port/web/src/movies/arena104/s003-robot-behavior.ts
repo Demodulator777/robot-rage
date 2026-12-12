@@ -153,7 +153,7 @@ export class RobotBehavior extends Behavior {
       this.angle = 90;
       this.y = -1200;
       // Sprite 40 is the 4-way battle's third bot (houserobot.ts).
-      this.pRobot = this.sp === 30 ? (G.gRobot3 as Group3D) : this.sp === 40 ? (G.gRobot4 as Group3D) : G.gRobot2;
+      this.pRobot = this.sp === 30 ? (G.gRobot3 as Group3D) : this.sp === 90 ? (G.gRobot4 as Group3D) : G.gRobot2;
       this.robotNumber = 2;
     }
     if (eq(G.gPlayerNumber, 2) && this.sp !== 30 && this.sp !== 40) {
@@ -171,8 +171,8 @@ export class RobotBehavior extends Behavior {
     // A bot on sprite 30 or 40 has its own 3D group and model suffix, so the
     // shake and paint updates reach the right copies.
     if (this.sp === 30) this.suffix = '3';
-    if (this.sp === 40) this.suffix = '4';
-    this.texNum = this.sp === 30 ? 3 : this.sp === 40 ? 4 : this.robotNumber;
+    if (this.sp === 90) this.suffix = '4';
+    this.texNum = this.sp === 30 ? 3 : this.sp === 90 ? 4 : this.robotNumber;
     let srcMap: DImage = memberImage('map' + this.robotNumber + 'A');
     this.mapA = new DImage(srcMap.width, srcMap.height, 8);
     this.mapA.copyPixels(srcMap, srcMap.rect, srcMap.rect);

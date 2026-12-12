@@ -354,8 +354,8 @@ export class MainFramescript {
   }
 
   checkCollision() {
-    // A 4-way battle has three opponents (sprites 20, 30 and 40); a match has one.
-    const opponents = G.gBattle4 === 1 ? [20, 30, 40] : [this.opponentSp];
+    // A 4-way battle has three opponents (sprites 20, 30 and 90); a match has one.
+    const opponents = G.gBattle4 === 1 ? [20, 30, 90] : [this.opponentSp];
     for (const opp of opponents) {
       if (!intersects(10, opp)) continue;
       if (sp(10, 'state') === s('fast') || sp(opp, 'state') === s('fast')) {

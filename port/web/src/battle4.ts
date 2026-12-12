@@ -1,5 +1,5 @@
 // The 4-way battle: four robots (the player on sprite 10 and three bots on
-// sprites 20, 30 and 40) fight until one is left. The last robot standing gets
+// sprites 20, 30 and 90) fight until one is left. The last robot standing gets
 // 50 credits (server/api.mjs, claimbattlewin). A player who is knocked out does
 // not leave: they keep the camera and watch the rest of the battle.
 //
@@ -11,7 +11,12 @@ import { G, dot, postNetText, sendSprite, sprite } from './director';
 import { LPropList, lingoString, sym } from './lingo';
 
 /** The four robot sprites, in slot order. Sprite 10 is always the local player. */
-export const BATTLE_SPRITES = [10, 20, 30, 40];
+export const BATTLE_SPRITES = [10, 20, 30, 90];
+
+/** How a robot is named in the battle's chat lines. */
+export function battleRobotName(sp: number): string {
+  return sp === 10 ? 'You' : 'Robot ' + { 20: '2', 30: '3', 90: '4' }[sp as 20 | 30 | 90];
+}
 
 /** Whether this run is a 4-way battle (main.ts sets gBattle4 from ?battle4). */
 export const battleActive = () => G.gBattle4 === 1;
@@ -54,7 +59,7 @@ export function battleEliminate(sp: number) {
     G.gBattleSpectate = 1;
     sendSprite(211, sym('addChatLine'), 'You are out. Drag to look around, wheel to zoom, and press C for the next robot.');
   } else {
-    sendSprite(211, sym('addChatLine'), 'Robot ' + sp / 10 + ' is out.');
+    sendSprite(211, sym('addChatLine'), battleRobotName(sp) + ' is out.');
   }
 }
 
@@ -74,6 +79,16 @@ export function battleClaim() {
   }
 }
 
+/** A robot's armour and battery, or 0 when it has no behavior yet. */
+function stats(sp: number): { armour: number; energy: number } {
+  const ds = sprite(sp).getProp('damageStatus');
+  if (!(ds instanceof LPropList)) return { armour: 0, energy: 0 };
+  return {
+    armour: Math.max(0, Number(ds.getaProp(sym('pansar')) ?? 0)),
+    energy: Math.max(0, Number(ds.getaProp(sym('energy')) ?? 0)),
+  };
+}
+
 /**
  * End the battle when one robot is left. It waits a moment before telling the
  * framescript to leave, so the result line can be read. Returns true on the
@@ -81,17 +96,27 @@ export function battleClaim() {
  */
 export function battleCheckEnd(): boolean {
   if (!battleActive() || G.gBattleStarted !== 1 || G.gBattleOver === 1) return false;
-  const alive = battleAlive();
-  if (alive.length > 1) return false;
+  let alive = battleAlive();
+  let draw = false;
+  if (alive.length > 1) {
+    // Every robot out of battery: no robot can drive or fire, so the fight would
+    // never end. Nobody won, so the battle is a draw and pays nothing.
+    if (alive.some((sp) => stats(sp).energy > 0)) return false;
+    for (const sp of alive) battleOut().add(sp);
+    alive = [];
+    draw = true;
+  }
   G.gBattleOver = 1;
   const winner = alive[0];
-  if (winner === 10) {
+  if (draw) {
+    sendSprite(211, sym('addChatLine'), 'Every robot is out of battery. The battle is a draw.');
+  } else if (winner === 10) {
     battleClaim();
     sendSprite(211, sym('addChatLine'), 'You are the last robot standing: 50 credits!');
   } else if (winner === undefined) {
     sendSprite(211, sym('addChatLine'), 'The battle is over: no robot is left.');
   } else {
-    sendSprite(211, sym('addChatLine'), 'The battle is over: Robot ' + winner / 10 + ' won. 50 credits to it.');
+    sendSprite(211, sym('addChatLine'), 'The battle is over: ' + battleRobotName(winner) + ' won. 50 credits to it.');
   }
   G.gBattleEndAt = Date.now() + 4000;
   return true;

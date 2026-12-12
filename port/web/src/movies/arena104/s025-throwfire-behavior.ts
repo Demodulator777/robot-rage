@@ -114,7 +114,7 @@ export class ThrowfireBehavior {
         sprite(this.sp).loc = point(this.x, this.y);
         let target = this.robot2Sp;
         if (G.gBattle4 === 1) {
-          for (const cand of [10, 20, 30, 40]) {
+          for (const cand of [10, 20, 30, 90]) {
             if (cand === this.robotSp) continue;
             if (intersects(this.sp, cand)) { target = cand; break; }
           }

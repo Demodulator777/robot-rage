@@ -30,7 +30,7 @@ export const world = (): Shockwave3dMember => G.world;
  * name. A 4-way battle builds robot3/robot4, and the weapons must reach their copies.
  */
 export function robotSuffix(robotSp: number): string {
-  const group = robotSp === 10 ? G.gRobot1 : robotSp === 20 ? G.gRobot2 : robotSp === 30 ? G.gRobot3 : robotSp === 40 ? G.gRobot4 : undefined;
+  const group = robotSp === 10 ? G.gRobot1 : robotSp === 20 ? G.gRobot2 : robotSp === 30 ? G.gRobot3 : robotSp === 90 ? G.gRobot4 : undefined;
   const name = String((group as { name?: string } | undefined)?.name ?? '').replace(/^robot/, '');
   return name || (robotSp === 10 ? '1' : '2');
 }

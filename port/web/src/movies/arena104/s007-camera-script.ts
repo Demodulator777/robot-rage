@@ -215,7 +215,7 @@ export class CameraScript {
 
   private watchGroup(): Group3D {
     const sp = this.watchSprite();
-    return (sp === 20 ? G.gRobot2 : sp === 30 ? G.gRobot3 : sp === 40 ? G.gRobot4 : G.gRobot1) as Group3D;
+    return (sp === 20 ? G.gRobot2 : sp === 30 ? G.gRobot3 : sp === 90 ? G.gRobot4 : G.gRobot1) as Group3D;
   }
 
   /** Follow that robot: the camera group springs towards a point behind it and looks at it. */

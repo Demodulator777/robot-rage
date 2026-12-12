@@ -62,7 +62,7 @@ export class SpearBehavior {
         sprite(this.sp).loc = VectorToPoint(div(m.worldPosition, 5.0) as LVector);
         let spearTarget = this.robot2Sp;
         if (G.gBattle4 === 1) {
-          for (const cand of [10, 20, 30, 40]) {
+          for (const cand of [10, 20, 30, 90]) {
             if (cand === this.robotSprite) continue;
             if (intersects(this.sp, cand)) { spearTarget = cand; break; }
           }

@@ -82,7 +82,7 @@ export class NailBehavior {
             return;
           }
         }
-        for (const target of [10, 20, 30, 40]) {
+        for (const target of [10, 20, 30, 90]) {
           if (intersects(this.sp, target)) {
             playsound('hitnail', 255);
             sendSprite(target, 'damage', dot(G.gPartDescription, 'v13', 'skada'), sym('nothing'));
