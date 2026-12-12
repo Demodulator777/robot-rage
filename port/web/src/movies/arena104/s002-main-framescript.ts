@@ -942,9 +942,12 @@ export class MainFramescript {
     }
     the.actorList = [];
     // A practice match's published frames end with the round: no ghost entry in the
-    // lobby's list, and the spectators' connections close (server/relay.mjs).
-    if (G.gPublishMatch === 1 && G.muInstance) G.muInstance.breakConnection();
-    G.gPublishMatch = 0;
+    // lobby's list, and the spectators' connections close (server/relay.mjs). A rematch
+    // (state 'gorevenge'/'godraw') keeps the connection alive instead.
+    if (G.gPublishMatch === 1 && G.muInstance && this.state !== s('gorevenge') && this.state !== s('godraw')) {
+      G.muInstance.breakConnection();
+      G.gPublishMatch = 0;
+    }
   }
 
   gameover() {

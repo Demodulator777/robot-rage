@@ -4,7 +4,7 @@
 // every message to the frame script (#Received) and handles chat, revenge and draw
 // offers.
 
-import { G, alert, pass, put, sendSprite, the, newMultiuser, type MultiuserXtra } from '../../director';
+import { G, alert, pass, put, sendSprite, sprite, the, newMultiuser, type MultiuserXtra } from '../../director';
 import { LList, LPropList, lingoString, objectp, propList, sym, voidp, type LValue } from '../../lingo';
 import { debug } from '../robotwars/s007-jump-movie';
 import { arenaFixes } from './enhancements';
@@ -57,6 +57,17 @@ function watcherFrame(sender: LValue, subject: LValue, content: LValue) {
     sendSprite(sp, s('updateDamage'), pget(content, 'ds'));
   } else if (eq(subject, 'ready')) {
     sendSprite(sp, s('receivedEvent'), pget(content, 'x'), pget(content, 'y'), pget(content, 'dx'), pget(content, 'dy'), pget(content, 'angle'), pget(content, 'speed'), 0);
+    // A new round: reset this robot so it does not stay frozen from the last round.
+    const inst = sprite(sp).scriptInstanceList[0] as { state?: unknown } | undefined;
+    if (inst) inst.state = s('init');
+    sendSprite(0, s('hideOverlay'));
+  } else if (eq(subject, 'revenge1') || eq(subject, 'revenge2') || eq(subject, 'draw1') || eq(subject, 'draw2')) {
+    // The players agreed to continue: drop the result overlay and reset both robots.
+    sendSprite(0, s('hideOverlay'));
+    for (const n of [10, 20]) {
+      const inst = sprite(n).scriptInstanceList[0] as { state?: unknown } | undefined;
+      if (inst) inst.state = s('init');
+    }
   }
 }
 
