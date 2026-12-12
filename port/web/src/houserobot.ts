@@ -433,6 +433,24 @@ function razorSlotsOf(rd: LValue): number[] {
   return slots;
 }
 
+/** Weapon slots (0-based) whose weapon is held to stay active (drill v10, saw v11,
+ * rolling pin v12): these spin while the button is held and stop when released, so the
+ * button must stay down instead of being toggled. */
+function holdSlotsOf(rd: LValue): number[] {
+  const slots: number[] = [];
+  if (!(rd instanceof LPropList)) return slots;
+  const vapen = rd.getaProp(sym('vapen'));
+  if (!(vapen instanceof LList)) return slots;
+  let place = 0;
+  for (let i = 1; i <= vapen.count; i++) {
+    const q = vapen.getAt(i);
+    if (eq(q, sym('v37')) || eq(q, sym('v23'))) continue;
+    place = place + 1;
+    if (eq(q, sym('v10')) || eq(q, sym('v11')) || eq(q, sym('v12'))) slots.push(place - 1);
+  }
+  return slots;
+}
+
 /** One house robot: where it lives, and its AI's own state. */
 interface HouseBot {
   /** The sprite channel its marker, behavior and (when armed) weapons live on. */
@@ -457,6 +475,8 @@ interface HouseBot {
   spearSlots: number[];
   /** Weapon slots (0-based) that hold razor discs (v26), fired as fast as possible. */
   razorSlots: number[];
+  /** Weapon slots (0-based) whose weapon stays active while the button is held (drill/saw/rolling pin). */
+  holdSlots: number[];
   /** When to retreat to start (ms). */
   retreatUntil: number;
   /** Random side bias for movement. */
@@ -500,7 +520,7 @@ function paintMaps() {
   }
 }
 
-function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRobot4', start: Waypoint, patrol: Waypoint[] | null, maxArmour: number, armed: boolean, clawSlots: number[] = [], respawnAfterDeath = true, human = false, hasNails = false, backSlots: number[] = [], spearSlots: number[] = [], razorSlots: number[] = []): HouseBot {
+function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRobot4', start: Waypoint, patrol: Waypoint[] | null, maxArmour: number, armed: boolean, clawSlots: number[] = [], respawnAfterDeath = true, human = false, hasNails = false, backSlots: number[] = [], spearSlots: number[] = [], razorSlots: number[] = [], holdSlots: number[] = []): HouseBot {
   return {
     sp,
     group,
@@ -513,6 +533,7 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     backSlots,
     spearSlots,
     razorSlots,
+    holdSlots,
     respawnAfterDeath,
     human,
     hasNails,
@@ -557,8 +578,8 @@ export function buildHouseRobot() {
   paintMaps();
   nav = buildNavGrid(currentMap());
   bots = [
-    makeBot(20, 'robot2', 'gRobot2', PATROL[0], PATROL, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd)),
-    makeBot(30, 'robot3', 'gRobot3', HUNTER_START, null, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd)),
+    makeBot(20, 'robot2', 'gRobot2', PATROL[0], PATROL, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd)),
+    makeBot(30, 'robot3', 'gRobot3', HUNTER_START, null, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd)),
   ];
 
   for (const bot of bots) {
@@ -680,7 +701,7 @@ export function buildLobbyBot() {
   const vapen = rd.getaProp(sym('vapen'));
   let hasNails = false;
   if (vapen instanceof LList) for (let i = 1; i <= vapen.count; i++) if (eq(vapen.getAt(i), sym('v13'))) hasNails = true;
-  bots = [makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd))];
+  bots = [makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd))];
 
   let group = w.group('robot2');
   if (!group) {
@@ -806,7 +827,7 @@ export function buildBattleBots() {
     let hasNails = false;
     if (vapen instanceof LList) for (let k = 1; k <= vapen.count; k++) if (eq(vapen.getAt(k), sym('v13'))) hasNails = true;
     const start = cornerStart(nav!, corners[i] ?? corners[0], usedStarts);
-    const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd));
+    const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd));
     bots.push(bot);
     let group = w.group(slot.group);
     if (!group) {
@@ -1278,7 +1299,7 @@ function step(bot: HouseBot) {
   // aimDiff/targetBehind already computed above; reuse them.
   // Aggression mode: healthy robots (high armour) fire from further away.
   const fireRange = num(pget(ds, 'pansar')) > 80 ? 220 : FIRE;
-  const inRange = bot.armed && bot.chasing && pdist < fireRange && Math.abs(aimDiff) < 30;
+  const inRange = bot.armed && bot.chasing && pdist < fireRange && (Math.abs(aimDiff) < 30 || (targetBehind && bot.backSlots.length > 0));
   // targetBehind already defined above.
   const batteryOk = num(pget(ds, 'energy')) > 0;
     if (bot.droppingNails && batteryOk) {
@@ -1312,6 +1333,7 @@ function step(bot: HouseBot) {
       // only when the target is behind, so ammo is not wasted.
       for (let slot = 0; slot < 3; slot++) {
         if (bot.razorSlots.includes(slot)) continue;
+        if (bot.holdSlots.includes(slot)) continue;
         const isBack = bot.backSlots.includes(slot);
         if (isBack && !targetBehind) continue;
         if (!isBack && targetBehind) continue;
@@ -1347,6 +1369,15 @@ function step(bot: HouseBot) {
     // Keep the claw slot pressed continuously (overrides the burst's off phase).
     for (const slot of bot.clawSlots) {
       if (slot >= 0 && slot < 3) keys[4 + slot] = '1';
+    }
+    // Hold weapons (drill/saw/rolling pin): keep the button down continuously while in
+    // range, so the weapon stays active instead of spinning up and stopping each burst.
+    for (const slot of bot.holdSlots) {
+      if (slot < 0 || slot >= 3) continue;
+      const isBack = bot.backSlots.includes(slot);
+      if (isBack && !targetBehind) continue;
+      if (!isBack && targetBehind) continue;
+      keys[4 + slot] = '1';
     }
   } else {
     bot.firing = false;
