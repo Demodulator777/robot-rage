@@ -417,6 +417,22 @@ function spearSlotsOf(rd: LValue): number[] {
   return slots;
 }
 
+/** Weapon slots (0-based) that hold razor discs (v26). */
+function razorSlotsOf(rd: LValue): number[] {
+  const slots: number[] = [];
+  if (!(rd instanceof LPropList)) return slots;
+  const vapen = rd.getaProp(sym('vapen'));
+  if (!(vapen instanceof LList)) return slots;
+  let place = 0;
+  for (let i = 1; i <= vapen.count; i++) {
+    const q = vapen.getAt(i);
+    if (eq(q, sym('v37')) || eq(q, sym('v23'))) continue;
+    place = place + 1;
+    if (eq(q, sym('v26'))) slots.push(place - 1);
+  }
+  return slots;
+}
+
 /** One house robot: where it lives, and its AI's own state. */
 interface HouseBot {
   /** The sprite channel its marker, behavior and (when armed) weapons live on. */
@@ -439,6 +455,8 @@ interface HouseBot {
   backSlots: number[];
   /** Weapon slots (0-based) that hold the spear gun (v24). */
   spearSlots: number[];
+  /** Weapon slots (0-based) that hold razor discs (v26), fired as fast as possible. */
+  razorSlots: number[];
   /** When to retreat to start (ms). */
   retreatUntil: number;
   /** Random side bias for movement. */
@@ -452,8 +470,10 @@ interface HouseBot {
   waypoint: number;
   chasing: boolean;
   firing: boolean;
+  razorFiring: boolean;
   lastMap: string;
   lastBurst: number;
+  lastRazorBurst: number;
   /** When it last backed off another robot, so a bump cannot repeat every frame. */
   lastBump: number;
   detourUntil: number;
@@ -480,7 +500,7 @@ function paintMaps() {
   }
 }
 
-function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRobot4', start: Waypoint, patrol: Waypoint[] | null, maxArmour: number, armed: boolean, clawSlots: number[] = [], respawnAfterDeath = true, human = false, hasNails = false, backSlots: number[] = [], spearSlots: number[] = []): HouseBot {
+function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRobot4', start: Waypoint, patrol: Waypoint[] | null, maxArmour: number, armed: boolean, clawSlots: number[] = [], respawnAfterDeath = true, human = false, hasNails = false, backSlots: number[] = [], spearSlots: number[] = [], razorSlots: number[] = []): HouseBot {
   return {
     sp,
     group,
@@ -492,6 +512,7 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
         clawSlots,
     backSlots,
     spearSlots,
+    razorSlots,
     respawnAfterDeath,
     human,
     hasNails,
@@ -503,8 +524,10 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     waypoint: 0,
     chasing: false,
     firing: false,
+    razorFiring: false,
     lastMap: '',
     lastBurst: 0,
+    lastRazorBurst: 0,
     lastBump: 0,
     detourUntil: 0,
     detourSide: 1,
@@ -534,8 +557,8 @@ export function buildHouseRobot() {
   paintMaps();
   nav = buildNavGrid(currentMap());
   bots = [
-    makeBot(20, 'robot2', 'gRobot2', PATROL[0], PATROL, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd)),
-    makeBot(30, 'robot3', 'gRobot3', HUNTER_START, null, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd)),
+    makeBot(20, 'robot2', 'gRobot2', PATROL[0], PATROL, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd)),
+    makeBot(30, 'robot3', 'gRobot3', HUNTER_START, null, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd)),
   ];
 
   for (const bot of bots) {
@@ -657,7 +680,7 @@ export function buildLobbyBot() {
   const vapen = rd.getaProp(sym('vapen'));
   let hasNails = false;
   if (vapen instanceof LList) for (let i = 1; i <= vapen.count; i++) if (eq(vapen.getAt(i), sym('v13'))) hasNails = true;
-  bots = [makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd))];
+  bots = [makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd))];
 
   let group = w.group('robot2');
   if (!group) {
@@ -783,7 +806,7 @@ export function buildBattleBots() {
     let hasNails = false;
     if (vapen instanceof LList) for (let k = 1; k <= vapen.count; k++) if (eq(vapen.getAt(k), sym('v13'))) hasNails = true;
     const start = cornerStart(nav!, corners[i] ?? corners[0], usedStarts);
-    const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd));
+    const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd));
     bots.push(bot);
     let group = w.group(slot.group);
     if (!group) {
@@ -1061,13 +1084,17 @@ function step(bot: HouseBot) {
   const ph = sprite(targetSp).locH;
   const pv = sprite(targetSp).locV;
   const pdist = Math.hypot(ph - rh, pv - rv);
+  // aimDiff: angle from this robot to the target.
+  let aimDiff = (Math.atan2(pv - rv, ph - rh) * 180) / Math.PI - b.angle;
+  aimDiff = (((aimDiff + 540) % 360) + 360) % 360 - 180;
+  const targetBehind = Math.abs(aimDiff) > 140;
 
   // The target has crashed: there is nothing to hunt.
   const playerState = sprite(targetSp).getProp('state') as { name?: string } | undefined;
   const playerOut = !!playerState && ['stop', 'broken', 'fall', 'over'].includes(playerState.name ?? '');
   const armourNow = num(pget(ds, 'pansar'));
   // Low armour: retreat for a while instead of staying in the fight.
-  if (G.gBattle4 === 1 && armourNow > 0 && armourNow < 30 && bot.retreatUntil === 0) {
+  if (armourNow > 0 && armourNow < 25 && bot.retreatUntil === 0) {
     bot.retreatUntil = now + 4000;
     bot.chasing = false;
   }
@@ -1205,14 +1232,20 @@ function step(bot: HouseBot) {
     ? opponentOnHazard
     : (bot.chasing ? pdist <= 45 && !blocked : goalDist <= 35);
     const lowBattery = bot.human && num(pget(ds, 'energy')) < 30;
-  if (diff > 18) keys[1] = '1';
-  else if (diff < -18) keys[0] = '1';
+  // When the target is behind and we have back weapons, turn to face away from it.
+  let turnDiff = diff;
+  if (targetBehind && bot.backSlots.length > 0) turnDiff = aimDiff > 0 ? aimDiff - 180 : aimDiff + 180;
+  if (turnDiff > 18) keys[1] = '1';
+  else if (turnDiff < -18) keys[0] = '1';
   if (bot.human && lowBattery) {
     // Trick: pushing left+right moves forward without spending battery.
     if (Math.abs(diff) <= 18 && driving && !closeEnough) {
       keys[0] = '1';
       keys[1] = '1';
     }
+  } else if (targetBehind && bot.backSlots.length > 0 && pdist < FIRE) {
+    // Target is behind: reverse to bring the back weapons to bear.
+    keys[3] = '1';
   } else if (driving && !closeEnough) {
     keys[2] = '1';
   }
@@ -1242,8 +1275,11 @@ function step(bot: HouseBot) {
   // from 0 to 1, so the burst toggles the three weapon keys. The claw is a hold
   // weapon, so its slot is kept pressed continuously while in range to give it
   // time to close and grab the opponent (toggling would release it too soon).
-  const inRange = bot.armed && bot.chasing && pdist < FIRE && Math.abs(diff) < 40;
-  const targetBehind = Math.abs(diff) > 140;
+  // aimDiff/targetBehind already computed above; reuse them.
+  // Aggression mode: healthy robots (high armour) fire from further away.
+  const fireRange = num(pget(ds, 'pansar')) > 80 ? 220 : FIRE;
+  const inRange = bot.armed && bot.chasing && pdist < fireRange && Math.abs(aimDiff) < 30;
+  // targetBehind already defined above.
   const batteryOk = num(pget(ds, 'energy')) > 0;
     if (bot.droppingNails && batteryOk) {
     // Drop all nails in one place: toggle the weapon keys rapidly.
@@ -1262,14 +1298,20 @@ function step(bot: HouseBot) {
     }
     bot.firing = false;
   } else if (inRange && batteryOk) {
+    // Normal weapons fire in bursts; razor discs fire as fast as possible (rapid spam).
     if (now - bot.lastBurst > BURST_MS) {
       bot.firing = !bot.firing;
       bot.lastBurst = now;
+    }
+    if (now - bot.lastRazorBurst > 80) {
+      bot.razorFiring = !bot.razorFiring;
+      bot.lastRazorBurst = now;
     }
     if (bot.firing) {
       // Front-mounted weapons fire when the target is in front; back-mounted ones
       // only when the target is behind, so ammo is not wasted.
       for (let slot = 0; slot < 3; slot++) {
+        if (bot.razorSlots.includes(slot)) continue;
         const isBack = bot.backSlots.includes(slot);
         if (isBack && !targetBehind) continue;
         if (!isBack && targetBehind) continue;
@@ -1292,12 +1334,23 @@ function step(bot: HouseBot) {
         keys[4 + slot] = '1';
       }
     }
+    // Razor discs: spam as fast as possible.
+    if (bot.razorFiring) {
+      for (const slot of bot.razorSlots) {
+        if (slot < 0 || slot >= 3) continue;
+        const isBack = bot.backSlots.includes(slot);
+        if (isBack && !targetBehind) continue;
+        if (!isBack && targetBehind) continue;
+        keys[4 + slot] = '1';
+      }
+    }
     // Keep the claw slot pressed continuously (overrides the burst's off phase).
     for (const slot of bot.clawSlots) {
       if (slot >= 0 && slot < 3) keys[4 + slot] = '1';
     }
   } else {
     bot.firing = false;
+    bot.razorFiring = false;
   }
 
   const map = keys.join('');
