@@ -22,7 +22,7 @@ import { CameraScript } from './s007-camera-script';
 import { UpdateBatteryHeight, UpdatePansarWidth, VectorToPoint, rankatspel, theOVerlay } from './s006-arena-3d';
 import { floorHoleAt, updateSpikeTrap } from '../../custommap';
 import { eq, n, pget, pset, setSp, sp, world } from './util';
-import { clearLobbyBot, updateBattleBots, updateLobbyBot, recordBattleOutcome } from '../../houserobot';
+import { clearLobbyBot, updateBattleBots, updateLobbyBot } from '../../houserobot';
 import { endLobbyBotMatch, updateLobbyBotStats } from '../../lobbybots';
 import { BATTLE_SPRITES, battleCheckEnd, battleClaimReply, battleReadyToLeave } from '../../battle4';
 
@@ -715,7 +715,7 @@ export class MainFramescript {
         // The battle is on: drive the bots and check for the last survivor.
         G.gBattleStarted = 1;
         updateBattleBots();
-        if (battleCheckEnd()) recordBattleOutcome();
+        battleCheckEnd();
         battleClaimReply();
         if (battleReadyToLeave()) {
           sendAllSprites(s('stopshoot'));
