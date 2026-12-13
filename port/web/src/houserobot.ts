@@ -425,6 +425,22 @@ function spearSlotsOf(rd: LValue): number[] {
   return slots;
 }
 
+/** Weapon slots (0-based) that hold the flame thrower (v2). */
+function flameSlotsOf(rd: LValue): number[] {
+  const slots: number[] = [];
+  if (!(rd instanceof LPropList)) return slots;
+  const vapen = rd.getaProp(sym('vapen'));
+  if (!(vapen instanceof LList)) return slots;
+  let place = 0;
+  for (let i = 1; i <= vapen.count; i++) {
+    const q = vapen.getAt(i);
+    if (eq(q, sym('v37')) || eq(q, sym('v23'))) continue;
+    place = place + 1;
+    if (eq(q, sym('v2'))) slots.push(place - 1);
+  }
+  return slots;
+}
+
 /** Weapon slots (0-based) that hold razor discs (v26). */
 function razorSlotsOf(rd: LValue): number[] {
   const slots: number[] = [];
@@ -485,8 +501,12 @@ interface HouseBot {
   spearSlots: number[];
   /** Weapon slots (0-based) that hold razor discs (v26), fired as fast as possible. */
   razorSlots: number[];
+  /** Weapon slots (0-based) that hold the flame thrower (v2). */
+  flameSlots: number[];
   /** Weapon slots (0-based) whose weapon stays active while the button is held (drill/saw/rolling pin). */
   holdSlots: number[];
+  /** Lobby rank of this bot (+ = 1 .. +++++ = 5); 0 for training robots. */
+  rank: number;
   /** Until this time (ms) the bot backs away and turns the other way to break a circling dance. */
   escapeUntil: number;
   /** Time (ms) at which a scheduled escape should start (random 5-10s after detection). */
@@ -533,6 +553,13 @@ interface HouseBot {
   pathIndex: number;
   pathGoal: Waypoint;
   pathAt: number;
+  /** Last target position/time for velocity prediction (high-rank bots). */
+  lastTargetH: number;
+  lastTargetV: number;
+  lastTargetAt: number;
+  lastTargetSp: number;
+  flameFiring: boolean;
+  lastFlameBurst: number;
 }
 
 let bots: HouseBot[] = [];
@@ -559,7 +586,9 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     backSlots,
     spearSlots,
     razorSlots,
+    flameSlots: [],
     holdSlots,
+    rank: 0,
     respawnAfterDeath,
     human,
     tactic: tactic ?? (['attack', 'current', 'adaptive'][Math.floor(Math.random() * 3)] as 'attack' | 'current' | 'adaptive'),
@@ -581,6 +610,8 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     chasing: false,
     firing: false,
     razorFiring: false,
+    flameFiring: false,
+    lastFlameBurst: 0,
     lastMap: '',
     lastBurst: 0,
     lastRazorBurst: 0,
@@ -595,6 +626,10 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     pathIndex: 0,
     pathGoal: { h: start.h, v: start.v },
     pathAt: 0,
+    lastTargetH: start.h,
+    lastTargetV: start.v,
+    lastTargetAt: 0,
+    lastTargetSp: 0,
   };
 }
 
@@ -618,6 +653,7 @@ export function buildHouseRobot() {
   ];
 
   for (const bot of bots) {
+    bot.flameSlots = flameSlotsOf(rd);
     // The 3D model: a robot built from the opponent's (sample) parts, under the names a
     // match gives robot 2 (robot3 gets its own copy, suffixed 3). A world that still holds
     // one (Training restarts in the same world) is reused.
@@ -743,7 +779,11 @@ export function buildLobbyBot() {
   const vapen = rd.getaProp(sym('vapen'));
   let hasNails = false;
   if (vapen instanceof LList) for (let i = 1; i <= vapen.count; i++) if (eq(vapen.getAt(i), sym('v13'))) hasNails = true;
-  bots = [makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd))];
+  const _lb = lobbyBotFromOpponent(G.gopponentdata);
+  const _bot = makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd));
+  _bot.flameSlots = flameSlotsOf(rd);
+  _bot.rank = _lb?.rank ?? 0;
+  bots = [_bot];
 
   let group = w.group('robot2');
   if (!group) {
@@ -869,7 +909,10 @@ export function buildBattleBots() {
     let hasNails = false;
     if (vapen instanceof LList) for (let k = 1; k <= vapen.count; k++) if (eq(vapen.getAt(k), sym('v13'))) hasNails = true;
     const start = cornerStart(nav!, corners[i] ?? corners[0], usedStarts);
+    const _b = lobbyBotFromOpponent(data);
     const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd));
+    bot.flameSlots = flameSlotsOf(rd);
+    bot.rank = _b?.rank ?? 0;
     bots.push(bot);
     let group = w.group(slot.group);
     if (!group) {
@@ -1147,11 +1190,47 @@ function step(bot: HouseBot) {
   }
   const ph = sprite(targetSp).locH;
   const pv = sprite(targetSp).locV;
+  // Track target velocity for predictive aiming (high-rank bots only).
+  if (bot.lastTargetSp === targetSp && bot.lastTargetAt > 0) {
+    // keep stored
+  } else {
+    bot.lastTargetH = ph;
+    bot.lastTargetV = pv;
+    bot.lastTargetAt = now;
+    bot.lastTargetSp = targetSp;
+  }
+  const dt = Math.max(1, now - bot.lastTargetAt);
+  const tvx = (ph - bot.lastTargetH) / dt;
+  const tvy = (pv - bot.lastTargetV) / dt;
+  // Predictive aim for +++ and higher: lead the target.
+  let aimPh = ph, aimPv = pv;
+  if (bot.rank >= 3) {
+    const leadMs = 400;
+    aimPh = ph + tvx * leadMs;
+    aimPv = pv + tvy * leadMs;
+  }
+  // Update stored target pos for next frame (use current, not predicted).
+  if (now - bot.lastTargetAt >= 16) {
+    bot.lastTargetH = ph;
+    bot.lastTargetV = pv;
+    bot.lastTargetAt = now;
+    bot.lastTargetSp = targetSp;
+  }
   const pdist = Math.hypot(ph - rh, pv - rv);
-  // aimDiff: angle from this robot to the target.
-  let aimDiff = (Math.atan2(pv - rv, ph - rh) * 180) / Math.PI - b.angle;
+  // aimDiff: angle from this robot to the target (predicted for high ranks).
+  let aimDiff = (Math.atan2(aimPv - rv, aimPh - rh) * 180) / Math.PI - b.angle;
   aimDiff = (((aimDiff + 540) % 360) + 360) % 360 - 180;
   const targetBehind = Math.abs(aimDiff) > 140;
+  // Target speed (map units per ms) and whether it is cornered/stationary.
+  const targetSpeed = Math.hypot(tvx, tvy);
+  const stationary = targetSpeed < 0.05;
+  let cornered = false;
+  if (nav) {
+    cornered = ph < nav.boundsLeft + 150 || ph > nav.boundsRight - 150 || pv < nav.boundsTop + 150 || pv > nav.boundsBottom - 150;
+  } else {
+    cornered = ph < 150 || ph > 2250 || pv < 150 || pv > 950;
+  }
+  const flameOk = bot.rank >= 3 ? (stationary || cornered) : true;
 
   // The target has crashed: there is nothing to hunt.
   const playerState = sprite(targetSp).getProp('state') as { name?: string } | undefined;
@@ -1417,6 +1496,7 @@ function step(bot: HouseBot) {
         if (bot.holdSlots.includes(slot)) continue;
         if (bot.clawSlots.includes(slot)) continue;
         if (bot.razorSlots.includes(slot)) continue;
+        if (bot.flameSlots.includes(slot) && !flameOk) continue;
         keys[4 + slot] = '1';
       }
     }
@@ -1432,6 +1512,7 @@ function step(bot: HouseBot) {
       for (let slot = 0; slot < 3; slot++) {
         if (bot.holdSlots.includes(slot)) continue;
         if (bot.razorSlots.includes(slot)) continue;
+        if (bot.flameSlots.includes(slot) && !flameOk) continue;
         keys[4 + slot] = '1';
       }
     }
@@ -1450,6 +1531,7 @@ function step(bot: HouseBot) {
       // only when the target is behind, so ammo is not wasted.
       for (let slot = 0; slot < 3; slot++) {
         if (bot.razorSlots.includes(slot)) continue;
+        if (bot.flameSlots.includes(slot)) continue;
         if (bot.holdSlots.includes(slot)) continue;
         const isBack = bot.backSlots.includes(slot);
         if (isBack && !targetBehind) continue;
@@ -1483,6 +1565,24 @@ function step(bot: HouseBot) {
         keys[4 + slot] = '1';
       }
     }
+    // Flame thrower: rapid fire only when the opponent is stationary or cornered.
+    if (flameOk) {
+      if (now - bot.lastFlameBurst > 80) {
+        bot.flameFiring = !bot.flameFiring;
+        bot.lastFlameBurst = now;
+      }
+    } else {
+      bot.flameFiring = false;
+    }
+    if (bot.flameFiring) {
+      for (const slot of bot.flameSlots) {
+        if (slot < 0 || slot >= 3) continue;
+        const isBack = bot.backSlots.includes(slot);
+        if (isBack && !targetBehind) continue;
+        if (!isBack && targetBehind) continue;
+        keys[4 + slot] = '1';
+      }
+    }
     // Keep the claw slot pressed continuously (overrides the burst's off phase).
     for (const slot of bot.clawSlots) {
       if (slot >= 0 && slot < 3) keys[4 + slot] = '1';
@@ -1490,6 +1590,7 @@ function step(bot: HouseBot) {
   } else {
     bot.firing = false;
     bot.razorFiring = false;
+    bot.flameFiring = false;
   }
 
   // Hold weapons (saw/drill/rolling pin): keep them on for the whole battle instead of

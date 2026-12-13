@@ -432,15 +432,34 @@ export function maybeMoveLobbyBots() {
   const now = the.milliSeconds;
   if (now - lastBotRoomMoveAt < 25_000) return;
   lastBotRoomMoveAt = now;
+  // Human/traveling bots keep their original random movement, rank-gated.
   const humans = LOBBY_BOTS.filter((b) => b.human && !b.inMatch);
-  if (!humans.length) return;
-  const bot = humans[Math.floor(Math.random() * humans.length)];
-  const country = `rw${String(1 + Math.floor(Math.random() * 14)).padStart(2, '0')}`;
-  const allRooms = ['e', 'w', 'n', 's', '1', '2', '3'];
-  const rooms = allRooms.filter((r) => bot.rank >= (Number.isNaN(Number(r)) ? 0 : Number(r)));
-  if (!rooms.length) return;
-  const room = rooms[Math.floor(Math.random() * rooms.length)];
-  bot.room = country + room;
+  if (humans.length) {
+    const bot = humans[Math.floor(Math.random() * humans.length)];
+    const country = `rw${String(1 + Math.floor(Math.random() * 14)).padStart(2, '0')}`;
+    const allRooms = ['e', 'w', 'n', 's', '1', '2', '3'];
+    const rooms = allRooms.filter((r) => bot.rank >= (Number.isNaN(Number(r)) ? 0 : Number(r)));
+    if (rooms.length) {
+      const room = rooms[Math.floor(Math.random() * rooms.length)];
+      bot.room = country + room;
+    }
+  }
+  // New Plus bots occasionally change rooms within Sweden, sometimes visiting East.
+  const newBots = LOBBY_BOTS.filter((b) => b.id <= -80 && b.id >= -94 && !b.inMatch);
+  if (newBots.length) {
+    const bot = newBots[Math.floor(Math.random() * newBots.length)];
+    const opens = ['e', 'w', 'n', 's'];
+    const allowed = ['e'];
+    if (bot.rank >= 1) allowed.push('1');
+    if (bot.rank >= 2) allowed.push('2');
+    if (bot.rank >= 3) allowed.push('3');
+    if (bot.rank >= 4) allowed.push('4');
+    if (bot.rank >= 5) allowed.push('5');
+    // ensure at least East
+    if (!allowed.includes('e')) allowed.push('e');
+    const room = allowed[Math.floor(Math.random() * allowed.length)];
+    bot.room = 'rw11' + room;
+  }
 }
 
 export function beginLobbyBotMatch(data: LValue): LobbyBot | undefined {
