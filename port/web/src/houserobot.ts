@@ -1184,6 +1184,8 @@ function step(bot: HouseBot) {
   if (bot.retreatUntil > 0 && now > bot.retreatUntil) bot.retreatUntil = 0;
 
   const holding = b.state?.name === 'slow';
+  // Being dragged by an opponent's claw: fire the weapons that do not need aiming.
+  const grabbed = b.state?.name === 'fast';
   let goal: Waypoint;
   if (bot.patrol) {
     if (bot.tactic === 'attack') {
@@ -1321,9 +1323,9 @@ function step(bot: HouseBot) {
     ? opponentOnHazard
     : (bot.chasing ? pdist <= 45 && !blocked : goalDist <= 35);
     const lowBattery = (bot.human || bot.tactic === 'adaptive') && num(pget(ds, 'energy')) < 30;
-  // When the target is behind and we have back weapons, turn to face away from it.
-  let turnDiff = diff;
-  if (targetBehind && bot.backSlots.length > 0) turnDiff = aimDiff > 0 ? aimDiff - 180 : aimDiff + 180;
+  // Prioritize fighting with the front: always turn to face the target head-on, even
+  // when back weapons are mounted, instead of swinging the back toward it.
+  const turnDiff = diff;
   if (turnDiff > 18) keys[1] = '1';
   else if (turnDiff < -18) keys[0] = '1';
   if (bot.human && lowBattery) {
@@ -1332,9 +1334,6 @@ function step(bot: HouseBot) {
       keys[0] = '1';
       keys[1] = '1';
     }
-  } else if (targetBehind && bot.backSlots.length > 0 && pdist < FIRE) {
-    // Target is behind: reverse to bring the back weapons to bear.
-    keys[3] = '1';
   } else if (driving && !closeEnough) {
     keys[2] = '1';
   }
@@ -1392,13 +1391,63 @@ function step(bot: HouseBot) {
     if (bot.firing) keys[4] = keys[5] = keys[6] = '1';
   } else if (holding && batteryOk) {
     // Dragging: keep the claw pressed until the opponent is on a hazard, then let go so
-    // they are dropped there. No other weapons while dragging.
+    // they are dropped there. While dragging, also unleash the other weapons that do not
+    // need aiming (spear gun, flame thrower, remote charges, glue/oil/nail spreaders) to
+    // do quick damage and slow the dragged opponent down.
     if (!opponentOnHazard) {
       for (const slot of bot.clawSlots) {
         if (slot >= 0 && slot < 3) keys[4 + slot] = '1';
       }
     }
-    bot.firing = false;
+    // Rapidly toggle the burst weapons so they keep firing while dragging.
+    if (now - bot.lastBurst > 120) {
+      bot.firing = !bot.firing;
+      bot.lastBurst = now;
+    }
+    if (now - bot.lastRazorBurst > 80) {
+      bot.razorFiring = !bot.razorFiring;
+      bot.lastRazorBurst = now;
+    }
+    if (bot.firing) {
+      for (let slot = 0; slot < 3; slot++) {
+        if (bot.holdSlots.includes(slot)) continue;
+        if (bot.clawSlots.includes(slot)) continue;
+        if (bot.razorSlots.includes(slot)) continue;
+        keys[4 + slot] = '1';
+      }
+    }
+    if (bot.razorFiring) {
+      for (const slot of bot.razorSlots) {
+        if (slot < 0 || slot >= 3) continue;
+        if (bot.clawSlots.includes(slot)) continue;
+        keys[4 + slot] = '1';
+      }
+    }
+  } else if (grabbed && batteryOk) {
+    // Grabbed by a claw: unleash the weapons that do not require aiming (spear gun,
+    // flame thrower, remote charges, glue/oil/nail spreaders) for quick damage and to
+    // slow the opponent down, regardless of aim or range.
+    if (now - bot.lastBurst > 120) {
+      bot.firing = !bot.firing;
+      bot.lastBurst = now;
+    }
+    if (now - bot.lastRazorBurst > 80) {
+      bot.razorFiring = !bot.razorFiring;
+      bot.lastRazorBurst = now;
+    }
+    if (bot.firing) {
+      for (let slot = 0; slot < 3; slot++) {
+        if (bot.holdSlots.includes(slot)) continue;
+        if (bot.razorSlots.includes(slot)) continue;
+        keys[4 + slot] = '1';
+      }
+    }
+    if (bot.razorFiring) {
+      for (const slot of bot.razorSlots) {
+        if (slot < 0 || slot >= 3) continue;
+        keys[4 + slot] = '1';
+      }
+    }
   } else if (inRange && batteryOk) {
     // Normal weapons fire in bursts; razor discs fire as fast as possible (rapid spam).
     if (now - bot.lastBurst > BURST_MS) {
@@ -1457,13 +1506,11 @@ function step(bot: HouseBot) {
   }
 
   // Hold weapons (saw/drill/rolling pin): keep them on for the whole battle instead of
-  // toggling each burst, so the saw stays spinning until the battle is over.
-  if (bot.chasing && batteryOk) {
+  // toggling each burst, so the saw stays spinning until the battle is over. They are
+  // never turned off once the battle has started.
+  if (batteryOk) {
     for (const slot of bot.holdSlots) {
       if (slot < 0 || slot >= 3) continue;
-      const isBack = bot.backSlots.includes(slot);
-      if (isBack && !targetBehind) continue;
-      if (!isBack && targetBehind) continue;
       keys[4 + slot] = '1';
     }
   }
