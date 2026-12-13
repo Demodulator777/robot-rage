@@ -95,7 +95,7 @@ function makeBot(
     draws: chassis.draws,
         ranked: id <= -105 || human,
     human,
-    room: human ? `rw11${['e', 'w', 'n', 's'][Math.floor(Math.random() * 4)]}` : 'rw11e',
+    room: human ? `rw${String(1 + Math.floor(Math.random() * 14)).padStart(2, '0')}${['e', 'w', 'n', 's', '1', '2', '3'][Math.floor(Math.random() * 7)]}` : 'rw11e',
     inMatch: false,
     propertyList: pl,
     map: '',
@@ -241,6 +241,7 @@ function allowedRooms(rank: number): string[] {
 const roomCounts: Record<string, number> = {};
 for (const bot of LOBBY_BOTS) {
   if (bot.human) continue;
+  if (bot.id > -80 || bot.id < -94) continue;
   const rank = bot.rank;
   let room = 'e';
   if (rank >= 5) {
@@ -426,24 +427,20 @@ export function botsInCountry(country: string): LobbyBot[] {
   return LOBBY_BOTS.filter((b) => !b.inMatch && b.room.startsWith(country));
 }
 
-function travelRooms(rank: number): string[] {
-  const low = ['e', '1', '2'].filter((r) => rank >= (Number.isNaN(Number(r)) ? 0 : Number(r)));
-  const high = ['e', '3', '4', '5'].filter((r) => rank >= (Number.isNaN(Number(r)) ? 0 : Number(r)));
-  return rank >= 4 ? high : low;
-}
-
 let lastBotRoomMoveAt = 0;
 export function maybeMoveLobbyBots() {
   const now = the.milliSeconds;
   if (now - lastBotRoomMoveAt < 25_000) return;
   lastBotRoomMoveAt = now;
-  const candidates = LOBBY_BOTS.filter((b) => !b.inMatch);
-  if (!candidates.length) return;
-  const bot = candidates[Math.floor(Math.random() * candidates.length)];
-  const rooms = travelRooms(bot.rank);
+  const humans = LOBBY_BOTS.filter((b) => b.human && !b.inMatch);
+  if (!humans.length) return;
+  const bot = humans[Math.floor(Math.random() * humans.length)];
+  const country = `rw${String(1 + Math.floor(Math.random() * 14)).padStart(2, '0')}`;
+  const allRooms = ['e', 'w', 'n', 's', '1', '2', '3'];
+  const rooms = allRooms.filter((r) => bot.rank >= (Number.isNaN(Number(r)) ? 0 : Number(r)));
   if (!rooms.length) return;
   const room = rooms[Math.floor(Math.random() * rooms.length)];
-  bot.room = 'rw11' + room;
+  bot.room = country + room;
 }
 
 export function beginLobbyBotMatch(data: LValue): LobbyBot | undefined {
