@@ -18,7 +18,7 @@ import {
 } from './s004-lobby-moviescript';
 import { gameFixes, withRobotDefaults } from '../fixes';
 import { eq, lobbyReentry, setMU } from './util';
-import { LOBBY_BOTS, beginLobbyBotMatch, lobbyBotCard, lobbyBotFromName, lobbyBotFromOpponent, maybeLobbyBotChallenge, refreshLobbyBotStatsFromServer } from '../../lobbybots';
+import { LOBBY_BOTS, beginLobbyBotMatch, lobbyBotCard, lobbyBotFromName, lobbyBotFromOpponent, maybeLobbyBotChallenge, rankingIndex, refreshLobbyBotStatsFromServer } from '../../lobbybots';
 
 // global gOnline, gIRC, P2PmuInstanceListen, P2PmuInstanceConnect, SMUSmuInstance,
 // gChallengeGo, getOpponentState, gopponentdata, gOpponentdata_temp, gLobbydata,
@@ -449,7 +449,10 @@ export class OnlineFramescript extends Behavior {
    */
   StartBattle4() {
     if (this.pState !== sym('waiting')) return;
-    const pool = LOBBY_BOTS.filter((b) => !b.inMatch);
+    const playerScore = Number(dot(G.gUserData, 'score')) || 0;
+    const playerRank = rankingIndex(playerScore);
+    let pool = LOBBY_BOTS.filter((b) => !b.inMatch && b.rank === playerRank);
+    if (pool.length < 3) pool = LOBBY_BOTS.filter((b) => !b.inMatch);
     if (pool.length < 3) {
       sendAllSprites('showmessage', 'Need at least 3 AI robots in the lobby.');
       return;
