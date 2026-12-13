@@ -633,6 +633,72 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
   };
 }
 
+/** Shared knowledge store: per-approach win/loss across all bots. */
+interface SharedKnowledge {
+  approaches: Record<string, { w: number; l: number }>;
+}
+function loadSharedKnowledge(): SharedKnowledge {
+  try {
+    const raw = localStorage.getItem('botSharedKnowledge');
+    if (!raw) return { approaches: {} };
+    const obj = JSON.parse(raw) as SharedKnowledge;
+    if (!obj.approaches) obj.approaches = {};
+    return obj;
+  } catch {
+    return { approaches: {} };
+  }
+}
+function saveSharedKnowledge(k: SharedKnowledge) {
+  try { localStorage.setItem('botSharedKnowledge', JSON.stringify(k)); } catch { /* ignore */ }
+}
+/** Record one approach outcome in the shared knowledge. */
+export function recordSharedOutcome(approach: string, won: boolean) {
+  const k = loadSharedKnowledge();
+  if (!k.approaches[approach]) k.approaches[approach] = { w: 0, l: 0 };
+  if (won) k.approaches[approach].w += 1;
+  else k.approaches[approach].l += 1;
+  saveSharedKnowledge(k);
+}
+/** Pick the best approach from shared knowledge, if enough samples. */
+export function bestSharedApproach(): string | undefined {
+  const k = loadSharedKnowledge();
+  let best: string | undefined;
+  let bestRate = 0.5;
+  let bestN = 0;
+  for (const [ap, v] of Object.entries(k.approaches)) {
+    const n = v.w + v.l;
+    if (n < 3) continue;
+    const rate = v.w / n;
+    if (rate > bestRate + 0.05 || (Math.abs(rate - bestRate) <= 0.05 && n > bestN)) {
+      bestRate = rate;
+      best = ap;
+      bestN = n;
+    }
+  }
+  return best;
+}
+/** Record a 4-way battle outcome into the shared knowledge. */
+export function recordBattleOutcome() {
+  let winnerSp = -1;
+  let bestArmour = 0;
+  for (const bot of bots) {
+    if (battleRobotOut(bot.sp)) continue;
+    let armour = 0;
+    try {
+      const ds = sprite(bot.sp).getProp('damageStatus') as LPropList | undefined;
+      armour = ds instanceof LPropList ? Math.max(0, Number(ds.getaProp(sym('pansar')) ?? 0)) : 0;
+    } catch { /* ignore */ }
+    if (armour > bestArmour) {
+      bestArmour = armour;
+      winnerSp = bot.sp;
+    }
+  }
+  for (const bot of bots) {
+    if (bot.rank < 3) continue;
+    recordSharedOutcome(bot.tactic, bot.sp === winnerSp && winnerSp !== -1);
+  }
+}
+
 /** Build the house robots for Training on the custom map (called from BuildRobots). */
 export function buildHouseRobot() {
   if (!G.gCustomMap) return;
@@ -780,9 +846,11 @@ export function buildLobbyBot() {
   let hasNails = false;
   if (vapen instanceof LList) for (let i = 1; i <= vapen.count; i++) if (eq(vapen.getAt(i), sym('v13'))) hasNails = true;
   const _lb = lobbyBotFromOpponent(G.gopponentdata);
-  const _bot = makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd));
+  const _rank = _lb?.rank ?? 0;
+  const _tactic = _rank >= 3 ? bestSharedApproach() as 'attack' | 'current' | 'adaptive' | undefined : undefined;
+  const _bot = makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), _tactic);
   _bot.flameSlots = flameSlotsOf(rd);
-  _bot.rank = _lb?.rank ?? 0;
+  _bot.rank = _rank;
   bots = [_bot];
 
   let group = w.group('robot2');
@@ -798,10 +866,33 @@ export function buildLobbyBot() {
 
 export function updateLobbyBot() {
   if (G.gLobbyBot !== 1 || !G.gCustomMap || !bots.length) return;
-  step(bots[0]);
+  const bot = bots[0];
+  step(bot);
+  // Record shared outcome once when a 1v1 bot match ends.
+  if (bot.rank >= 3 && !(G as any).gSharedOutcomeRecorded) {
+    let playerDead = false;
+    let botDead = false;
+    try {
+      const ps = sprite(10).getProp('state') as { name?: string } | undefined;
+      const pds = sprite(10).getProp('damageStatus') as LPropList | undefined;
+      const parm = pds instanceof LPropList ? Number(pds.getaProp(sym('pansar')) ?? 0) : 0;
+      playerDead = !!ps && ['stop', 'broken', 'fall', 'over'].includes(ps.name ?? '') || parm <= 0;
+    } catch { /* ignore */ }
+    try {
+      const bstate = sprite(bot.sp).getProp('state') as { name?: string } | undefined;
+      const bds = sprite(bot.sp).getProp('damageStatus') as LPropList | undefined;
+      const barm = bds instanceof LPropList ? Number(bds.getaProp(sym('pansar')) ?? 0) : 0;
+      botDead = !!bstate && ['stop', 'broken', 'fall', 'over'].includes(bstate.name ?? '') || barm <= 0;
+    } catch { /* ignore */ }
+    if (playerDead || botDead) {
+      (G as any).gSharedOutcomeRecorded = 1;
+      recordSharedOutcome(bot.tactic, !botDead && playerDead);
+    }
+  }
 }
 
 export function clearLobbyBot() {
+  (G as any).gSharedOutcomeRecorded = 0;
   G.gLobbyBot = 0;
   G.gBattleBotsReady = 0;
   // The next match must not inherit the battle's state.
@@ -910,9 +1001,11 @@ export function buildBattleBots() {
     if (vapen instanceof LList) for (let k = 1; k <= vapen.count; k++) if (eq(vapen.getAt(k), sym('v13'))) hasNails = true;
     const start = cornerStart(nav!, corners[i] ?? corners[0], usedStarts);
     const _b = lobbyBotFromOpponent(data);
-    const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd));
+    const _rank = _b?.rank ?? 0;
+    const _tactic = _rank >= 3 ? bestSharedApproach() as 'attack' | 'current' | 'adaptive' | undefined : undefined;
+    const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), _tactic);
     bot.flameSlots = flameSlotsOf(rd);
-    bot.rank = _b?.rank ?? 0;
+    bot.rank = _rank;
     bots.push(bot);
     let group = w.group(slot.group);
     if (!group) {
