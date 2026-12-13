@@ -494,6 +494,10 @@ interface HouseBot {
   human: boolean;
   /** Combat tactic rolled at the start of the battle: 'attack' (full on), 'current' (current config), 'adaptive'. */
   tactic: 'attack' | 'current' | 'adaptive';
+  /** Aggression multiplier from experience (1 = neutral). */
+  aggression: number;
+  /** Lobby bot id, used to key experience storage. */
+  botId: number;
   hasNails: boolean;
   /** Weapon slots (0-based) that are mounted at the back. */
   backSlots: number[];
@@ -592,6 +596,8 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     respawnAfterDeath,
     human,
     tactic: tactic ?? (['attack', 'current', 'adaptive'][Math.floor(Math.random() * 3)] as 'attack' | 'current' | 'adaptive'),
+    aggression: 1,
+    botId: 0,
     hasNails,
     droppingNails: false,
     dropUntil: 0,
@@ -631,6 +637,55 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     lastTargetAt: 0,
     lastTargetSp: 0,
   };
+}
+
+/** Read a bot's stored experience. */
+function loadBotExperience(id: number): { matches: number; wins: number } {
+  if (!id) return { matches: 0, wins: 0 };
+  try {
+    const raw = localStorage.getItem('botExperience');
+    if (!raw) return { matches: 0, wins: 0 };
+    const obj = JSON.parse(raw) as Record<string, { matches?: number; wins?: number }>;
+    const e = obj[String(id)];
+    return { matches: e?.matches ?? 0, wins: e?.wins ?? 0 };
+  } catch {
+    return { matches: 0, wins: 0 };
+  }
+}
+/** Save a bot's experience. */
+function saveBotExperience(id: number, data: { matches: number; wins: number }) {
+  if (!id) return;
+  try {
+    const raw = localStorage.getItem('botExperience');
+    const obj = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    obj[String(id)] = data;
+    localStorage.setItem('botExperience', JSON.stringify(obj));
+  } catch { /* ignore */ }
+}
+/** Record a 4-way battle outcome for every participating bot. */
+export function recordBattleOutcome() {
+  // Determine the winner: the bot still alive with armour left.
+  let winnerSp = -1;
+  let bestArmour = 0;
+  for (const bot of bots) {
+    if (battleRobotOut(bot.sp)) continue;
+    let armour = 0;
+    try {
+      const ds = sprite(bot.sp).getProp('damageStatus') as LPropList | undefined;
+      armour = ds instanceof LPropList ? Math.max(0, Number(ds.getaProp(sym('pansar')) ?? 0)) : 0;
+    } catch { /* ignore */ }
+    if (armour > bestArmour) {
+      bestArmour = armour;
+      winnerSp = bot.sp;
+    }
+  }
+  for (const bot of bots) {
+    if (!bot.botId) continue;
+    const exp = loadBotExperience(bot.botId);
+    exp.matches += 1;
+    if (bot.sp === winnerSp && winnerSp !== -1) exp.wins += 1;
+    saveBotExperience(bot.botId, exp);
+  }
 }
 
 /** Build the house robots for Training on the custom map (called from BuildRobots). */
@@ -780,9 +835,16 @@ export function buildLobbyBot() {
   let hasNails = false;
   if (vapen instanceof LList) for (let i = 1; i <= vapen.count; i++) if (eq(vapen.getAt(i), sym('v13'))) hasNails = true;
   const _lb = lobbyBotFromOpponent(G.gopponentdata);
-  const _bot = makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd));
+  const _rank = _lb?.rank ?? 0;
+  const _exp = _lb ? loadBotExperience(_lb.id) : { matches: 0, wins: 0 };
+  const _rate = _exp.wins / Math.max(1, _exp.matches);
+  const _tactic = (_rank >= 3 && _exp.matches > 0) ? (_rate > 0.55 ? 'attack' : (_rate < 0.45 ? 'adaptive' : 'current')) : undefined;
+  const _agg = (_rank >= 3 && _exp.matches > 0) ? 0.8 + 0.4 * _rate : 1;
+  const _bot = makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), _tactic);
   _bot.flameSlots = flameSlotsOf(rd);
-  _bot.rank = _lb?.rank ?? 0;
+  _bot.rank = _rank;
+  _bot.aggression = _agg;
+  _bot.botId = _lb?.id ?? 0;
   bots = [_bot];
 
   let group = w.group('robot2');
@@ -910,9 +972,16 @@ export function buildBattleBots() {
     if (vapen instanceof LList) for (let k = 1; k <= vapen.count; k++) if (eq(vapen.getAt(k), sym('v13'))) hasNails = true;
     const start = cornerStart(nav!, corners[i] ?? corners[0], usedStarts);
     const _b = lobbyBotFromOpponent(data);
-    const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd));
+    const _rank = _b?.rank ?? 0;
+    const _exp = _b ? loadBotExperience(_b.id) : { matches: 0, wins: 0 };
+    const _rate = _exp.wins / Math.max(1, _exp.matches);
+    const _tactic = (_rank >= 3 && _exp.matches > 0) ? (_rate > 0.55 ? 'attack' : (_rate < 0.45 ? 'adaptive' : 'current')) : undefined;
+    const _agg = (_rank >= 3 && _exp.matches > 0) ? 0.8 + 0.4 * _rate : 1;
+    const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), _tactic);
     bot.flameSlots = flameSlotsOf(rd);
-    bot.rank = _b?.rank ?? 0;
+    bot.rank = _rank;
+    bot.aggression = _agg;
+    bot.botId = _b?.id ?? 0;
     bots.push(bot);
     let group = w.group(slot.group);
     if (!group) {
@@ -1463,7 +1532,8 @@ function step(bot: HouseBot) {
   // aimDiff/targetBehind already computed above; reuse them.
   // Aggression mode: healthy robots (high armour) fire from further away.
   // Full-on-attack bots fire from further away.
-  const fireRange = bot.tactic === 'attack' ? 300 : (num(pget(ds, 'pansar')) > 80 ? 220 : FIRE);
+  const baseRange = bot.tactic === 'attack' ? 300 : (num(pget(ds, 'pansar')) > 80 ? 220 : FIRE);
+  const fireRange = Math.round(baseRange * (bot.aggression ?? 1));
   // Line of sight: do not shoot through walls or barriers.
   const lineOfSight = !nav || segmentFree(nav, { h: rh, v: rv }, { h: ph, v: pv }, 0);
   const inRange = bot.armed && bot.chasing && pdist < fireRange && lineOfSight && (Math.abs(aimDiff) < 30 || (targetBehind && bot.backSlots.length > 0));
