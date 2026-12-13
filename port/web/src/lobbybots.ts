@@ -31,13 +31,13 @@ export interface LobbyBot {
   map: string;
 }
 
-const robotDescription = (ram: string, torn: string[], hjul: string, motor: string, batteri: string, vapen: string[], wpnPos: string[]) =>
+const robotDescription = (ram: string, torn: string[], hjul: string, motor: string, batteri: string | string[], vapen: string[], wpnPos: string[]) =>
   propList(
     sym('ram'), new LList([sym(ram)]),
     sym('torn'), new LList(torn.map((x) => sym(x))),
     sym('hjul'), new LList([sym(hjul)]),
     sym('motor'), new LList([sym(motor)]),
-    sym('batteri'), new LList([sym(batteri)]),
+    sym('batteri'), new LList((Array.isArray(batteri) ? batteri : [batteri]).map((x) => sym(x))),
     sym('vapen'), new LList(vapen.map((x) => sym(x))),
     sym('wpnPos'), new LList(wpnPos.map((x) => sym(x))),
     sym('special'), new LList(),
@@ -59,7 +59,7 @@ function makeBot(
   key: string,
   name: string,
   description: string,
-  chassis: { ram: string; torn?: string[]; hjul: string; motor: string; batteri: string; vapen: string[]; wpnPos: string[]; pansar: number; score: number; wins: number; losses: number; draws: number; money?: number },
+  chassis: { ram: string; torn?: string[]; hjul: string; motor: string; batteri: string | string[]; vapen: string[]; wpnPos: string[]; pansar: number; score: number; wins: number; losses: number; draws: number; money?: number },
   human = false,
 ): LobbyBot {
   const rank = rankingIndex(chassis.score);
@@ -112,12 +112,12 @@ export const LOBBY_BOTS: readonly LobbyBot[] = [
     ram: 'r2', hjul: 'h3', motor: 'ma2', batteri: 'b2', vapen: ['v8', 'v24'], wpnPos: ['f', 'b'], pansar: 90,
     score: 120, wins: 21, losses: 19, draws: 1,
   }),
-  makeBot(-103, 'warrior', 'Warrior Bot', 'A well-rounded arena build: flame thrower, saw and plow.', {
-    ram: 'r3', torn: ['t2'], hjul: 'h4', motor: 'mb2', batteri: 'b3', vapen: ['v24', 'v11', 'v6'], wpnPos: ['f', 't', 'b'], pansar: 120,
+  makeBot(-103, 'warrior', 'Warrior Bot', 'Dagger up front, flame thrower on the tower, glue spreader at the back, two nuclear batteries.', {
+    ram: 'r3', torn: ['t2'], hjul: 'h4', motor: 'mb2', batteri: ['b3', 'b3'], vapen: ['v7', 'v2', 'v14'], wpnPos: ['f', 't', 'b'], pansar: 120,
     score: 480, wins: 54, losses: 31, draws: 3,
   }),
-  makeBot(-104, 'doom', 'Doom Bot', 'The strong build: a heavy chassis, a tower and three top weapons.', {
-    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'ma3', batteri: 'b3', vapen: ['v26', 'v9', 'v17'], wpnPos: ['f', 't', 'b'], pansar: 160,
+  makeBot(-104, 'doom', 'Doom Bot', 'Rolling pin up front, laser cannon on the tower, spear gun at the back, two nuclear batteries.', {
+    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'ma3', batteri: ['b3', 'b3'], vapen: ['v12', 'v3', 'v24'], wpnPos: ['f', 't', 'b'], pansar: 160,
     score: 1650, wins: 132, losses: 44, draws: 7,
   }),
   // Five fresh accounts: each starts from nothing and climbs the ladder with its own
