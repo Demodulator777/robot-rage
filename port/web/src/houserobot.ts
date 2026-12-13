@@ -1497,6 +1497,18 @@ function step(bot: HouseBot) {
         if (bot.clawSlots.includes(slot)) continue;
         if (bot.razorSlots.includes(slot)) continue;
         if (bot.flameSlots.includes(slot) && !flameOk) continue;
+        // Reserve the last spear unless it is a killing shot.
+        if (bot.spearSlots.includes(slot)) {
+          try {
+            const wbeh = sprite(bot.sp + 2 + slot).scriptInstanceList[0] as { amLeft?: string };
+            if (wbeh?.amLeft) {
+              const ammo = Number(rocket_decrypt(wbeh.amLeft));
+              const spearDamage = Number(pget(pget(G.gPartDescription as LPropList, 'v24') as LValue, 'skada')) || 10;
+              const targetArmor = num(pget(sprite(targetSp).behavior(RobotBehavior)?.damageStatus, 'pansar'));
+              if (ammo <= 1 && targetArmor > spearDamage) continue;
+            }
+          } catch { /* ignore */ }
+        }
         keys[4 + slot] = '1';
       }
     }
@@ -1513,6 +1525,17 @@ function step(bot: HouseBot) {
         if (bot.holdSlots.includes(slot)) continue;
         if (bot.razorSlots.includes(slot)) continue;
         if (bot.flameSlots.includes(slot) && !flameOk) continue;
+        if (bot.spearSlots.includes(slot)) {
+          try {
+            const wbeh = sprite(bot.sp + 2 + slot).scriptInstanceList[0] as { amLeft?: string };
+            if (wbeh?.amLeft) {
+              const ammo = Number(rocket_decrypt(wbeh.amLeft));
+              const spearDamage = Number(pget(pget(G.gPartDescription as LPropList, 'v24') as LValue, 'skada')) || 10;
+              const targetArmor = num(pget(sprite(targetSp).behavior(RobotBehavior)?.damageStatus, 'pansar'));
+              if (ammo <= 1 && targetArmor > spearDamage) continue;
+            }
+          } catch { /* ignore */ }
+        }
         keys[4 + slot] = '1';
       }
     }
@@ -1555,12 +1578,13 @@ function step(bot: HouseBot) {
         keys[4 + slot] = '1';
       }
     }
-    // Razor discs: spam as fast as possible.
+    // Razor discs: spam as fast as possible. Rear discs can fire while driving by,
+    // so they trigger once the target is to the side or behind (not only directly behind).
     if (bot.razorFiring) {
       for (const slot of bot.razorSlots) {
         if (slot < 0 || slot >= 3) continue;
         const isBack = bot.backSlots.includes(slot);
-        if (isBack && !targetBehind) continue;
+        if (isBack && Math.abs(aimDiff) <= 90) continue;
         if (!isBack && targetBehind) continue;
         keys[4 + slot] = '1';
       }
