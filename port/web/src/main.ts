@@ -94,6 +94,13 @@ function offlineRobot(): LPropList {
   );
 }
 
+/** True when a robot card has a usable setup: a robotDescription with at least one part. */
+function hasRobotDescription(robot: LPropList | null | undefined): boolean {
+  const pl = robot ? prop(robot, 'propertyList') : undefined;
+  const rd = pl instanceof LPropList ? pl.getaProp(sym('robotDescription')) : undefined;
+  return rd instanceof LPropList && rd.count > 0;
+}
+
 /** The paint map text (getrobotmap: TAB-separated chassis and tower maps) into map<n>A/B. */
 function loadMaps(n: 1 | 2, text: string) {
   setItemDelimiter(TAB);
@@ -148,9 +155,7 @@ async function main() {
   // Guard against a server-stored robot with an empty/invalid propertyList (no parts):
   // such a setup crashes InitRobot/BuildRobots (rd is not iterable). Fall back to the
   // offline default robot, which always has a valid setup.
-  const pl = ud ? prop(ud, 'propertyList') : undefined;
-  const rd = pl instanceof LPropList ? pl.getaProp(sym('robotDescription')) : undefined;
-  if (!(rd instanceof LPropList) || rd.count === 0) {
+  if (!hasRobotDescription(ud)) {
     ud = offlineRobot();
   }
   const robotid = prop(ud, 'robotid');
@@ -188,6 +193,11 @@ async function main() {
     let p2: LPropList;
     try { p1 = await byName(query.get('p1') ?? ''); } catch { p1 = offlineRobot(); }
     try { p2 = bot ? lobbyBotCard(bot) : await byName(query.get('p2') ?? ''); } catch { p2 = offlineRobot(); }
+    // A watched robot with an unsaved/empty setup would crash BuildRobots and leave the
+    // arena stuck on its black loading frame (Snurra never builds the world). Show the
+    // default robot instead, so the spectator always gets a picture.
+    if (!hasRobotDescription(p1)) p1 = offlineRobot();
+    if (!hasRobotDescription(p2)) p2 = offlineRobot();
     ud = p1;
     opponent = p2;
   }

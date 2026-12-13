@@ -64,17 +64,18 @@ export class CameraScript {
     this.camdist = 500;
     this.camheight = 200;
     this.pointheight = 400;
+    const group = this.watchGroup();
     const alpha = ((180 + n(sp(this.watchSprite(), 'angle'))) * PI) / 180;
-    this.trgPos = add(this.watchGroup().worldPosition, vector(this.camdist * Math.cos(alpha), this.z + this.camheight, this.camdist * Math.sin(alpha))) as Vector;
+    // A robot that failed to build has no group: keep the camera in the arena instead
+    // of throwing and leaving the viewer with no picture.
+    this.trgPos = group
+      ? (add(group.worldPosition, vector(this.camdist * Math.cos(alpha), this.z + this.camheight, this.camdist * Math.sin(alpha))) as Vector)
+      : (vector(0, this.z + this.camheight, -this.camdist) as Vector);
     if (this.trgPos.y < this.z) {
       this.trgPos.y = this.z;
     }
-    if (this.prevTrgPos === undefined) {
-      this.camgrp.worldPosition = this.trgPos;
-    } else {
-      this.camgrp.worldPosition = SpringDamp(this.camgrp.worldPosition, this.trgPos, this.prevTrgPos, 1.0, 0.15, 0.15, 1.1);
-    }
-    this.camgrp.pointAt(add(this.watchGroup().worldPosition, vector(0, this.pointheight, 0)) as Vector, vector(0, 1, 0));
+    this.camgrp.worldPosition = this.trgPos;
+    if (group) this.camgrp.pointAt(add(group.worldPosition, vector(0, this.pointheight, 0)) as Vector, vector(0, 1, 0));
     this.prevTrgPos = duplicate(this.trgPos);
     this.state = s('follow');
     this.pHigh = 60;
@@ -170,7 +171,7 @@ export class CameraScript {
       this.state = s('top');
       this.camera.overlay(theOVerlay('spycam')!).blend = 100;
       world().group('camgrp').parent = world().group('world');
-      world().group('camgrp').transform.position = this.watchGroup().worldPosition;
+      world().group('camgrp').transform.position = this.watchGroup()?.worldPosition ?? vector(0, 0, 0);
       world().group('camgrp').transform.rotation = vector(-90, 0, 0);
       world().group('camgrp').transform.scale = vector(1, 1, 1);
     } else if (eq(nv, 'b')) {
@@ -215,15 +216,17 @@ export class CameraScript {
     return G.gBattle4 === 1 && G.gBattleSpectate === 1 ? battleWatchSprite() : n(G.gPlayerNumber) * 10;
   }
 
-  private watchGroup(): Group3D {
+  private watchGroup(): Group3D | undefined {
     const sp = this.watchSprite();
-    return (sp === 20 ? G.gRobot2 : sp === 30 ? G.gRobot3 : sp === 90 ? G.gRobot4 : G.gRobot1) as Group3D;
+    return (sp === 20 ? G.gRobot2 : sp === 30 ? G.gRobot3 : sp === 90 ? G.gRobot4 : G.gRobot1) as Group3D | undefined;
   }
 
   /** Follow that robot: the camera group springs towards a point behind it and looks at it. */
   private follow() {
+    const group = this.watchGroup();
+    if (!group) return;
     const alpha = ((180 + n(sp(this.watchSprite(), 'angle'))) * PI) / 180;
-    this.trgPos = add(this.watchGroup().worldPosition, vector(this.camdist * Math.cos(alpha), this.z + this.camheight, this.camdist * Math.sin(alpha))) as Vector;
+    this.trgPos = add(group.worldPosition, vector(this.camdist * Math.cos(alpha), this.z + this.camheight, this.camdist * Math.sin(alpha))) as Vector;
     if (this.trgPos.y < this.z) {
       this.trgPos.y = this.z;
     }
@@ -232,7 +235,7 @@ export class CameraScript {
     } else {
       this.camgrp.worldPosition = SpringDamp(this.camgrp.worldPosition, this.trgPos, this.prevTrgPos, 1.0, 0.15, 0.15, 1.1);
     }
-    this.camgrp.pointAt(add(this.watchGroup().worldPosition, vector(0, this.pointheight, 0)) as Vector, vector(0, 1, 0));
+    this.camgrp.pointAt(add(group.worldPosition, vector(0, this.pointheight, 0)) as Vector, vector(0, 1, 0));
     this.prevTrgPos = duplicate(this.trgPos);
   }
 
@@ -246,7 +249,9 @@ export class CameraScript {
     this.camgrp.transform.scale = vector(1, 1, 1);
     this.camgrp.transform.rotation = vector(0, 0, 0);
     // Start from where the spring left it, so the picture does not jump.
-    const target = add(this.watchGroup().worldPosition, vector(0, LOOK_HEIGHT, 0)) as Vector;
+    const group = this.watchGroup();
+    if (!group) return;
+    const target = add(group.worldPosition, vector(0, LOOK_HEIGHT, 0)) as Vector;
     const p = this.camgrp.worldPosition;
     const dx = p.x - target.x;
     const dy = p.y - target.y;
@@ -269,7 +274,9 @@ export class CameraScript {
 
   /** Orbit around the watched robot and zoom; C switches to the next living robot. */
   private spectateStep() {
-    const target = add(this.watchGroup().worldPosition, vector(0, LOOK_HEIGHT, 0)) as Vector;
+    const group = this.watchGroup();
+    if (!group) return;
+    const target = add(group.worldPosition, vector(0, LOOK_HEIGHT, 0)) as Vector;
     const cp = Math.cos(this.specPitch);
     const offset = vector(Math.cos(this.specYaw) * cp * this.specDist, Math.sin(this.specPitch) * this.specDist, Math.sin(this.specYaw) * cp * this.specDist);
     this.camgrp.worldPosition = add(target, offset) as Vector;
@@ -362,7 +369,7 @@ export class CameraScript {
     } else if (this.state === s('top')) {
       // A position held in a variable is a copy in Adobe's player; the port's is bound, and
       // writing to it put the robot itself in the sky (docs/port-issues.md #95).
-      this.trgPos = duplicate(this.watchGroup().worldPosition);
+      this.trgPos = duplicate(this.watchGroup()?.worldPosition ?? vector(0, 0, 0));
       this.trgPos.y = 10000;
       let tSound: number;
       if (keyPressed('n')) {

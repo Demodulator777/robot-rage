@@ -18,9 +18,16 @@ export class Snurra {
   pDeg: number | undefined = undefined;
 
   beginSprite() {
-    BuildRobots();
-    if (G.gBattle4 === 1) buildBattleBots();
-    else if (G.gBotMatch === 1) buildLobbyBot();
+    // A robot with a bad setup (an unsaved card from the server) must not stop the
+    // world from being built: otherwise the arena stays on this frame's black
+    // loading view. Build the world and the camera whatever the robots did.
+    try {
+      BuildRobots();
+      if (G.gBattle4 === 1) buildBattleBots();
+      else if (G.gBotMatch === 1) buildLobbyBot();
+    } catch (err) {
+      put('robot build failed: ' + String(err));
+    }
     put('done building robots');
     BuildWorld();
     put('done building world');
@@ -32,10 +39,18 @@ export class Snurra {
   }
 
   exitFrame() {
-    world().group('camgroup').rotate(0, 1, 0);
+    const camgroup = world().group('camgroup');
+    if (!camgroup) {
+      // The world build did not make the camera group: go on instead of throwing
+      // here every frame and leaving the arena on its black loading view.
+      world().camera(1).hither = 1;
+      go(the.frame + 1);
+      return;
+    }
+    camgroup.rotate(0, 1, 0);
     this.pDeg = n(add(this.pDeg, 2));
     if (this.pDeg > 180) {
-      world().group('camgroup').transform.rotation = vector(0, 0, 0);
+      camgroup.transform.rotation = vector(0, 0, 0);
       world().camera(1).hither = 1;
       go(the.frame + 1);
     }
