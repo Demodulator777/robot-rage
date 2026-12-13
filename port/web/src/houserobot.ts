@@ -468,6 +468,8 @@ interface HouseBot {
   clawSlots: number[];
   /** Human-like player: adaptive playstyle and battery tricks. */
   human: boolean;
+  /** Combat tactic rolled at the start of the battle: 'attack' (full on), 'current' (current config), 'adaptive'. */
+  tactic: 'attack' | 'current' | 'adaptive';
   hasNails: boolean;
   /** Weapon slots (0-based) that are mounted at the back. */
   backSlots: number[];
@@ -536,7 +538,7 @@ function paintMaps() {
   }
 }
 
-function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRobot4', start: Waypoint, patrol: Waypoint[] | null, maxArmour: number, armed: boolean, clawSlots: number[] = [], respawnAfterDeath = true, human = false, hasNails = false, backSlots: number[] = [], spearSlots: number[] = [], razorSlots: number[] = [], holdSlots: number[] = []): HouseBot {
+function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRobot4', start: Waypoint, patrol: Waypoint[] | null, maxArmour: number, armed: boolean, clawSlots: number[] = [], respawnAfterDeath = true, human = false, hasNails = false, backSlots: number[] = [], spearSlots: number[] = [], razorSlots: number[] = [], holdSlots: number[] = [], tactic?: 'attack' | 'current' | 'adaptive'): HouseBot {
   return {
     sp,
     group,
@@ -552,6 +554,7 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     holdSlots,
     respawnAfterDeath,
     human,
+    tactic: tactic ?? (['attack', 'current', 'adaptive'][Math.floor(Math.random() * 3)] as 'attack' | 'current' | 'adaptive'),
     hasNails,
     droppingNails: false,
     dropUntil: 0,
@@ -1153,7 +1156,7 @@ function step(bot: HouseBot) {
     bot.circleAngleStart = b.angle;
     bot.circleDistStart = pdist;
   }
-  if (bot.chasing && now - bot.circleCheckAt > bot.circleCheckInterval) {
+  if (bot.tactic !== 'attack' && bot.chasing && now - bot.circleCheckAt > bot.circleCheckInterval) {
     const angleDelta = (((b.angle - bot.circleAngleStart + 540) % 360) + 360) % 360 - 180;
     const distChange = Math.abs(pdist - bot.circleDistStart);
     if (Math.abs(angleDelta) > 90 && distChange < 40 && bot.escapePendingAt === 0 && now > bot.escapeUntil + 1000) {
@@ -1173,7 +1176,8 @@ function step(bot: HouseBot) {
   }
   const armourNow = num(pget(ds, 'pansar'));
   // Low armour: retreat for a while instead of staying in the fight.
-  if (armourNow > 0 && armourNow < 25 && bot.retreatUntil === 0) {
+  // Full-on-attack bots never retreat.
+  if (bot.tactic !== 'attack' && armourNow > 0 && armourNow < 25 && bot.retreatUntil === 0) {
     bot.retreatUntil = now + 4000;
     bot.chasing = false;
   }
@@ -1182,9 +1186,13 @@ function step(bot: HouseBot) {
   const holding = b.state?.name === 'slow';
   let goal: Waypoint;
   if (bot.patrol) {
-    if (!bot.chasing && pdist < DETECT) bot.chasing = true;
-    else if (bot.chasing && pdist > LOSE) bot.chasing = false;
-    if (playerOut) bot.chasing = false;
+    if (bot.tactic === 'attack') {
+      bot.chasing = !playerOut;
+    } else {
+      if (!bot.chasing && pdist < DETECT) bot.chasing = true;
+      else if (bot.chasing && pdist > LOSE) bot.chasing = false;
+      if (playerOut) bot.chasing = false;
+    }
     if (!bot.chasing) {
       const wp = bot.patrol[bot.waypoint];
       if (Math.hypot(wp.h - rh, wp.v - rv) < 45) bot.waypoint = (bot.waypoint + 1) % bot.patrol.length;
@@ -1234,7 +1242,8 @@ function step(bot: HouseBot) {
   // a player on the other side of a barrier is reached by driving around it, not by
   // pushing into it until the stuck probe backs the robot off.
   // Human-like players: adaptive playstyle and tricks.
-  if (bot.human) {
+  // Adaptive-tactic bots also use these tricks.
+  if (bot.human || bot.tactic === 'adaptive') {
     const energy = num(pget(ds, 'energy'));
     const armour = num(pget(ds, 'pansar'));
     // Start dropping all nails in one place when close to the opponent.
@@ -1289,7 +1298,7 @@ function step(bot: HouseBot) {
   }
 
   // Randomness keeps bots from acting in sync.
-  if (bot.chasing && Math.random() < 0.12) {
+  if (bot.tactic !== 'attack' && bot.chasing && Math.random() < 0.12) {
     want = (want + (Math.random() < 0.5 ? -55 : 55) + 360) % 360;
   }
 
@@ -1311,7 +1320,7 @@ function step(bot: HouseBot) {
   const closeEnough = holding
     ? opponentOnHazard
     : (bot.chasing ? pdist <= 45 && !blocked : goalDist <= 35);
-    const lowBattery = bot.human && num(pget(ds, 'energy')) < 30;
+    const lowBattery = (bot.human || bot.tactic === 'adaptive') && num(pget(ds, 'energy')) < 30;
   // When the target is behind and we have back weapons, turn to face away from it.
   let turnDiff = diff;
   if (targetBehind && bot.backSlots.length > 0) turnDiff = aimDiff > 0 ? aimDiff - 180 : aimDiff + 180;
@@ -1367,8 +1376,11 @@ function step(bot: HouseBot) {
   // time to close and grab the opponent (toggling would release it too soon).
   // aimDiff/targetBehind already computed above; reuse them.
   // Aggression mode: healthy robots (high armour) fire from further away.
-  const fireRange = num(pget(ds, 'pansar')) > 80 ? 220 : FIRE;
-  const inRange = bot.armed && bot.chasing && pdist < fireRange && (Math.abs(aimDiff) < 30 || (targetBehind && bot.backSlots.length > 0));
+  // Full-on-attack bots fire from further away.
+  const fireRange = bot.tactic === 'attack' ? 300 : (num(pget(ds, 'pansar')) > 80 ? 220 : FIRE);
+  // Line of sight: do not shoot through walls or barriers.
+  const lineOfSight = !nav || segmentFree(nav, { h: rh, v: rv }, { h: ph, v: pv }, 0);
+  const inRange = bot.armed && bot.chasing && pdist < fireRange && lineOfSight && (Math.abs(aimDiff) < 30 || (targetBehind && bot.backSlots.length > 0));
   // targetBehind already defined above.
   const batteryOk = num(pget(ds, 'energy')) > 0;
     if (bot.droppingNails && batteryOk) {
