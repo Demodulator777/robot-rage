@@ -554,12 +554,7 @@ export class MainFramescript {
       this.makeTie();
       G.gBatt = 0;
     }
-    let st = this.state;
-    // A spectator never runs the match's countdown: go straight to idle.
-    if (G.gWatchMatch === 1 && st && ['sendready', 'waitOpponent', 'ping', 'three', 'wait3', 'two', 'wait2', 'one', 'wait1', 'Run', 'initfadeout', 'fadeOut', 'Activate'].includes(st.name)) {
-      st = s('idle');
-      this.state = s('idle');
-    }
+    const st = this.state;
     if (st === s('init')) {
       this.pCounter = 0;
       this.pCounterTime = the.milliSeconds;

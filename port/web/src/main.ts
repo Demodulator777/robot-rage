@@ -229,10 +229,6 @@ async function main() {
     G.gCustomMap = customMap.name;
   }
   const battle4 = query.has('battle4');
-  // A spectator's match is decided before the movie's first frame runs (player.start
-  // runs frame 1 synchronously), so flag it now: otherwise the arena runs its normal
-  // countdown once and the spectator never reaches the idle/watch state.
-  if (watch) { G.gWatchMatch = 1; G.gWatchRobot = 10; }
   await player.start('arena104', match || battle4 || watch ? 1 : 'backyard');
   if (G.gCustomMap) installCustomMap2D();
 
