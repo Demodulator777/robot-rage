@@ -132,10 +132,18 @@ let nav: NavGrid | null = null;
  */
 function solidAt(g: NavGrid, h: number, v: number, pad = NAV_CLEARANCE): boolean {
   if (h < g.boundsLeft + 6 || h > g.boundsRight - 6 || v < g.boundsTop + 6 || v > g.boundsBottom - 6) return true;
-  for (const w of g.data.walls) {
+  // The arena base map has no walls in its map data (its collisions come from the
+  // arena's own bitmaps), so the house robots' navigator would otherwise see an empty
+  // floor and drive straight through the crates and boundary walls. Use the arena's
+  // traced layout as obstacles on that base.
+  const walls = g.data.base === 'arena' ? ARENA_LAYOUT.walls : g.data.walls;
+  for (const w of walls) {
     if (h > w.left - pad && h < w.right + pad && v > w.top - pad && v < w.bottom + pad) return true;
   }
-  for (const f of g.data.fences) {
+  const fences = g.data.base === 'arena'
+    ? [{ h: ARENA_LAYOUT.fence.h, top: ARENA_LAYOUT.fence.top, bottom: ARENA_LAYOUT.fence.bottom }]
+    : g.data.fences;
+  for (const f of fences) {
     if (Math.abs(h - f.h) < FENCE_HALF + pad && v > f.top - pad && v < f.bottom + pad) return true;
   }
   let pit = g.data.pit;
