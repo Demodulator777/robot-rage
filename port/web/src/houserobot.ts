@@ -1404,22 +1404,11 @@ function step(bot: HouseBot) {
       bot.firing = !bot.firing;
       bot.lastBurst = now;
     }
-    if (now - bot.lastRazorBurst > 80) {
-      bot.razorFiring = !bot.razorFiring;
-      bot.lastRazorBurst = now;
-    }
     if (bot.firing) {
       for (let slot = 0; slot < 3; slot++) {
         if (bot.holdSlots.includes(slot)) continue;
         if (bot.clawSlots.includes(slot)) continue;
         if (bot.razorSlots.includes(slot)) continue;
-        keys[4 + slot] = '1';
-      }
-    }
-    if (bot.razorFiring) {
-      for (const slot of bot.razorSlots) {
-        if (slot < 0 || slot >= 3) continue;
-        if (bot.clawSlots.includes(slot)) continue;
         keys[4 + slot] = '1';
       }
     }
@@ -1431,20 +1420,10 @@ function step(bot: HouseBot) {
       bot.firing = !bot.firing;
       bot.lastBurst = now;
     }
-    if (now - bot.lastRazorBurst > 80) {
-      bot.razorFiring = !bot.razorFiring;
-      bot.lastRazorBurst = now;
-    }
     if (bot.firing) {
       for (let slot = 0; slot < 3; slot++) {
         if (bot.holdSlots.includes(slot)) continue;
         if (bot.razorSlots.includes(slot)) continue;
-        keys[4 + slot] = '1';
-      }
-    }
-    if (bot.razorFiring) {
-      for (const slot of bot.razorSlots) {
-        if (slot < 0 || slot >= 3) continue;
         keys[4 + slot] = '1';
       }
     }
