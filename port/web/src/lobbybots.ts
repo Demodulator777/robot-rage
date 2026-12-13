@@ -95,7 +95,7 @@ function makeBot(
     draws: chassis.draws,
         ranked: id <= -105 || human,
     human,
-    room: human ? `rw${String(1 + Math.floor(Math.random() * 14)).padStart(2, '0')}${['e', 'w', 'n', 's', '1', '2', '3'][Math.floor(Math.random() * 7)]}` : 'rw11e',
+    room: human ? `rw11${['e', 'w', 'n', 's'][Math.floor(Math.random() * 4)]}` : 'rw11e',
     inMatch: false,
     propertyList: pl,
     map: '',
@@ -222,6 +222,49 @@ export const LOBBY_BOTS: readonly LobbyBot[] = [
     score: 0, wins: 0, losses: 0, draws: 0, money: 0,
   }, true),
 ];
+
+// Place non-human bots in Sweden (rw11) rooms by rank: most in Pro (room 3),
+// 1-2 in Master (4) and Elite (5); low ranks spread among open/low rooms.
+function rankThreshold(room: string): number {
+  const n = Number(room);
+  return Number.isNaN(n) ? 0 : n;
+}
+function allowedRooms(rank: number): string[] {
+  const out = ['e', 'w', 'n', 's'];
+  if (rank >= 1) out.push('1');
+  if (rank >= 2) out.push('2');
+  if (rank >= 3) out.push('3');
+  if (rank >= 4) out.push('4');
+  if (rank >= 5) out.push('5');
+  return out;
+}
+const roomCounts: Record<string, number> = {};
+for (const bot of LOBBY_BOTS) {
+  if (bot.human) continue;
+  const rank = bot.rank;
+  let room = 'e';
+  if (rank >= 5) {
+    if ((roomCounts['5'] ?? 0) < 2) room = '5';
+    else if ((roomCounts['4'] ?? 0) < 2) room = '4';
+    else room = '3';
+  } else if (rank >= 4) {
+    if ((roomCounts['4'] ?? 0) < 2) room = '4';
+    else room = '3';
+  } else if (rank >= 3) {
+    room = '3';
+  } else if (rank >= 2) {
+    room = '2';
+  } else if (rank >= 1) {
+    room = '1';
+  } else {
+    // spread rank 0 bots among open rooms to keep East clean
+    const opens = ['e', 'w', 'n', 's'];
+    room = opens.reduce((a, b) => ((roomCounts[a] ?? 0) <= (roomCounts[b] ?? 0) ? a : b));
+  }
+  if (!allowedRooms(rank).includes(room)) room = allowedRooms(rank)[0];
+  bot.room = 'rw11' + room;
+  roomCounts[room] = (roomCounts[room] ?? 0) + 1;
+}
 
 const botByNick = new Map(LOBBY_BOTS.map((b) => [b.nick.toLowerCase(), b]));
 const botByName = new Map(LOBBY_BOTS.map((b) => [b.name.toLowerCase(), b]));
@@ -383,18 +426,24 @@ export function botsInCountry(country: string): LobbyBot[] {
   return LOBBY_BOTS.filter((b) => !b.inMatch && b.room.startsWith(country));
 }
 
+function travelRooms(rank: number): string[] {
+  const low = ['e', '1', '2'].filter((r) => rank >= (Number.isNaN(Number(r)) ? 0 : Number(r)));
+  const high = ['e', '3', '4', '5'].filter((r) => rank >= (Number.isNaN(Number(r)) ? 0 : Number(r)));
+  return rank >= 4 ? high : low;
+}
+
 let lastBotRoomMoveAt = 0;
 export function maybeMoveLobbyBots() {
   const now = the.milliSeconds;
   if (now - lastBotRoomMoveAt < 25_000) return;
   lastBotRoomMoveAt = now;
-  const humans = LOBBY_BOTS.filter((b) => b.human && !b.inMatch);
-  if (!humans.length) return;
-  const bot = humans[Math.floor(Math.random() * humans.length)];
-  const country = `rw${String(1 + Math.floor(Math.random() * 14)).padStart(2, '0')}`;
-  const rooms = ['e', 'w', 'n', 's', '1', '2', '3'];
+  const candidates = LOBBY_BOTS.filter((b) => !b.inMatch);
+  if (!candidates.length) return;
+  const bot = candidates[Math.floor(Math.random() * candidates.length)];
+  const rooms = travelRooms(bot.rank);
+  if (!rooms.length) return;
   const room = rooms[Math.floor(Math.random() * rooms.length)];
-  bot.room = country + room;
+  bot.room = 'rw11' + room;
 }
 
 export function beginLobbyBotMatch(data: LValue): LobbyBot | undefined {
