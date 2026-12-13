@@ -492,6 +492,22 @@ function cloakSlotsOf(rd: LValue): number[] {
   return slots;
 }
 
+/** Weapon slots (0-based) that hold the mini-gun (v35): it spins up while held. */
+function miniGunSlotsOf(rd: LValue): number[] {
+  const slots: number[] = [];
+  if (!(rd instanceof LPropList)) return slots;
+  const vapen = rd.getaProp(sym('vapen'));
+  if (!(vapen instanceof LList)) return slots;
+  let place = 0;
+  for (let i = 1; i <= vapen.count; i++) {
+    const q = vapen.getAt(i);
+    if (eq(q, sym('v37')) || eq(q, sym('v23'))) continue;
+    place = place + 1;
+    if (eq(q, sym('v35'))) slots.push(place - 1);
+  }
+  return slots;
+}
+
 /** One house robot: where it lives, and its AI's own state. */
 interface HouseBot {
   /** The sprite channel its marker, behavior and (when armed) weapons live on. */
@@ -526,6 +542,8 @@ interface HouseBot {
   cloakSlots: number[];
   /** Whether the cloak was switched on this battle (so the toggle is pressed only once). */
   cloakActivated: boolean;
+  /** Weapon slots (0-based) that hold the mini-gun (v35), held while it has a line to shoot. */
+  miniGunSlots: number[];
   /** Lobby rank of this bot (+ = 1 .. +++++ = 5); 0 for training robots. */
   rank: number;
   /** Until this time (ms) the bot backs away and turns the other way to break a circling dance. */
@@ -594,7 +612,7 @@ function paintMaps() {
   }
 }
 
-function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRobot4', start: Waypoint, patrol: Waypoint[] | null, maxArmour: number, armed: boolean, clawSlots: number[] = [], respawnAfterDeath = true, human = false, hasNails = false, backSlots: number[] = [], spearSlots: number[] = [], razorSlots: number[] = [], holdSlots: number[] = [], cloakSlots: number[] = [], tactic?: 'attack' | 'current' | 'adaptive'): HouseBot {
+function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRobot4', start: Waypoint, patrol: Waypoint[] | null, maxArmour: number, armed: boolean, clawSlots: number[] = [], respawnAfterDeath = true, human = false, hasNails = false, backSlots: number[] = [], spearSlots: number[] = [], razorSlots: number[] = [], holdSlots: number[] = [], cloakSlots: number[] = [], miniGunSlots: number[] = [], tactic?: 'attack' | 'current' | 'adaptive'): HouseBot {
   return {
     sp,
     group,
@@ -611,6 +629,7 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     holdSlots,
     cloakSlots,
     cloakActivated: false,
+    miniGunSlots,
     rank: 0,
     respawnAfterDeath,
     human,
@@ -737,8 +756,8 @@ export function buildHouseRobot() {
   paintMaps();
   nav = buildNavGrid(currentMap());
   bots = [
-    makeBot(20, 'robot2', 'gRobot2', PATROL[0], PATROL, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd)),
-    makeBot(30, 'robot3', 'gRobot3', HUNTER_START, null, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd)),
+    makeBot(20, 'robot2', 'gRobot2', PATROL[0], PATROL, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd)),
+    makeBot(30, 'robot3', 'gRobot3', HUNTER_START, null, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd)),
   ];
 
   for (const bot of bots) {
@@ -871,7 +890,7 @@ export function buildLobbyBot() {
   const _lb = lobbyBotFromOpponent(G.gopponentdata);
   const _rank = _lb?.rank ?? 0;
   const _tactic = _rank >= 3 ? bestSharedApproach() as 'attack' | 'current' | 'adaptive' | undefined : undefined;
-  const _bot = makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), _tactic);
+  const _bot = makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd), _tactic);
   _bot.flameSlots = flameSlotsOf(rd);
   _bot.rank = _rank;
   bots = [_bot];
@@ -1026,7 +1045,7 @@ export function buildBattleBots() {
     const _b = lobbyBotFromOpponent(data);
     const _rank = _b?.rank ?? 0;
     const _tactic = _rank >= 3 ? bestSharedApproach() as 'attack' | 'current' | 'adaptive' | undefined : undefined;
-    const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), _tactic);
+    const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd), _tactic);
     bot.flameSlots = flameSlotsOf(rd);
     bot.rank = _rank;
     bots.push(bot);
@@ -1611,6 +1630,7 @@ function step(bot: HouseBot) {
       for (let slot = 0; slot < 3; slot++) {
         if (bot.holdSlots.includes(slot)) continue;
         if (bot.cloakSlots.includes(slot)) continue;
+        if (bot.miniGunSlots.includes(slot)) continue;
         if (bot.clawSlots.includes(slot)) continue;
         if (bot.razorSlots.includes(slot)) continue;
         if (bot.flameSlots.includes(slot) && !flameOk) continue;
@@ -1641,6 +1661,7 @@ function step(bot: HouseBot) {
       for (let slot = 0; slot < 3; slot++) {
         if (bot.holdSlots.includes(slot)) continue;
         if (bot.cloakSlots.includes(slot)) continue;
+        if (bot.miniGunSlots.includes(slot)) continue;
         if (bot.razorSlots.includes(slot)) continue;
         if (bot.flameSlots.includes(slot) && !flameOk) continue;
         if (bot.spearSlots.includes(slot)) {
@@ -1675,6 +1696,7 @@ function step(bot: HouseBot) {
         if (bot.flameSlots.includes(slot)) continue;
         if (bot.holdSlots.includes(slot)) continue;
         if (bot.cloakSlots.includes(slot)) continue;
+        if (bot.miniGunSlots.includes(slot)) continue;
         const isBack = bot.backSlots.includes(slot);
         if (isBack && !targetBehind) continue;
         if (!isBack && targetBehind) continue;
@@ -1743,6 +1765,19 @@ function step(bot: HouseBot) {
     for (const slot of bot.holdSlots) {
       if (slot < 0 || slot >= 3) continue;
       keys[4 + slot] = '1';
+    }
+  }
+
+  // Mini-gun: it must be held to spin up, and only fires once at full speed. Keep it
+  // pressed from long range while the target is in the gun's line and nothing blocks
+  // the shot; release it when the line closes or the target leaves the gun's aim.
+  if (batteryOk) {
+    for (const slot of bot.miniGunSlots) {
+      if (slot < 0 || slot >= 3) continue;
+      const isBack = bot.backSlots.includes(slot);
+      const aimed = isBack ? targetBehind : !targetBehind && Math.abs(aimDiff) < 25;
+      const hold = lineOfSight && aimed && bot.chasing;
+      keys[4 + slot] = hold ? '1' : '0';
     }
   }
 
