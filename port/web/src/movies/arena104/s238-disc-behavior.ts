@@ -148,6 +148,7 @@ export class DiscBehavior {
             c.translate(0, random(40), 0);
             c.shader = world().model('discC1').shader;
             this.state = sym('explode');
+            return;
           }
           let discTarget = -1;
           if (G.gBattle4 === 1) {
@@ -169,6 +170,7 @@ export class DiscBehavior {
             c.translate(0, random(40), 0);
             c.shader = world().model('discC2').shader;
             this.state = sym('explode');
+            return;
           }
         }
         if (intersects(this.sp, 25) || intersects(this.sp, 26) || intersects(this.sp, 15) || intersects(this.sp, 16)) {
