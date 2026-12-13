@@ -196,7 +196,7 @@ export const LOBBY_BOTS: readonly LobbyBot[] = [
     score: 5000, wins: 0, losses: 0, draws: 0,
   }),
   makeBot(-93, 'plus5b', 'Plus Five B', 'A rank +++++ guard for 4-way battles.', {
-    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'mb3', batteri: ['b3', 'b3'], vapen: ['v8', 'v3', 'v14'], wpnPos: ['f', 't', 'b'], pansar: 249,
+    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'mb3', batteri: ['b3', 'b3'], vapen: ['v24', 'v3', 'v14'], wpnPos: ['f', 't', 'b'], pansar: 249,
     score: 5000, wins: 0, losses: 0, draws: 0,
   }),
   makeBot(-94, 'plus5c', 'Plus Five C', 'A rank +++++ striker for 4-way battles.', {
