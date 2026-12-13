@@ -143,7 +143,6 @@ export const LOBBY_BOTS: readonly LobbyBot[] = [
     score: 0, wins: 0, losses: 0, draws: 0,
   }),
   // Extra AI robots for 4-way battles: at least three per rank (+ ... +++++).
-  // Each weapon sits in its own slot: front, back or tower.
   makeBot(-80, 'plus1a', 'Plus One A', 'A rank + brawler for 4-way battles.', {
     ram: 'r2', hjul: 'h3', motor: 'ma2', batteri: 'b2', vapen: ['v7', 'v10'], wpnPos: ['f', 'b'], pansar: 80,
     score: 300, wins: 0, losses: 0, draws: 0,
@@ -153,11 +152,11 @@ export const LOBBY_BOTS: readonly LobbyBot[] = [
     score: 300, wins: 0, losses: 0, draws: 0,
   }),
   makeBot(-82, 'plus1c', 'Plus One C', 'A rank + trapper for 4-way battles.', {
-    ram: 'r2', hjul: 'h4', motor: 'ma2', batteri: 'b2', vapen: ['v11', 'v13'], wpnPos: ['f', 'b'], pansar: 85,
+    ram: 'r2', hjul: 'h4', motor: 'mb1', batteri: 'b2', vapen: ['v11', 'v13'], wpnPos: ['f', 'b'], pansar: 85,
     score: 300, wins: 0, losses: 0, draws: 0,
   }),
   makeBot(-83, 'plus2a', 'Plus Two A', 'A rank ++ brawler for 4-way battles.', {
-    ram: 'r3', hjul: 'h4', motor: 'mb2', batteri: 'b2', vapen: ['v12', 'v24'], wpnPos: ['f', 'b'], pansar: 120,
+    ram: 'r3', torn: ['t1'], hjul: 'h4', motor: 'mb1', batteri: ['b2', 'b2'], vapen: ['v12', 'v24'], wpnPos: ['f', 'b'], pansar: 249,
     score: 750, wins: 0, losses: 0, draws: 0,
   }),
   makeBot(-84, 'plus2b', 'Plus Two B', 'A rank ++ guard for 4-way battles.', {
@@ -165,15 +164,15 @@ export const LOBBY_BOTS: readonly LobbyBot[] = [
     score: 750, wins: 0, losses: 0, draws: 0,
   }),
   makeBot(-85, 'plus2c', 'Plus Two C', 'A rank ++ skirmisher for 4-way battles.', {
-    ram: 'r2', hjul: 'h4', motor: 'ma3', batteri: 'b2', vapen: ['v26', 'v15'], wpnPos: ['f', 'b'], pansar: 110,
+    ram: 'r2', torn: ['t2'], hjul: 'h4', motor: 'mb1', batteri: 'b2', vapen: ['v26', 'v24'], wpnPos: ['f', 'b'], pansar: 208,
     score: 750, wins: 0, losses: 0, draws: 0,
   }),
   makeBot(-86, 'plus3a', 'Plus Three A', 'A rank +++ brawler for 4-way battles.', {
-    ram: 'r3', torn: ['t2'], hjul: 'h5', motor: 'mb2', batteri: ['b3', 'b3'], vapen: ['v12', 'v3'], wpnPos: ['f', 't'], pansar: 160,
+    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'mb2', batteri: ['b3', 'b3'], vapen: ['v12', 'v3'], wpnPos: ['f', 't'], pansar: 249,
     score: 1500, wins: 0, losses: 0, draws: 0,
   }),
-  makeBot(-87, 'plus3b', 'Runner Bot', 'A rank +++ runner with an armour regenerator: spear gun front, razor discs back.', {
-    ram: 'r2', torn: ['t3'], hjul: 'h5', motor: 'mb1', batteri: ['b3', 'b3'], vapen: ['v24', 'v26', 'v22'], wpnPos: ['f', 'b', 't'], pansar: 110,
+  makeBot(-87, 'plus3b', 'Plus Three B', 'A rank +++ runner with an armour regenerator: spear gun front, razor discs back.', {
+    ram: 'r2', torn: ['t3'], hjul: 'h5', motor: 'mb1', batteri: ['b3', 'b3'], vapen: ['v24', 'v26', 'v22'], wpnPos: ['f', 'b', 't'], pansar: 208,
     score: 1500, wins: 0, losses: 0, draws: 0,
   }),
   makeBot(-88, 'plus3c', 'Plus Three C', 'A rank +++ striker for 4-way battles.', {
@@ -181,27 +180,27 @@ export const LOBBY_BOTS: readonly LobbyBot[] = [
     score: 1500, wins: 0, losses: 0, draws: 0,
   }),
   makeBot(-89, 'plus4a', 'Plus Four A', 'A rank ++++ brawler for 4-way battles.', {
-    ram: 'r3', torn: ['t2'], hjul: 'h5', motor: 'mb3', batteri: ['b3', 'b3'], vapen: ['v12', 'v3', 'v24'], wpnPos: ['f', 't', 'b'], pansar: 200,
+    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'mb3', batteri: ['b3', 'b3'], vapen: ['v12', 'v3', 'v24'], wpnPos: ['f', 't', 'b'], pansar: 200,
     score: 3000, wins: 0, losses: 0, draws: 0,
   }),
   makeBot(-90, 'plus4b', 'Plus Four B', 'A rank ++++ guard for 4-way battles.', {
-    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'mb3', batteri: ['b3', 'b3'], vapen: ['v8', 'v3', 'v26'], wpnPos: ['f', 't', 'b'], pansar: 210,
+    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'mb3', batteri: ['b3', 'b3'], vapen: ['v35', 'v3', 'v26'], wpnPos: ['f', 't', 'b'], pansar: 249,
     score: 3000, wins: 0, losses: 0, draws: 0,
   }),
   makeBot(-91, 'plus4c', 'Plus Four C', 'A rank ++++ striker for 4-way battles.', {
-    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'mb3', batteri: ['b3', 'b3'], vapen: ['v7', 'v17', 'v24'], wpnPos: ['f', 't', 'b'], pansar: 190,
+    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'mb3', batteri: ['b3', 'b3'], vapen: ['v9', 'v34', 'v36'], wpnPos: ['f', 't', 'b'], pansar: 249,
     score: 3000, wins: 0, losses: 0, draws: 0,
   }),
   makeBot(-92, 'plus5a', 'Plus Five A', 'A rank +++++ brawler for 4-way battles.', {
-    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'mb3', batteri: ['b3', 'b3'], vapen: ['v12', 'v3', 'v24'], wpnPos: ['f', 't', 'b'], pansar: 250,
+    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'mb3', batteri: ['b3', 'b3'], vapen: ['v9', 'v3', 'v24'], wpnPos: ['f', 't', 'b'], pansar: 249,
     score: 5000, wins: 0, losses: 0, draws: 0,
   }),
   makeBot(-93, 'plus5b', 'Plus Five B', 'A rank +++++ guard for 4-way battles.', {
-    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'mb3', batteri: ['b3', 'b3'], vapen: ['v8', 'v3', 'v14'], wpnPos: ['f', 't', 'b'], pansar: 260,
+    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'mb3', batteri: ['b3', 'b3'], vapen: ['v8', 'v3', 'v14'], wpnPos: ['f', 't', 'b'], pansar: 249,
     score: 5000, wins: 0, losses: 0, draws: 0,
   }),
   makeBot(-94, 'plus5c', 'Plus Five C', 'A rank +++++ striker for 4-way battles.', {
-    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'mb3', batteri: ['b3', 'b3'], vapen: ['v7', 'v3', 'v13'], wpnPos: ['f', 't', 'b'], pansar: 240,
+    ram: 'r3', torn: ['t3'], hjul: 'h5', motor: 'mb3', batteri: ['b3', 'b3'], vapen: ['v26', 'v3', 'v36'], wpnPos: ['f', 't', 'b'], pansar: 249,
     score: 5000, wins: 0, losses: 0, draws: 0,
   }),
 
