@@ -367,9 +367,8 @@ export class RobotBehavior extends Behavior {
   keyPressed(map: string, tdelay: LValue) {
     const st = this.state;
     if (st === s('move') || st === s('slow') || st === s('fast') || st === s('hopp') || st === s('battery') || st === s('mini') || st === s('scrambled')) {
-      if (st === s('scrambled')) {
-        map = this.scramble(map);
-      }
+      // Scrambling is applied when the key map is actually used (keyEvent), so it
+      // works for both locally queued keys and keys received over the network.
       this.keyQueue.add(propList(s('keymap'), map, s('time'), add(the.milliSeconds, tdelay)));
     }
   }
@@ -390,6 +389,9 @@ export class RobotBehavior extends Behavior {
       return;
     }
     this.lastKeymap = this.keymap;
+    if (this.state === s('scrambled')) {
+      map = this.scramble(map);
+    }
     this.keymap = map;
     if (this.state !== s('stunned')) {
       if (!(this.robotNumber === 1 && spProp(211, 'state') !== s('hidden'))) {
