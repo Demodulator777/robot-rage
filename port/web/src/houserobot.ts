@@ -494,6 +494,8 @@ interface HouseBot {
   human: boolean;
   /** Combat tactic rolled at the start of the battle: 'attack' (full on), 'current' (current config), 'adaptive'. */
   tactic: 'attack' | 'current' | 'adaptive';
+  /** Aggression multiplier from experience (1 = neutral). */
+  aggression: number;
   hasNails: boolean;
   /** Weapon slots (0-based) that are mounted at the back. */
   backSlots: number[];
@@ -592,6 +594,7 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     respawnAfterDeath,
     human,
     tactic: tactic ?? (['attack', 'current', 'adaptive'][Math.floor(Math.random() * 3)] as 'attack' | 'current' | 'adaptive'),
+    aggression: 1,
     hasNails,
     droppingNails: false,
     dropUntil: 0,
@@ -780,9 +783,20 @@ export function buildLobbyBot() {
   let hasNails = false;
   if (vapen instanceof LList) for (let i = 1; i <= vapen.count; i++) if (eq(vapen.getAt(i), sym('v13'))) hasNails = true;
   const _lb = lobbyBotFromOpponent(G.gopponentdata);
-  const _bot = makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd));
+  const _rank = _lb?.rank ?? 0;
+  let _tactic: 'attack' | 'current' | 'adaptive' | undefined;
+  let _agg = 1;
+  if (_rank >= 3 && _lb) {
+    const w = _lb.wins ?? 0;
+    const l = _lb.losses ?? 0;
+    const rate = w / Math.max(1, w + l);
+    _tactic = rate > 0.6 ? 'attack' : (rate < 0.4 ? 'adaptive' : 'current');
+    _agg = 0.8 + 0.4 * rate;
+  }
+  const _bot = makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), _tactic);
   _bot.flameSlots = flameSlotsOf(rd);
-  _bot.rank = _lb?.rank ?? 0;
+  _bot.rank = _rank;
+  _bot.aggression = _agg;
   bots = [_bot];
 
   let group = w.group('robot2');
@@ -910,9 +924,20 @@ export function buildBattleBots() {
     if (vapen instanceof LList) for (let k = 1; k <= vapen.count; k++) if (eq(vapen.getAt(k), sym('v13'))) hasNails = true;
     const start = cornerStart(nav!, corners[i] ?? corners[0], usedStarts);
     const _b = lobbyBotFromOpponent(data);
-    const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd));
+    const _rank = _b?.rank ?? 0;
+    let _tactic: 'attack' | 'current' | 'adaptive' | undefined;
+    let _agg = 1;
+    if (_rank >= 3 && _b) {
+      const w = _b.wins ?? 0;
+      const l = _b.losses ?? 0;
+      const rate = w / Math.max(1, w + l);
+      _tactic = rate > 0.6 ? 'attack' : (rate < 0.4 ? 'adaptive' : 'current');
+      _agg = 0.8 + 0.4 * rate;
+    }
+    const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), _tactic);
     bot.flameSlots = flameSlotsOf(rd);
-    bot.rank = _b?.rank ?? 0;
+    bot.rank = _rank;
+    bot.aggression = _agg;
     bots.push(bot);
     let group = w.group(slot.group);
     if (!group) {
@@ -1463,7 +1488,8 @@ function step(bot: HouseBot) {
   // aimDiff/targetBehind already computed above; reuse them.
   // Aggression mode: healthy robots (high armour) fire from further away.
   // Full-on-attack bots fire from further away.
-  const fireRange = bot.tactic === 'attack' ? 300 : (num(pget(ds, 'pansar')) > 80 ? 220 : FIRE);
+  const baseRange = bot.tactic === 'attack' ? 300 : (num(pget(ds, 'pansar')) > 80 ? 220 : FIRE);
+  const fireRange = Math.round(baseRange * (bot.aggression ?? 1));
   // Line of sight: do not shoot through walls or barriers.
   const lineOfSight = !nav || segmentFree(nav, { h: rh, v: rv }, { h: ph, v: pv }, 0);
   const inRange = bot.armed && bot.chasing && pdist < fireRange && lineOfSight && (Math.abs(aimDiff) < 30 || (targetBehind && bot.backSlots.length > 0));
