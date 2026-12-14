@@ -586,15 +586,10 @@ export class RobotBehavior extends Behavior {
         this.angle = this.angle + this.torque;
         this.torque = 0.94 * this.torque;
         if (k.charAt(2) === '1') {
-          // Floaters have full grip: while they are still moving backward (e.g. after a
-          // wall bounce) forward thrust waits, so they coast out of the wall instead of
-          // re-accelerating back into it.
-          if (!(this.floater === 1 && this.speed < 0)) {
-            this.speed = this.speed + this.acceleration * dt;
-            // The Floaters reach top speed in about 2s but keep the normal top speed.
-            if (this.floater === 1) this.speed = Math.min(this.speed, this.topSpeed(dt));
-            this.spendEnergy(this.motorkonst * this.battkonst);
-          }
+          this.speed = this.speed + this.acceleration * dt;
+          // The Floaters reach top speed in about 2s but keep the normal top speed.
+          if (this.floater === 1) this.speed = Math.min(this.speed, this.topSpeed(dt));
+          this.spendEnergy(this.motorkonst * this.battkonst);
         }
         if (k.charAt(3) === '1') {
           this.speed = this.speed - this.acceleration * dt;
