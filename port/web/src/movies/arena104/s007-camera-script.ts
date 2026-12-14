@@ -217,7 +217,12 @@ export class CameraScript {
   }
 
   private watchGroup(): Group3D | undefined {
-    return robotGroupForSprite(this.watchSprite());
+    // Follow the group the watched sprite is actually driving. In a match that is
+    // gRobot1 or gRobot2 depending on which page is player 1; reading pRobot keeps the
+    // camera right even if the player number changes during the P2P hand-off.
+    const watched = this.watchSprite();
+    const driving = sp(watched, 'pRobot') as Group3D | undefined;
+    return driving ?? robotGroupForSprite(watched);
   }
 
   /** Follow that robot: the camera group springs towards a point behind it and looks at it. */

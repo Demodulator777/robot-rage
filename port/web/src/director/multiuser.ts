@@ -126,6 +126,9 @@ export class MultiuserXtra {
   private opened = false;
   private closedByUs = false;
   private scheduled = false;
+  /** A watched match's P2P_MapData, kept for main.ts to install before the arena builds. */
+  private watchedMap?: LPropList;
+  private mapWaiters: Array<(map: LPropList) => void> = [];
   private recvBuffer = new Uint8Array(0);
   /** A spectator of a match: each frame comes with a byte saying whose message it is. */
   private watching = false;
@@ -220,6 +223,37 @@ export class MultiuserXtra {
     this.peers = [];
     this.open(`${wsBase()}/ws/p2p/watch?addr=${encodeURIComponent(host)}`, null, false);
     return 0;
+  }
+
+  /**
+   * Not Director's: tell the relay which arena this match plays. The relay keeps it for
+   * /api/live, and a spectator's watch URL carries it as ?map=, so the watched page
+   * builds the same world. A control message, so the match itself never sees it.
+   */
+  announceMap(name: string): number {
+    if (!this.ws || this.closedByUs || this.ws.readyState > WebSocket.OPEN) return ERR_NO_CONNECTION;
+    this.send(JSON.stringify({ t: 'map', name }));
+    return 0;
+  }
+
+  /**
+   * Not Director's: a watched match's map, as its host sent it (P2P_MapData). The relay
+   * replays the stored message to a new watcher, so this resolves before the arena.
+   */
+  waitForMapData(timeoutMs: number): Promise<LPropList | undefined> {
+    if (this.watchedMap) return Promise.resolve(this.watchedMap);
+    return new Promise((resolve) => {
+      const done = (map: LPropList | undefined) => {
+        clearTimeout(timer);
+        resolve(map);
+      };
+      const timer = setTimeout(() => {
+        this.mapWaiters = this.mapWaiters.filter((w) => w !== waiter);
+        done(undefined);
+      }, timeoutMs);
+      const waiter = (map: LPropList) => done(map);
+      this.mapWaiters.push(waiter);
+    });
   }
 
   /**
@@ -555,6 +589,12 @@ export class MultiuserXtra {
 
   /** A message arrived (or the Xtra made one): queue it for the next dispatch. */
   private receive(m: MultiuserMessage) {
+    // A watched match's map, as the host sent its opponent; main.ts installs it before
+    // the arena movie starts (the arena itself has no P2P_MapData handler).
+    if (m.subject === 'P2P_MapData' && m.content instanceof LPropList) {
+      this.watchedMap = m.content;
+      for (const waiter of this.mapWaiters.splice(0)) waiter(m.content);
+    }
     if (this.listener) {
       // The relay announces each peer that logs on, and reports the ones that go away.
       if (m.subject === 'WaitForNetConnection' && m.errorCode === 0 && !this.peers.some((p) => p.toLowerCase() === m.senderID.toLowerCase())) this.peers.push(m.senderID);

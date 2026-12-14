@@ -115,6 +115,11 @@ export class P2PConnectFramescript extends Behavior {
       if (map) {
         useMap(map);
         G.gCustomMap = map.name;
+        // Tell the relay, so a spectator's watch URL selects this same arena.
+        G.muInstance?.announceMap?.(map.name);
+        // A practice match has no opponent to send the map to; publish it anyway so
+        // the relay can replay it to a spectator of this match.
+        G.muInstance?.sendNetMessage?.('*', 'P2P_MapData', serializeMap(map));
       }
       this.pTimer = the.milliSeconds;
       this.pState = sym('mapTransfer');
@@ -257,6 +262,8 @@ export class P2PConnectFramescript extends Behavior {
           // the outgoing connection.
           useMap(map);
           G.gCustomMap = map.name;
+          // Tell the relay, so a spectator's watch URL selects this same arena.
+          G.muInstance?.announceMap?.(map.name);
           G.muInstance.sendNetMessage(dot(G.gopponentdata, 'ircrobotname'), 'P2P_MapData', serialized);
           put('Sent map: ' + mapName);
           this.pMapSent = true;

@@ -28,7 +28,7 @@ import { LList, LPropList, TAB, item, itemCount, lingoString, propList, setItemD
 import './movies';
 import { createPartDescription } from './movies/robotwars/s049-part-description';
 import { installCustomMap2D, useMap } from './custommap';
-import { findMap, mapsReady, refreshMaps, ensureMapSession, ensureAdminToken, type GameMap } from './mapdata';
+import { deserializeMap, findMap, mapsReady, refreshMaps, serializeMap, ensureMapSession, ensureAdminToken, type GameMap } from './mapdata';
 import { propsReady, refreshProps as refreshPropsFromServer } from './propdata';
 import { openMapEditor } from './editor';
 import { createRobotSample2 } from './movies/robotwars/s013-robot-descriptions';
@@ -238,6 +238,18 @@ async function main() {
     useMap(customMap);
     G.gCustomMap = customMap.name;
   }
+  // A watched match's host publishes its arena as P2P_MapData before the match starts;
+  // the relay replays the stored message here. Without this a spectator whose lobby
+  // cannot fetch the map (a private one) would build the default arena instead.
+  const watchMu = watch ? watchConnection(watch) : undefined;
+  if (watchMu && !customMap) {
+    const mapData = await watchMu.waitForMapData(2500);
+    const watchedMap = mapData ? deserializeMap(mapData) : undefined;
+    if (watchedMap) {
+      useMap(watchedMap);
+      G.gCustomMap = watchedMap.name;
+    }
+  }
   const battle4 = query.has('battle4');
   await player.start('arena104', match || battle4 || watch ? 1 : 'backyard');
   if (G.gCustomMap) installCustomMap2D();
@@ -272,9 +284,17 @@ async function main() {
       loadMaps(2, String(prop(opponent, 'map') ?? ''));
       G.gWatchMatch = 1;
       G.gWatchRobot = 10;
-      G.muInstance = watchConnection(watch);
+      G.muInstance = watchMu!;
     } else {
       G.muInstance = await connect(match === 'host', String(prop(ud, 'robotname')));
+      // Direct ?match=host pages pick their map at boot (?map=), not through the
+      // lobby's mapSelect: report it too, so spectators get the same arena. Sending the
+      // map itself also covers a private map the spectator cannot fetch by name.
+      if (match === 'host' && G.gCustomMap) {
+        G.muInstance.announceMap(String(G.gCustomMap));
+        const picked = findMap(String(G.gCustomMap));
+        if (picked) G.muInstance.sendNetMessage('*', 'P2P_MapData', serializeMap(picked));
+      }
     }
   } else {
     G.gopponentdata = createRobotSample2();

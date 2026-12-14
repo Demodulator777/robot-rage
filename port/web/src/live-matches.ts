@@ -14,6 +14,8 @@ interface LiveMatch {
   players: string[];
   /** A practice match against a bot: no player to connect, the page publishes its frames. */
   practice?: boolean;
+  /** The arena the host picked, added to the watch URL as ?map=. */
+  map?: string;
 }
 
 const REFRESH_MS = 5000;
@@ -57,6 +59,8 @@ function watchUrl(match: LiveMatch): string {
   const q = new URLSearchParams({ watch: match.addr, p1, p2 });
   // A bot has no profile on the server: the spectator builds it from the lobby's list.
   if (match.practice) q.set('practice', '1');
+  // The same arena the host is playing; without it the spectator builds the default one.
+  if (match.map) q.set('map', match.map);
   return `/index.html?${q}`;
 }
 

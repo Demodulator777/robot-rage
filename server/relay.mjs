@@ -256,7 +256,7 @@ export class Relay {
     }
     // A practice match against a bot has no peer: it only publishes its frames, and
     // `practice` is the bot's name (the lobby lists it like a match).
-    const host = { ws, user, authenticated, practice: practice ? String(practice) : undefined, peers: new Map(), watchers: new Set(), state: { buffer: Buffer.alloc(0) } };
+    const host = { ws, user, authenticated, practice: practice ? String(practice) : undefined, peers: new Map(), watchers: new Set(), map: "", mapFrame: null, state: { buffer: Buffer.alloc(0) } };
     this.hosts.set(addr, host);
     if (previous) {
       previous.replaced = true;
@@ -282,6 +282,9 @@ export class Relay {
           }
           continue;
         }
+        // Keep the arena the host sent its opponent: a spectator that joins later gets
+        // the same serialized map even when it may not fetch that map by name.
+        if (env.subject === "P2P_MapData") host.mapFrame = Buffer.from(frame);
         for (const peer of this.recipientsOf(host, env.recipients)) this.forward(peer.ws, frame);
         this.toWatchers(host, frame, 1);
       }
@@ -400,6 +403,12 @@ export class Relay {
       ws.keepsAlive = true;
       return;
     }
+    // The host tells the relay which arena it picked (multiuser.ts announceMap), so a
+    // spectator's watch URL can carry the same map. Only the host may say this.
+    if (msg.t === "map" && ws === host.ws) {
+      host.map = typeof msg.name === "string" ? msg.name.slice(0, 120) : "";
+      return;
+    }
     if (msg.t === "hello" || msg.t === "time") {
       ws.signalling = true;
       return send(ws, { t: msg.t, c: msg.c, now: this.now(), ...(msg.t === "hello" ? { iceServers: this.iceServers } : {}) });
@@ -426,6 +435,7 @@ export class Relay {
     const host = this.hosts.get(addr);
     if (!host) return ws.close(1000, "nobody listening");
     host.watchers.add(ws);
+    if (host.mapFrame) ws.send(Buffer.concat([Buffer.from([1]), host.mapFrame]));
     this.meter(ws, () => `a watcher of ${host.user}`);
     ws.on("close", () => host.watchers.delete(ws));
     this.log(`relay: watching ${host.user} at ${addr}`);
@@ -450,11 +460,11 @@ export class Relay {
     const list = [];
     for (const [addr, host] of this.hosts) {
       if (host.practice) {
-        list.push({ addr, host: host.user, players: [host.user, host.practice], practice: true });
+        list.push({ addr, host: host.user, players: [host.user, host.practice], practice: true, map: host.map });
         continue;
       }
       if (!host.peers.size) continue;
-      list.push({ addr, host: host.user, players: [host.user, ...[...host.peers.values()].map((p) => p.name)] });
+      list.push({ addr, host: host.user, players: [host.user, ...[...host.peers.values()].map((p) => p.name)], map: host.map });
     }
     return list;
   }
