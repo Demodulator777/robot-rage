@@ -20,7 +20,7 @@ export function InstallStorePart(botGroup: Group3D, srcMember: Shockwave3dMember
     // Wheels: every pass takes the first wheel model (the others are mirrored copies).
     if (propOf(part, 'typ') === sym('hjul')) name = lingoString(models.getAt(1));
     // Floaters have no model in the robot members: build their boxes in the preview.
-    if (propOf(part, 'namn') === 'Floaters') {
+    if (propOf(part, 'namn') === 'Anti-Grav Pods') {
       InstallFloaters(dstMember, botGroup);
       botGroup.worldPosition = vector(0, -12, -13);
       return;
@@ -46,7 +46,7 @@ export function InstallStorePart(botGroup: Group3D, srcMember: Shockwave3dMember
 export function UnInstallStorePart(dstMember: Shockwave3dMember, part: LValue) {
   if (propOf(part, 'model') === undefined) return;
   // Floaters are built as groups, not models, so delete those instead.
-  if (propOf(part, 'namn') === 'Floaters') {
+  if (propOf(part, 'namn') === 'Anti-Grav Pods') {
     for (let i = 1; i <= 4; i++) {
       const g = dstMember.group('floater' + i);
       if (g) dstMember.deleteGroup(g);

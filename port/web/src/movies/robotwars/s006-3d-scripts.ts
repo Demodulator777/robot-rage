@@ -492,7 +492,7 @@ export function UnInstallPart(dstMember: Shockwave3dMember, part: LValue) {
     return;
   }
   // Floaters are built as groups, not models, so delete those instead.
-  if (eq(prop(part, 'namn'), 'Floaters')) {
+  if (eq(prop(part, 'namn'), 'Anti-Grav Pods')) {
     for (let i = 1; i <= 4; i++) {
       const g = dstMember.group('floater' + i + '1');
       if (g) dstMember.deleteGroup(g);
