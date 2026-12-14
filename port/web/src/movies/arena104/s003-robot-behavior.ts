@@ -587,7 +587,7 @@ export class RobotBehavior extends Behavior {
         this.torque = 0.94 * this.torque;
         if (k.charAt(2) === '1') {
           this.speed = this.speed + this.acceleration * dt;
-          // The Floaters accelerate harder but keep the normal top speed.
+          // The Floaters reach top speed in about 2s but keep the normal top speed.
           if (this.floater === 1) this.speed = Math.min(this.speed, this.topSpeed(dt));
           this.spendEnergy(this.motorkonst * this.battkonst);
         }
@@ -598,13 +598,9 @@ export class RobotBehavior extends Behavior {
         }
       }
     }
-    // Floaters stop dead when neither throttle key is down (unless a collision pushes).
-    if (this.floater === 1 && this.state === s('move') && krock === 0) {
-      const k = this.keymap;
-      if (k.charAt(2) !== '1' && k.charAt(3) !== '1') {
-        this.speed = 0;
-      }
-    }
+    // Floaters used to stop dead the moment the throttle was released. They now coast
+    // on their momentum (friction decays the speed), so the robot still moves forward
+    // for a moment before stopping or reversing direction.
     if (this.angle < 0) {
       this.angle = this.angle + 360;
     }

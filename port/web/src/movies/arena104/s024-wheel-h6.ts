@@ -1,6 +1,6 @@
 // arena104 parent script 24 "wheel h6" (the port's Floaters): the robot hovers on four
-// boxes. They do not roll, they grip fully (no slide), and they accelerate hard and stop
-// the moment the throttle is released.
+// boxes. They do not roll, they grip fully (no slide), and they reach top speed in
+// about 2s and coast on their momentum when the throttle is released.
 
 import type { Group3D, Model } from '../../director/s3d';
 import type { LList } from '../../lingo';
@@ -19,7 +19,7 @@ export class WheelH6 {
     this.rsp = rsp0;
     this.turnRadius = 1.8;
     this.slip = 0;
-    this.acceleration = 2.4;
+    this.acceleration = 0.7;
     this.floater = 1;
   }
 
