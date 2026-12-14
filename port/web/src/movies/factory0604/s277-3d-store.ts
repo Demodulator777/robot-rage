@@ -8,6 +8,7 @@ import { vector, type Group3D, type Shockwave3dMember } from '../../director/s3d
 import { LList, LPropList, add, div, lingoString, neg, propList, sym, type LValue, type LVector } from '../../lingo';
 import { castLib } from '../../director';
 import { put } from '../../director';
+import { InstallFloaters } from '../robotwars/s006-3d-scripts';
 import { propOf } from './util';
 
 export function InstallStorePart(botGroup: Group3D, srcMember: Shockwave3dMember, dstMember: Shockwave3dMember, part: LValue) {
@@ -18,6 +19,12 @@ export function InstallStorePart(botGroup: Group3D, srcMember: Shockwave3dMember
     let name = lingoString(m);
     // Wheels: every pass takes the first wheel model (the others are mirrored copies).
     if (propOf(part, 'typ') === sym('hjul')) name = lingoString(models.getAt(1));
+    // Floaters have no model in the robot members: build their boxes in the preview.
+    if (propOf(part, 'namn') === 'Floaters') {
+      InstallFloaters(dstMember, botGroup);
+      botGroup.worldPosition = vector(0, -12, -13);
+      return;
+    }
     if (srcMember.model(name) === undefined) {
       put('No model or group for this part: ' + name);
       continue;

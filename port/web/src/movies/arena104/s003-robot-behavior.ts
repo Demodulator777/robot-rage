@@ -83,6 +83,7 @@ export class RobotBehavior extends Behavior {
   fastangle: number = undefined as unknown as number;
   fastangle2: number = undefined as unknown as number;
   pFire: number = undefined as unknown as number;
+  floater: number = 0;
   hoppmove: number = undefined as unknown as number;
   minisp: number = undefined as unknown as number;
   /**
@@ -128,6 +129,10 @@ export class RobotBehavior extends Behavior {
     this.friction = 0.95;
     this.turnRadius = 2.5;
     this.turnRadius = spProp(this.sp + 1, 'turnRadius') ?? 2.5;
+    // The port's Floaters (h6) say how hard they accelerate and that they hover.
+    const accel = spProp(this.sp + 1, 'acceleration');
+    this.acceleration = accel === undefined ? 0.6 : n(accel);
+    this.floater = n(spProp(this.sp + 1, 'floater') ?? 0);
     this.dangle = 0.0;
     this.torque = 0.0;
     this.counter = 0;
@@ -217,7 +222,16 @@ export class RobotBehavior extends Behavior {
     this.pRobot.parent!.worldPosition = vector(this.x * 5, this.z, this.y * 5);
     this.pRobot.transform.rotation = vector(this.anglex, 0, 0);
     this.pRobot.parent!.transform.rotation = vector(0, -this.angle + 90, this.anglez);
+    if (this.floater === 1) this.adoptFloatDust();
     this.state = s('move');
+  }
+
+  /**
+   * The speed the wheels' own acceleration settles at: the frame adds 0.6 * dt and then
+   * multiplies the speed by the robot's friction, so that is where it stops growing.
+   */
+  topSpeed(dt: number): number {
+    return (0.6 * dt * this.friction) / (1 - this.friction);
   }
 
   calculateUsedWeight2(rd: LPropList, pa: LValue): LValue {
@@ -573,12 +587,22 @@ export class RobotBehavior extends Behavior {
         this.torque = 0.94 * this.torque;
         if (k.charAt(2) === '1') {
           this.speed = this.speed + this.acceleration * dt;
+          // The Floaters accelerate harder but keep the normal top speed.
+          if (this.floater === 1) this.speed = Math.min(this.speed, this.topSpeed(dt));
           this.spendEnergy(this.motorkonst * this.battkonst);
         }
         if (k.charAt(3) === '1') {
           this.speed = this.speed - this.acceleration * dt;
+          if (this.floater === 1) this.speed = Math.max(this.speed, -this.topSpeed(dt));
           this.spendEnergy(this.motorkonst * this.battkonst);
         }
+      }
+    }
+    // Floaters stop dead when neither throttle key is down (unless a collision pushes).
+    if (this.floater === 1 && this.state === s('move') && krock === 0) {
+      const k = this.keymap;
+      if (k.charAt(2) !== '1' && k.charAt(3) !== '1') {
+        this.speed = 0;
       }
     }
     if (this.angle < 0) {
@@ -914,6 +938,37 @@ export class RobotBehavior extends Behavior {
     this.pRobot.parent!.worldPosition = vector(this.x * 5, this.z, this.y * 5);
     this.pRobot.transform.rotation = vector(this.anglex, 0, this.anglez);
     this.pRobot.parent!.transform.rotation = vector(0, -this.angle + 90, 0);
+    if (this.floater === 1) this.followFloatDust();
+  }
+
+  /**
+   * Take the pods' dust out of the robot: it stays in the world, so the puffs are left behind
+   * as a trail while the robot drives. InstallFloaters builds it on the pods, pointing down,
+   * for the workshop's previews, which run no behavior.
+   */
+  adoptFloatDust() {
+    for (let i = 1; i <= 4; i++) {
+      const m = world().model('floater' + i + 'dust' + this.suffix);
+      if (!m) continue;
+      m.parent = undefined;
+      m.addToWorld();
+      m.worldPosition = vector(0, 0, 0);
+    }
+  }
+
+  /**
+   * The four dust models stand at the world's origin, so moving their emitter to the pod each
+   * frame leaves the puffs behind as the robot drives, and they fall from each pod while it
+   * stands still.
+   */
+  followFloatDust() {
+    for (let i = 1; i <= 4; i++) {
+      const pod = world().group('floater' + i + this.suffix);
+      const res = world().modelResource('floaterdust' + this.suffix + i);
+      if (!pod || !res) continue;
+      const p = pod.worldPosition;
+      res.emitter.region = new LList([vector(p.x, p.y - 44, p.z)]);
+    }
   }
 
   makeSmokeFromMe() {

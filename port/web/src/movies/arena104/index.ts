@@ -22,6 +22,7 @@ import { WheelH2 } from './s020-wheel-h2';
 import { WheelH3 } from './s021-wheel-h3';
 import { WheelH4 } from './s022-wheel-h4';
 import { WheelH5 } from './s023-wheel-h5';
+import { WheelH6 } from './s024-wheel-h6';
 import { Script48 } from './s048';
 import { Hold83 } from './s083';
 import { Script89 } from './s089';
@@ -51,10 +52,11 @@ const scripts: Record<number, ScriptClass> = {
   16: InitRobotInfo, 17: Script17, 18: InitBackyard, 19: WheelH1, 20: WheelH2, 21: WheelH3, 22: WheelH4, 23: WheelH5, 48: Script48,
   83: Hold83, 89: Script89, 143: ChatBehavior, 152: SurrendButton, 153: NorevButton, 154: DrawButton, 155: CheckRenderer, 159: ChatBut,
   160: ChatSend, 167: UpdateM, 169: LoczMinus, 178: OpenDoor178, 179: Snurra, 180: RevanschButton, 217: AbuseBut, 229: AbuseVis,
-  230: NoAbuse, 231: YesAbuse, 241: AbuseFrame,
+  230: NoAbuse, 231: YesAbuse, 241: AbuseFrame, 24: WheelH6,
 };
 
 registerCast('arena104', {
   scripts,
+  names: { 'wheel h6': WheelH6 },
   handlers: { ...multiuser, ...debugStuff } as Record<string, (...args: never[]) => unknown>,
 });

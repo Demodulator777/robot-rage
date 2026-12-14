@@ -37,6 +37,89 @@ export interface RobotModel {
   models: Map<string, THREE.Group>;
 }
 
+/** A floater hover pod: dark chrome body, glowing rails and ring, dust falling below. */
+function floaterPod(): THREE.Group {
+  const g = new THREE.Group();
+  // Flat colours: the demo's world lighting leaves metal surfaces black, as in the game's
+  // dark arena. The game itself shades the same shapes with its own shaders.
+  const metal = new THREE.MeshBasicMaterial({ color: 0x3d4f66 });
+  const dark = new THREE.MeshBasicMaterial({ color: 0x1b2430 });
+  const trim = new THREE.MeshBasicMaterial({ color: 0x5d7691 });
+  const glow = new THREE.MeshBasicMaterial({ color: 0x2ff0ff });
+  const hot = new THREE.MeshBasicMaterial({ color: 0xdaffff });
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.rotation.set(rad(rx), rad(ry), 0);
+    g.add(m);
+  };
+  // Faceted body: a metal shell over a dark skirt, with a raised plated top.
+  add(new THREE.BoxGeometry(42, 14, 58), metal, 0, 0, 0);
+  add(new THREE.BoxGeometry(34, 8, 46), dark, 0, -10, 0);
+  add(new THREE.BoxGeometry(28, 5, 40), trim, 0, 9, 0);
+  // Thin light strips along the top and bottom edges (not slabs).
+  for (const y of [5.5, -5.5]) {
+    add(new THREE.BoxGeometry(2.5, 2.5, 54), glow, -20.5, y, 0);
+    add(new THREE.BoxGeometry(2.5, 2.5, 54), glow, 20.5, y, 0);
+  }
+  // A bright bar at the front and two swept fins at the back.
+  add(new THREE.BoxGeometry(24, 2.5, 2.5), glow, 0, 1, -29);
+  add(new THREE.BoxGeometry(5, 9, 18), trim, -15, 2, 29, 0, 28);
+  add(new THREE.BoxGeometry(5, 9, 18), trim, 15, 2, 29, 0, -28);
+  add(new THREE.CylinderGeometry(21, 24, 5, 20), glow, 0, -15, 0);
+  add(new THREE.SphereGeometry(8, 16, 12), hot, 0, -17, 0);
+
+  // Falling dust: points moved in the shader, so the pod holds itself up.
+  const n = 34;
+  const pos = new Float32Array(n * 3);
+  const seed = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = Math.random() * 16;
+    pos.set([Math.cos(a) * r, 0, Math.sin(a) * r], i * 3);
+    seed[i] = Math.random();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: `
+      attribute float aSeed;
+      uniform float uTime;
+      varying float vA;
+      void main() {
+        float t = fract(uTime * 0.6 + aSeed);
+        vec3 p = position;
+        p.y -= 38.0 * t;
+        p.x += sin((uTime + aSeed * 6.0) * 2.0) * 3.0;
+        p.z += cos((uTime + aSeed * 5.0) * 1.7) * 3.0;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_PointSize = (20.0 * (1.0 - t) + 2.0) * (280.0 / max(1.0, -mv.z));
+        gl_Position = projectionMatrix * mv;
+        vA = 1.0 - t;
+      }`,
+    fragmentShader: `
+      varying float vA;
+      void main() {
+        float d = length(gl_PointCoord - 0.5);
+        if (d > 0.5) discard;
+        gl_FragColor = vec4(0.55, 0.92, 1.0, vA * vA * (1.0 - d * 2.0));
+      }`,
+  });
+  const dust = new THREE.Points(geo, mat);
+  dust.position.y = -22;
+  dust.frustumCulled = false;
+  dust.onBeforeRender = () => {
+    mat.uniforms.uTime.value = performance.now() / 1000;
+  };
+  g.add(dust);
+  return g;
+}
+
 /** BuildRobot: clone each part's models from the chassis member into a group. */
 export function buildRobot(src: W3dMember, rd: RobotDescription, suffix: string): RobotModel {
   const botGroup = new THREE.Group();
@@ -50,6 +133,21 @@ export function buildRobot(src: W3dMember, rd: RobotDescription, suffix: string)
     const part = parts[partId];
     for (const name of part?.model ?? []) {
       const node = src.node(name);
+      // Floaters have no model in the robot members: four hover pods instead.
+      if (!node && name.startsWith('floater')) {
+        const i = Number(name.slice(-1)) || 1;
+        const key = `${name}${suffix}`.toLowerCase();
+        if (!models.has(key)) {
+          const g = floaterPod();
+          g.name = `${name}${suffix}`;
+          const spots: [number, number, number][] = [[-112, 30, -66], [112, 30, -66], [-112, 30, 92], [112, 30, 92]];
+          const [x, y, z] = spots[(i - 1) % 4];
+          g.position.set(x, y, z);
+          botGroup.add(g);
+          models.set(key, g);
+        }
+        continue;
+      }
       if (!node || models.has(`${name}${suffix}`.toLowerCase())) continue;
       const g = src.build(node.name);
       g.name = `${node.name}${suffix}`;
@@ -91,6 +189,7 @@ export class Wheels {
       h3: [1.5, 0.5, 6],
       h4: [3.6, 0.93, 4],
       h5: [3.4, 0.8, 6],
+      h6: [1.8, 0, 0],
     };
     const [turnRadius, slip, n] = table[id] ?? [2.5, 0.9, 0];
     this.turnRadius = turnRadius;

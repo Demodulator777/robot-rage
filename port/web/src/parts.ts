@@ -67,4 +67,5 @@ export const parts: Record<string, Part> = {
   h3: {"namn": "6 Small Wheels", "typ": "hjul", "monteras": ["r1", "r2", "r3"], "pris": 100, "utrymme": 0, "svangRadie": 1, "grepp": 3, "hitPoints": 10, "model": ["6hjulsmall", "litethjulHF", "litethjulHM", "litethjulHB", "litethjulVF", "litethjulVM", "litethjulVB"]},
   h4: {"namn": "4 Large Wheels", "typ": "hjul", "monteras": ["r1", "r2", "r3"], "pris": 125, "utrymme": 0, "svangRadie": 4, "grepp": 3, "hitPoints": 8, "model": ["4hjulstora", "storthjulHF", "storthjulHB", "storthjulVF", "storthjulVB"]},
   h5: {"namn": "6 Large Wheels", "typ": "hjul", "monteras": ["r1", "r2", "r3"], "pris": 150, "utrymme": 0, "svangRadie": 2, "grepp": 4, "hitPoints": 14, "model": ["6hjulstora", "storthjulHF", "storthjulHM", "storthjulHB", "storthjulVF", "storthjulVM", "storthjulVB"]},
+  h6: {"namn": "Floaters", "typ": "hjul", "monteras": ["r1", "r2", "r3"], "pris": 600, "utrymme": 0, "svangRadie": 1, "grepp": 5, "hitPoints": 12, "acceleration": 2.4, "floater": 1, "model": ["floater1", "floater2", "floater3", "floater4"]},
 };

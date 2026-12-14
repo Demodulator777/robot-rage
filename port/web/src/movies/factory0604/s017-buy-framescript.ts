@@ -23,7 +23,9 @@ export class BuyFramescript extends Behavior {
     sendSprite(1, 'usedoktor');
     member('buy message').text = '';
     member('Money Stats').text = lingoString(userPL().prop('money'));
-    member3d('robotpre').resetWorld();
+    // Resetting robotpre here would wipe a part shown on an appended buy page (e.g. Floaters,
+    // frame 204) when BuyFramescript's beginSprite runs for that separate frame span.
+    // Sprite 6's InitRobot (called from MouseGotoMenuitem) resets the world before showing a part.
     this.CleanUpSprites();
     this.UpdateAll();
   }

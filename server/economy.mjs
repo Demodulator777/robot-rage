@@ -34,7 +34,7 @@ export const PARTS = {
   p1: P("paket", 500),
   v31: P("vapen", 320), v32: P("vapen", 320), v33: P("vapen", 320, true), v34: P("vapen", 320, true), v35: P("vapen", 320), v36: P("vapen", 320), v37: P("vapen", 320),
   p2: P("paket", 500),
-  h1: P("hjul", 50), h2: P("hjul", 75), h3: P("hjul", 100), h4: P("hjul", 125), h5: P("hjul", 150),
+  h1: P("hjul", 50), h2: P("hjul", 75), h3: P("hjul", 100), h4: P("hjul", 125), h5: P("hjul", 150), h6: P("hjul", 600),
 };
 
 // factory0604/enhancements.ts: what each Super Pack holds, and its credit price.

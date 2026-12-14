@@ -784,6 +784,8 @@ export class Player {
 
   /** The front-most sprite under a stage point that has scripts or is an editable field. */
   spriteAt(x: number, y: number, scriptedOnly = true): number {
+    x = Math.round(x);
+    y = Math.round(y);
     let best = 0;
     let bestZ = -Infinity;
     for (const s of this.sprites) {
@@ -856,7 +858,7 @@ export class Player {
       const ch = this.mouseDownSprite;
       this.mouseDownSprite = 0;
       const focusBefore = this.focus?.sprite;
-      if (ch && this.sprites[ch].member && hitTest(this.sprites[ch], p.x, p.y)) this.dispatchUserEvent(ch, 'mouseUp');
+      if (ch && this.sprites[ch].member && hitTest(this.sprites[ch], Math.round(p.x), Math.round(p.y))) this.dispatchUserEvent(ch, 'mouseUp');
       else {
         // Released elsewhere: the pressed sprite gets mouseUpOutside and the sprite now
         // under the pointer gets the mouseUp (Adobe's player, checked with two puppets:

@@ -87,6 +87,142 @@ function chassisMember(rd: LValue): Shockwave3dMember | undefined {
   return undefined;
 }
 
+/** A soft round glow: a texture needs an image, and the game has no spark for this. */
+function glowImage(): DImage {
+  const n = 32;
+  const im = new DImage(n, n, 32);
+  im.useAlpha = true;
+  const c = (n - 1) / 2;
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const d = Math.min(1, Math.hypot(x - c, y - c) / c);
+      const i = (y * n + x) * 4;
+      im.data[i] = 150;
+      im.data[i + 1] = 240;
+      im.data[i + 2] = 255;
+      im.data[i + 3] = Math.round(255 * (1 - d) * (1 - d));
+    }
+  }
+  im.touch();
+  return im;
+}
+
+/**
+ * Floaters (h6): four hover pods where the wheels would be, held above the ground by
+ * a glowing ring and a stream of glowing dust. They are primitives, as the original
+ * robot members have no model for them.
+ */
+export function InstallFloaters(dstMember: Shockwave3dMember, botGroup: Group3D, suffix?: string | number) {
+  const s = suffix === undefined || eq(suffix, '') ? '' : String(suffix);
+  const shader = (name: string, ambient: LColor, diffuse: LColor, specular: LColor) => {
+    let sh = dstMember.shader(name);
+    if (!sh) {
+      sh = dstMember.newShader(name, sym('standard'));
+      sh.ambient = ambient;
+      sh.diffuse = diffuse;
+      sh.specular = specular;
+      sh.renderStyle = sym('fill');
+    }
+    return sh;
+  };
+  // Dark chrome body with thin cyan trim: cyberpunk, and it reads against the arena.
+  const hull = shader('floaterhull' + s, rgb(34, 46, 62), rgb(96, 118, 145), rgb(160, 180, 205));
+  const skirt = shader('floaterskirt' + s, rgb(6, 8, 12), rgb(20, 26, 34), rgb(90, 100, 115));
+  const trim = shader('floatertrim' + s, rgb(24, 44, 60), rgb(70, 100, 125), rgb(180, 215, 235));
+  const glow = shader('floatershader' + s, rgb(0, 140, 200), rgb(0, 200, 255), rgb(190, 255, 255));
+  const core = shader('floatercore' + s, rgb(210, 255, 255), rgb(255, 255, 255), rgb(255, 255, 255));
+  // y = 30: the pods sit at the wheels; their rings and cores hang below, just clear of the ground.
+  const spots: [number, number, number][] = [
+    [-112, 30, -66],
+    [112, 30, -66],
+    [-112, 30, 92],
+    [112, 30, 92],
+  ];
+  spots.forEach(([x, y, z], i) => {
+    const gName = 'floater' + (i + 1) + s;
+    if (dstMember.group(gName) !== undefined) return;
+    const g = dstMember.newGroup(gName);
+    g.transform.position = vector(x, y, z);
+    const box = (
+      name: string,
+      size: [number, number, number],
+      pos: [number, number, number],
+      rot: [number, number, number],
+      sh: typeof hull,
+    ) => {
+      const res = dstMember.newModelResource('floatersrc' + s + i + name, sym('box'));
+      res.width = size[0];
+      res.height = size[1];
+      res.length = size[2];
+      const m = dstMember.newModel('floater' + (i + 1) + name + s, res);
+      m.transform.position = vector(...pos);
+      m.transform.rotation = vector(...rot);
+      m.shaderList[1] = sh;
+      g.addChild(m, sym('preserveParent'));
+    };
+    // Faceted body: a metal shell over a dark skirt, with a raised plated top.
+    box('body', [42, 14, 58], [0, 0, 0], [0, 0, 0], hull);
+    box('skirt', [34, 8, 46], [0, -10, 0], [0, 0, 0], skirt);
+    box('plate', [28, 5, 40], [0, 9, 0], [0, 0, 0], trim);
+    // Thin light strips along the top and bottom edges, not slabs.
+    box('railTL', [2.5, 2.5, 54], [-20.5, 5.5, 0], [0, 0, 0], glow);
+    box('railTR', [2.5, 2.5, 54], [20.5, 5.5, 0], [0, 0, 0], glow);
+    box('railBL', [2.5, 2.5, 54], [-20.5, -5.5, 0], [0, 0, 0], glow);
+    box('railBR', [2.5, 2.5, 54], [20.5, -5.5, 0], [0, 0, 0], glow);
+    // A bright bar at the front and two swept fins at the back.
+    box('bar', [24, 2.5, 2.5], [0, 1, -29], [0, 0, 0], glow);
+    box('finL', [5, 9, 18], [-15, 2, 29], [0, 28, 0], trim);
+    box('finR', [5, 9, 18], [15, 2, 29], [0, -28, 0], trim);
+    // The hover ring and its hot core, below the body.
+    const ringRes = dstMember.newModelResource('floatersrc' + s + i + 'ring', sym('cylinder'));
+    ringRes.topRadius = 21;
+    ringRes.bottomRadius = 24;
+    ringRes.height = 5;
+    const ring = dstMember.newModel('floater' + (i + 1) + 'ring' + s, ringRes);
+    ring.transform.position = vector(0, -15, 0);
+    ring.shaderList[1] = glow;
+    g.addChild(ring, sym('preserveParent'));
+    const coreRes = dstMember.newModelResource('floatersrc' + s + i + 'core', sym('sphere'));
+    coreRes.radius = 8;
+    const ball = dstMember.newModel('floater' + (i + 1) + 'core' + s, coreRes);
+    ball.transform.position = vector(0, -17, 0);
+    ball.shaderList[1] = core;
+    g.addChild(ball, sym('preserveParent'));
+    // A stream of dust falling from the ring, so the pod is held up by something.
+    const pr = dstMember.newModelResource('floaterdust' + s + (i + 1), sym('particle'));
+    let tex = dstMember.texture('floaterglow' + s);
+    if (!tex) tex = dstMember.newTexture('floaterglow' + s, sym('fromImageObject'), glowImage());
+    pr.texture = tex;
+    pr.lifeTime = 900;
+    pr.colorRange.start = rgb(140, 235, 255);
+    pr.colorRange.end = rgb(0, 80, 150);
+    pr.tweenMode = sym('age');
+    pr.sizeRange.start = 22;
+    pr.sizeRange.end = 3;
+    pr.blendRange.start = 90;
+    pr.blendRange.end = 0;
+    pr.emitter.mode = sym('stream');
+    pr.emitter.loop = true;
+    pr.emitter.direction = vector(0, -1, 0);
+    pr.emitter.region = new LList([vector(0, 0, 0)]);
+    pr.emitter.distribution = sym('gaussian');
+    pr.emitter.angle = 22;
+    pr.emitter.path = new LList([]);
+    pr.emitter.pathStrength = 0;
+    pr.emitter.minSpeed = 60;
+    pr.emitter.maxSpeed = 160;
+    pr.emitter.numParticles = 34;
+    pr.drag = 5;
+    pr.gravity = vector(0, -30, 0);
+    const dust = dstMember.newModel('floater' + (i + 1) + 'dust' + s, pr);
+    // On the pod, pointing down, for the workshop's previews. The arena's robot behavior
+    // moves the dust out into the world so the puffs are left behind as a trail.
+    dust.transform.position = vector(0, -22, 0);
+    g.addChild(dust, sym('preserveParent'));
+    botGroup.addChild(g, sym('preserveParent'));
+  });
+}
+
 // srcMember is unused: the chassis member comes from the robot's frame.
 export function BuildRobot(groupName: string, robotlist: LPropList, dstMember: Shockwave3dMember, srcMember?: Shockwave3dMember): Group3D {
   void srcMember;
@@ -248,6 +384,10 @@ export function InstallByggPart(botGroup: Group3D, srcMember: Shockwave3dMember,
   } else {
     for (const v of list(prop(part, 'model'))) {
       const name = String(v);
+      if (contains(name, 'floater') && srcMember.model(name) === undefined) {
+        InstallFloaters(dstMember, botGroup, suffix);
+        continue;
+      }
       if (srcMember.model(name) === undefined) {
         put('No model or group for this part: ' + name);
         continue;
