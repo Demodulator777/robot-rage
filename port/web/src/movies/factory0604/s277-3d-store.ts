@@ -45,6 +45,11 @@ export function InstallStorePart(botGroup: Group3D, srcMember: Shockwave3dMember
 
 export function UnInstallStorePart(dstMember: Shockwave3dMember, part: LValue) {
   if (propOf(part, 'model') === undefined) return;
+  // Floaters are built as groups, not models, so delete those instead.
+  if (propOf(part, 'namn') === 'Floaters') {
+    for (let i = 1; i <= 4; i++) dstMember.deleteGroup('floater' + i);
+    return;
+  }
   for (const name of propOf(part, 'model') as LList) dstMember.deleteModel(lingoString(name));
 }
 

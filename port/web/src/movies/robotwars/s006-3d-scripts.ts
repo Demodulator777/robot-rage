@@ -162,7 +162,7 @@ export function InstallFloaters(dstMember: Shockwave3dMember, botGroup: Group3D,
     };
     // Faceted body: a metal shell over a dark skirt, with a raised plated top.
     box('body', [42, 14, 58], [0, 0, 0], [0, 0, 0], hull);
-    box('skirt', [34, 8, 46], [0, -10, 0], [0, 0, 0], skirt);
+    box('skirt', [34, 14, 46], [0, -13, 0], [0, 0, 0], skirt);
     box('plate', [28, 5, 40], [0, 9, 0], [0, 0, 0], trim);
     // Thin light strips along the top and bottom edges, not slabs.
     box('railTL', [2.5, 2.5, 54], [-20.5, 5.5, 0], [0, 0, 0], glow);
@@ -473,6 +473,11 @@ export function InstallByggPart(botGroup: Group3D, srcMember: Shockwave3dMember,
 
 export function UnInstallPart(dstMember: Shockwave3dMember, part: LValue) {
   if (getaPropOf(part, sym('model')) === undefined) {
+    return;
+  }
+  // Floaters are built as groups, not models, so delete those instead.
+  if (eq(prop(part, 'namn'), 'Floaters')) {
+    for (let i = 1; i <= 4; i++) dstMember.deleteGroup('floater' + i + '1');
     return;
   }
   for (const name of list(prop(part, 'model'))) {
