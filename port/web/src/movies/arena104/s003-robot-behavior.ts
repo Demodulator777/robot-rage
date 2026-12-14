@@ -84,6 +84,7 @@ export class RobotBehavior extends Behavior {
   fastangle2: number = undefined as unknown as number;
   pFire: number = undefined as unknown as number;
   floater: number = 0;
+  bounceCooldown: number = 0;
   hoppmove: number = undefined as unknown as number;
   minisp: number = undefined as unknown as number;
   /**
@@ -474,6 +475,8 @@ export class RobotBehavior extends Behavior {
     const dt = n(G.dt);
     const ht = 1;
     const spr = sprite(this.sp);
+    if (this.bounceCooldown > 0) this.bounceCooldown--;
+    if (this.floater === 1 && this.bounceCooldown > 0) this.slip = 0.9;
     let krock = 0;
     if (this.state !== s('fall') && this.state !== s('stop')) {
       // The map's floor, not the original arena's: an extended map moves this outward.
@@ -555,6 +558,10 @@ export class RobotBehavior extends Behavior {
     if (krock === 2) {
       playsound('fence_krock', 255);
       sendAllSprites('lightup', this.robotNumber);
+    }
+    if (this.floater === 1 && krock > 0) {
+      this.slip = 0.9;
+      this.bounceCooldown = 8;
     }
     this.x = this.x + this.dx;
     this.y = this.y + this.dy;
