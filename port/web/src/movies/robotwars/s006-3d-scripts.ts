@@ -150,19 +150,23 @@ export function InstallFloaters(dstMember: Shockwave3dMember, botGroup: Group3D,
       rot: [number, number, number],
       sh: typeof hull,
     ) => {
-      const res = dstMember.newModelResource('floatersrc' + s + i + name, sym('box'));
+      const resName = 'floatersrc' + s + i + name;
+      let res = dstMember.modelResource(resName);
+      if (!res) res = dstMember.newModelResource(resName, sym('box'));
       res.width = size[0];
       res.height = size[1];
       res.length = size[2];
-      const m = dstMember.newModel('floater' + (i + 1) + name + s, res);
+      const modelName = 'floater' + (i + 1) + name + s;
+      let m = dstMember.model(modelName);
+      if (!m) m = dstMember.newModel(modelName, res);
       m.transform.position = vector(...pos);
       m.transform.rotation = vector(...rot);
       m.shaderList[1] = sh;
-      g.addChild(m, sym('preserveParent'));
+      if (m.parent !== g) g.addChild(m, sym('preserveParent'));
     };
     // Faceted body: a metal shell over a dark skirt, with a raised plated top.
     box('body', [42, 14, 58], [0, 0, 0], [0, 0, 0], hull);
-    box('skirt', [34, 14, 46], [0, -13, 0], [0, 0, 0], skirt);
+    box('skirt', [34, 8, 46], [0, -10, 0], [0, 0, 0], skirt);
     box('plate', [28, 5, 40], [0, 9, 0], [0, 0, 0], trim);
     // Thin light strips along the top and bottom edges, not slabs.
     box('railTL', [2.5, 2.5, 54], [-20.5, 5.5, 0], [0, 0, 0], glow);
@@ -174,22 +178,32 @@ export function InstallFloaters(dstMember: Shockwave3dMember, botGroup: Group3D,
     box('finL', [5, 9, 18], [-15, 2, 29], [0, 28, 0], trim);
     box('finR', [5, 9, 18], [15, 2, 29], [0, -28, 0], trim);
     // The hover ring and its hot core, below the body.
-    const ringRes = dstMember.newModelResource('floatersrc' + s + i + 'ring', sym('cylinder'));
+    const ringResName = 'floatersrc' + s + i + 'ring';
+    let ringRes = dstMember.modelResource(ringResName);
+    if (!ringRes) ringRes = dstMember.newModelResource(ringResName, sym('cylinder'));
     ringRes.topRadius = 21;
     ringRes.bottomRadius = 24;
     ringRes.height = 5;
-    const ring = dstMember.newModel('floater' + (i + 1) + 'ring' + s, ringRes);
+    const ringName = 'floater' + (i + 1) + 'ring' + s;
+    let ring = dstMember.model(ringName);
+    if (!ring) ring = dstMember.newModel(ringName, ringRes);
     ring.transform.position = vector(0, -15, 0);
     ring.shaderList[1] = glow;
-    g.addChild(ring, sym('preserveParent'));
-    const coreRes = dstMember.newModelResource('floatersrc' + s + i + 'core', sym('sphere'));
+    if (ring.parent !== g) g.addChild(ring, sym('preserveParent'));
+    const coreResName = 'floatersrc' + s + i + 'core';
+    let coreRes = dstMember.modelResource(coreResName);
+    if (!coreRes) coreRes = dstMember.newModelResource(coreResName, sym('sphere'));
     coreRes.radius = 8;
-    const ball = dstMember.newModel('floater' + (i + 1) + 'core' + s, coreRes);
+    const ballName = 'floater' + (i + 1) + 'core' + s;
+    let ball = dstMember.model(ballName);
+    if (!ball) ball = dstMember.newModel(ballName, coreRes);
     ball.transform.position = vector(0, -17, 0);
     ball.shaderList[1] = core;
-    g.addChild(ball, sym('preserveParent'));
+    if (ball.parent !== g) g.addChild(ball, sym('preserveParent'));
     // A stream of dust falling from the ring, so the pod is held up by something.
-    const pr = dstMember.newModelResource('floaterdust' + s + (i + 1), sym('particle'));
+    const dustResName = 'floaterdust' + s + (i + 1);
+    let pr = dstMember.modelResource(dustResName);
+    if (!pr) pr = dstMember.newModelResource(dustResName, sym('particle'));
     let tex = dstMember.texture('floaterglow' + s);
     if (!tex) tex = dstMember.newTexture('floaterglow' + s, sym('fromImageObject'), glowImage());
     pr.texture = tex;
@@ -214,12 +228,14 @@ export function InstallFloaters(dstMember: Shockwave3dMember, botGroup: Group3D,
     pr.emitter.numParticles = 34;
     pr.drag = 5;
     pr.gravity = vector(0, -30, 0);
-    const dust = dstMember.newModel('floater' + (i + 1) + 'dust' + s, pr);
+    const dustName = 'floater' + (i + 1) + 'dust' + s;
+    let dust = dstMember.model(dustName);
+    if (!dust) dust = dstMember.newModel(dustName, pr);
     // On the pod, pointing down, for the workshop's previews. The arena's robot behavior
     // moves the dust out into the world so the puffs are left behind as a trail.
     dust.transform.position = vector(0, -22, 0);
-    g.addChild(dust, sym('preserveParent'));
-    botGroup.addChild(g, sym('preserveParent'));
+    if (dust.parent !== g) g.addChild(dust, sym('preserveParent'));
+    if (g.parent !== botGroup) botGroup.addChild(g, sym('preserveParent'));
   });
 }
 
@@ -477,7 +493,18 @@ export function UnInstallPart(dstMember: Shockwave3dMember, part: LValue) {
   }
   // Floaters are built as groups, not models, so delete those instead.
   if (eq(prop(part, 'namn'), 'Floaters')) {
-    for (let i = 1; i <= 4; i++) dstMember.deleteGroup('floater' + i + '1');
+    for (let i = 1; i <= 4; i++) {
+      const g = dstMember.group('floater' + i + '1');
+      if (g) dstMember.deleteGroup(g);
+    }
+    // delete leftover child models and resources so re-equipping rebuilds cleanly
+    for (let i = dstMember.model.count; i >= 1; i--) {
+      if (dstMember.model[i].name.toLowerCase().startsWith('floater')) dstMember.deleteModel(i);
+    }
+    for (let i = dstMember.modelResource.count; i >= 1; i--) {
+      const n = dstMember.modelResource[i].name.toLowerCase();
+      if (n.startsWith('floatersrc') || n.startsWith('floaterdust')) dstMember.deleteModelResource(i);
+    }
     return;
   }
   for (const name of list(prop(part, 'model'))) {

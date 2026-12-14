@@ -47,7 +47,18 @@ export function UnInstallStorePart(dstMember: Shockwave3dMember, part: LValue) {
   if (propOf(part, 'model') === undefined) return;
   // Floaters are built as groups, not models, so delete those instead.
   if (propOf(part, 'namn') === 'Floaters') {
-    for (let i = 1; i <= 4; i++) dstMember.deleteGroup('floater' + i);
+    for (let i = 1; i <= 4; i++) {
+      const g = dstMember.group('floater' + i);
+      if (g) dstMember.deleteGroup(g);
+    }
+    // delete leftover child models and resources so re-equipping rebuilds cleanly
+    for (let i = dstMember.model.count; i >= 1; i--) {
+      if (dstMember.model[i].name.toLowerCase().startsWith('floater')) dstMember.deleteModel(i);
+    }
+    for (let i = dstMember.modelResource.count; i >= 1; i--) {
+      const n = dstMember.modelResource[i].name.toLowerCase();
+      if (n.startsWith('floatersrc') || n.startsWith('floaterdust')) dstMember.deleteModelResource(i);
+    }
     return;
   }
   for (const name of propOf(part, 'model') as LList) dstMember.deleteModel(lingoString(name));
