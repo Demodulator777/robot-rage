@@ -1,7 +1,7 @@
 // Small helpers the arena's translations share (not part of the original scripts).
 
 import { G, sprite, type TextualMember } from '../../director';
-import { member3d, type Shockwave3dMember } from '../../director/s3d';
+import { member3d, type Group3D, type Shockwave3dMember } from '../../director/s3d';
 import { LPropList, lingoEquals, num, sym, type LValue } from '../../lingo';
 
 /** Lingo `=` (strings case-insensitively, "1" = 1, VOID = 0): what `case` and `if a = b` use. */
@@ -20,6 +20,20 @@ export function setSp(n: number, name: string, v: unknown) {
 
 /** global world */
 export const world = (): Shockwave3dMember => G.world;
+
+/**
+ * The 3D group drawn on a robot sprite channel. In a real match the client is
+ * player 2: its own robot (gRobot1) is drawn on sprite 20 and the opponent's
+ * (gRobot2) on sprite 10, the reverse of player 1. House robots keep their own
+ * channels.
+ */
+export function robotGroupForSprite(robotSp: number): Group3D | undefined {
+  if (robotSp === 30) return G.gRobot3 as Group3D | undefined;
+  if (robotSp === 90) return G.gRobot4 as Group3D | undefined;
+  if (robotSp === 10) return (n(G.gPlayerNumber) === 2 ? G.gRobot2 : G.gRobot1) as Group3D | undefined;
+  if (robotSp === 20) return (n(G.gPlayerNumber) === 2 ? G.gRobot1 : G.gRobot2) as Group3D | undefined;
+  return undefined;
+}
 
 /** A property list's value by symbol name (`pl.name`), VOID when it isn't one. */
 export function pget(l: LValue, name: string): LValue {

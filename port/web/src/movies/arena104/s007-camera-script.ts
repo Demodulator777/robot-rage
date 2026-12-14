@@ -11,7 +11,7 @@ import { playsound } from '../robotwars/s030-soundscript';
 import { SpringDamp } from '../robotwars/s006-3d-scripts';
 import { theOVerlay } from './s006-arena-3d';
 import { battleAlive, battleWatchSprite } from '../../battle4';
-import { eq, member3dOf, n, sp, world } from './util';
+import { eq, member3dOf, n, robotGroupForSprite, sp, world } from './util';
 
 // global world, gRobot1, gRobot2, gPlayerNumber, gGamePlace, pLastcam, pNowCam
 
@@ -217,8 +217,7 @@ export class CameraScript {
   }
 
   private watchGroup(): Group3D | undefined {
-    const sp = this.watchSprite();
-    return (sp === 20 ? G.gRobot2 : sp === 30 ? G.gRobot3 : sp === 90 ? G.gRobot4 : G.gRobot1) as Group3D | undefined;
+    return robotGroupForSprite(this.watchSprite());
   }
 
   /** Follow that robot: the camera group springs towards a point behind it and looks at it. */

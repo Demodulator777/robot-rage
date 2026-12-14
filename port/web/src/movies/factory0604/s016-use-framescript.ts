@@ -183,7 +183,10 @@ export class UseFramescript extends Behavior {
                   sendSprite(6, 'add3DPart', part);
                 }
               }
-            } else if (part === sym('v1') || part === sym('v13') || part === sym('v14') || part === sym('v15')) {
+            } else if (
+              part === sym('v1') || part === sym('v13') || part === sym('v14') || part === sym('v15') ||
+              tWpnPos.getPos(sym('f')) === 0
+            ) {
               for (let i = 1; i <= wpnPos.count; i++) {
                 t = wpnPos.getAt(i);
                 if (t === sym('b')) {
@@ -230,8 +233,13 @@ export class UseFramescript extends Behavior {
                       }
                     }
                     if (t !== sym('b')) {
+                      const back = tWpnPos.getPos(sym('b'));
+                      if (back === 0) {
+                        buildMess('A weapon is already installed in the front.');
+                        return;
+                      }
                       rdCategory.add(part);
-                      wpnPos.add(tWpnPos.getAt(2));
+                      wpnPos.add(tWpnPos.getAt(back));
                       inv().deleteAt(inventoryNumber);
                       sendSprite(6, 'add3DPart', part);
                     }
@@ -307,15 +315,20 @@ export class UseFramescript extends Behavior {
           const rdPos = rd.getProp(sym('wpnPos')) as LList;
           const bort = rdCategory.getOne(part);
           if (bort > 0) {
-            rdPos.deleteAt(bort);
+            // Old/corrupt robot data can have fewer placements than weapons. Removing
+            // the weapon must not throw (and brick the workshop) in that case.
+            if (bort <= rdPos.count) rdPos.deleteAt(bort);
             sendSprite(6, 'remove3DPart', rdCategory.getAt(bort));
             inventory().add(rdCategory.getAt(bort));
             rdCategory.deleteAt(bort);
           }
         } else {
-          rdCategory.deleteAt(rdCategory.getPos(part));
-          inventory().add(part);
-          sendSprite(6, 'remove3DPart', part);
+          const pos = rdCategory.getPos(part);
+          if (pos > 0) {
+            rdCategory.deleteAt(pos);
+            inventory().add(part);
+            sendSprite(6, 'remove3DPart', part);
+          }
         }
       }
     }

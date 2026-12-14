@@ -7,6 +7,7 @@
 import { G, sprite } from '../../director';
 import type { Shockwave3dMember } from '../../director/s3d';
 import { lingoEquals, propList, sym, type LValue } from '../../lingo';
+import { robotGroupForSprite } from './util';
 
 /** Lingo `=` (case-insensitive strings, 1 = 1.0, VOID = 0). */
 export const eq = (a: LValue, b: LValue): boolean => lingoEquals(a, b);
@@ -30,7 +31,7 @@ export const world = (): Shockwave3dMember => G.world;
  * name. A 4-way battle builds robot3/robot4, and the weapons must reach their copies.
  */
 export function robotSuffix(robotSp: number): string {
-  const group = robotSp === 10 ? G.gRobot1 : robotSp === 20 ? G.gRobot2 : robotSp === 30 ? G.gRobot3 : robotSp === 90 ? G.gRobot4 : undefined;
+  const group = robotGroupForSprite(robotSp);
   const name = String((group as { name?: string } | undefined)?.name ?? '').replace(/^robot/, '');
   return name || (robotSp === 10 ? '1' : '2');
 }
