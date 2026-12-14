@@ -23,6 +23,7 @@ import { WheelH3 } from './s021-wheel-h3';
 import { WheelH4 } from './s022-wheel-h4';
 import { WheelH5 } from './s023-wheel-h5';
 import { WheelH6 } from './s024-wheel-h6';
+import { VapenV40, VapenV41, VapenV42, VapenV43, VapenV44, VapenV45, VapenV46 } from './s300-special-weapons';
 import { Script48 } from './s048';
 import { Hold83 } from './s083';
 import { Script89 } from './s089';
@@ -57,6 +58,15 @@ const scripts: Record<number, ScriptClass> = {
 
 registerCast('arena104', {
   scripts,
-  names: { 'wheel h6': WheelH6 },
+  names: {
+    'wheel h6': WheelH6,
+    'vapen v40': VapenV40,
+    'vapen v41': VapenV41,
+    'vapen v42': VapenV42,
+    'vapen v43': VapenV43,
+    'vapen v44': VapenV44,
+    'vapen v45': VapenV45,
+    'vapen v46': VapenV46,
+  },
   handlers: { ...multiuser, ...debugStuff } as Record<string, (...args: never[]) => unknown>,
 });

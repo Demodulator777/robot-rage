@@ -67,5 +67,12 @@ export const parts: Record<string, Part> = {
   h3: {"namn": "6 Small Wheels", "typ": "hjul", "monteras": ["r1", "r2", "r3"], "pris": 100, "utrymme": 0, "svangRadie": 1, "grepp": 3, "hitPoints": 10, "model": ["6hjulsmall", "litethjulHF", "litethjulHM", "litethjulHB", "litethjulVF", "litethjulVM", "litethjulVB"]},
   h4: {"namn": "4 Large Wheels", "typ": "hjul", "monteras": ["r1", "r2", "r3"], "pris": 125, "utrymme": 0, "svangRadie": 4, "grepp": 3, "hitPoints": 8, "model": ["4hjulstora", "storthjulHF", "storthjulHB", "storthjulVF", "storthjulVB"]},
   h5: {"namn": "6 Large Wheels", "typ": "hjul", "monteras": ["r1", "r2", "r3"], "pris": 150, "utrymme": 0, "svangRadie": 2, "grepp": 4, "hitPoints": 14, "model": ["6hjulstora", "storthjulHF", "storthjulHM", "storthjulHB", "storthjulVF", "storthjulVM", "storthjulVB"]},
+  v40: {"namn": "Arc Tether", "typ": "vapen", "wpnPos": ["t"], "monteras": ["t1", "t2", "t3"], "pris": 450, "utrymme": 2, "vikt": 2, "skada": 0, "model": ["proxy_arclance"]},
+  v41: {"namn": "Ghost Protocol Projector", "typ": "vapen", "wpnPos": ["b"], "monteras": ["r1", "r2", "r3"], "pris": 320, "utrymme": 2, "vikt": 2, "skada": 0, "model": ["proxy_ghost"]},
+  v42: {"namn": "Ion Lance", "typ": "vapen", "wpnPos": ["f", "b"], "monteras": ["r1", "r2", "r3"], "pris": 420, "utrymme": 3, "vikt": 3, "skada": 12, "model": ["proxy_ionlance"]},
+  v43: {"namn": "Fracture Ward", "typ": "vapen", "wpnPos": ["b"], "monteras": ["r1", "r2", "r3"], "pris": 350, "utrymme": 2, "vikt": 3, "skada": 12, "model": ["proxy_fracture"]},
+  v44: {"namn": "Nano-Regen Cloud", "typ": "vapen", "wpnPos": ["t"], "monteras": ["t1", "t2", "t3"], "pris": 500, "utrymme": 2, "vikt": 2, "skada": 0, "model": ["proxy_nanocloud"]},
+  v45: {"namn": "Phase Step", "typ": "vapen", "wpnPos": ["t"], "monteras": ["t1", "t2", "t3"], "pris": 600, "utrymme": 2, "vikt": 1, "skada": 0, "model": ["proxy_phasestep"]},
+  v46: {"namn": "Sticky EMP Slug", "typ": "vapen", "wpnPos": ["f", "b"], "monteras": ["r1", "r2", "r3"], "pris": 280, "utrymme": 2, "vikt": 2, "skada": 0, "model": ["proxy_empslug"]},
   h6: {"namn": "Anti-Grav Pods", "typ": "hjul", "monteras": ["r1", "r2", "r3"], "pris": 600, "utrymme": 0, "svangRadie": 1, "grepp": 5, "hitPoints": 12, "acceleration": 0.7, "floater": 1, "model": ["floater1", "floater2", "floater3", "floater4"]},
 };

@@ -85,6 +85,10 @@ export class RobotBehavior extends Behavior {
   pFire: number = undefined as unknown as number;
   floater: number = 0;
   bounceCooldown: number = 0;
+  /** Phase Step's brief invulnerability (milliseconds). */
+  invulnUntil: number = 0;
+  /** Starting armour: repair() stops here. */
+  maxPansar: number = 100;
   hoppmove: number = undefined as unknown as number;
   minisp: number = undefined as unknown as number;
   /**
@@ -196,6 +200,7 @@ export class RobotBehavior extends Behavior {
       pansar = dot(G.gopponentdata, 'propertyList', 'pansar');
       this.damageStatus = propList(s('energy'), lf(100.0), s('pansar'), dot(G.gopponentdata, 'propertyList', 'pansar'));
     }
+    this.maxPansar = n(pansar);
     this.vikt = n(this.calculateUsedWeight2(this.robotRD, pansar));
     const motor = pget(this.robotRD, 'motor') as LList;
     const kw = n(calculateMaxSpeed(this.vikt, motor.getAt(1)));
@@ -286,7 +291,68 @@ export class RobotBehavior extends Behavior {
     }
   }
 
+  /** Phase Step: shift the robot forward, then ignore damage for 0.3 s. */
+  phaseStep(Amount: LValue) {
+    const dist = n(Amount);
+    const rad = (this.angle * PI) / 180;
+    let nx = this.x + dist * Math.cos(rad);
+    let ny = this.y + dist * Math.sin(rad);
+    // Keep the blink on the arena floor.
+    nx = Math.max(830, Math.min(1570, nx));
+    ny = Math.max(-190, Math.min(590, ny));
+    this.x = nx;
+    this.y = ny;
+    sprite(this.sp).locH = 1200 + 0.25 * nx;
+    sprite(this.sp).locV = 200 + 0.25 * ny;
+    this.invulnUntil = the.milliSeconds + 300;
+    this.UpdateRobot();
+  }
+
+  /** The batteries' total stored energy (the Energy figures in the shop: 1000-4000 each). */
+  batteryEnergy(): number {
+    const batteri = pget(this.robotRD, 'batteri') as LList;
+    let total = 0;
+    for (let b = 1; b <= batteri.count; b++) {
+      const part = (G.gPartDescription as LPropList).getProp(batteri.getAt(b));
+      total = total + n(pget(part, 'energi'));
+    }
+    return Math.max(1, total);
+  }
+
+  /** Give raw battery energy back; the HUD's energy is a percentage of the pack. */
+  rechargeBattery(Amount: LValue) {
+    const ds = this.damageStatus!;
+    const pct = (100 * n(Amount)) / this.batteryEnergy();
+    pset(ds, 'energy', lf(Math.min(100, n(pget(ds, 'energy')) + pct)));
+  }
+
+  /** Nano-Regen Cloud: give some battery back, up to the full 100. */
+  recharge(Amount: LValue) {
+    const ds = this.damageStatus!;
+    pset(ds, 'energy', lf(Math.min(100, n(pget(ds, 'energy')) + n(Amount))));
+  }
+
+  /** Nano-Regen Cloud: put armour back, up to the robot's starting armour. */
+  repair(Amount: LValue) {
+    const ds = this.damageStatus!;
+    pset(ds, 'pansar', Math.min(this.maxPansar, n(pget(ds, 'pansar')) + n(Amount)));
+  }
+
+  /** Take raw battery energy away without counting a flat battery. */
+  drainBattery(Amount: LValue) {
+    const ds = this.damageStatus!;
+    const pct = (100 * n(Amount)) / this.batteryEnergy();
+    pset(ds, 'energy', lf(Math.max(0, n(pget(ds, 'energy')) - pct)));
+  }
+
+  /** Arc Tether: take battery away without counting a flat battery. */
+  drainEnergy(Amount: LValue) {
+    const ds = this.damageStatus!;
+    pset(ds, 'energy', lf(Math.max(0, n(pget(ds, 'energy')) - n(Amount))));
+  }
+
   damage(Amount: LValue, how?: LValue, pt?: LValue) {
+    if (the.milliSeconds < this.invulnUntil) return;
     sendAllSprites('lightup', this.robotNumber);
     const ds = this.damageStatus!;
     // The custom map's house robot (houserobot.ts) and a local lobby bot: unlike a

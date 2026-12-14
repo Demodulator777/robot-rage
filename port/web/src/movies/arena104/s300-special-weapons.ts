@@ -1,0 +1,1019 @@
+// The port's seven extra weapons, built from scratch on the arena's weapon API:
+// a constructor (sp, robotNumber, robotSprite, weaponNumber), fire(button) and
+// prepareFrame(). Each one is a "vapen vNN" behavior like the original weapons, and
+// its 3D accessory is a proxy built by robotwars/proxy-parts.ts.
+//
+// The robot exposes what they need as sprite properties: pRobot (the 3D group),
+// angle, damageStatus (energy/pansar) and the state.
+
+import { member, sendSprite, the } from '../../director';
+import { DImage } from '../../director/image';
+import { Group3D, Model, ModelResource, type Shader } from '../../director/s3d';
+import { LList, LPropList, lingoEquals, lingoString, num, rgb, sym, vector, type LSymbol, type LValue, type LVector } from '../../lingo';
+import { playsound } from '../robotwars/s030-soundscript';
+import { robotSuffix, sp, world } from './weapon-util';
+
+const ROBOTS = [10, 20, 30, 90];
+const DEG = Math.PI / 180;
+
+const now = () => the.milliSeconds;
+const dead = (s: number) => {
+  const st = sp(s, 'state');
+  return st === sym('broken') || st === sym('over') || st === sym('stop') || st === sym('fall');
+};
+const posOf = (s: number): LVector | undefined => {
+  const g = sp(s, 'pRobot') as Group3D | undefined;
+  return g ? g.worldPosition : undefined;
+};
+const robotList = (self: number) => ROBOTS.filter((s) => s !== self && posOf(s) !== undefined && !dead(s));
+
+/** Own damageStatus's pansar. */
+const pansarOf = (s: number): number => {
+  const ds = sp(s, 'damageStatus') as { pansar?: LValue } | undefined;
+  return ds ? num(ds.pansar) : 0;
+};
+
+function heading(s: number): [number, number, number] {
+  const a = num(sp(s, 'angle'));
+  return [Math.cos(a * DEG), Math.sin(a * DEG), a];
+}
+
+/**
+ * True when this weapon sits in the robot's rear mount. The build stores the chosen
+ * platform in robotRD.vapen (part ids) + robotRD.wpnPos; initWeapons passes the 1-based
+ * place among the robot's mounted parts as the weapon number, skipping #v37 (Spy Cam)
+ * and #v23 (Rear-View Camera) because they have no model. wpnPos is indexed like vapen,
+ * so walk vapen the same way instead of indexing it with the weapon number: a camera
+ * ahead of the weapon would otherwise shift the lookup and make a rear mount read front.
+ */
+function firesBackward(robotSp: number, weaponNumber: number): boolean {
+  const rd = sp(robotSp, 'robotRD') as LPropList | undefined;
+  if (!rd) return false;
+  const vapen = rd.getaProp(sym('vapen')) as LList | undefined;
+  const wpnPos = rd.getaProp(sym('wpnPos')) as LList | undefined;
+  if (!vapen || !wpnPos) return false;
+  let place = 0;
+  for (let i = 1; i <= vapen.count; i++) {
+    const part = vapen.getAt(i);
+    if (lingoEquals(part, sym('v37')) || lingoEquals(part, sym('v23'))) continue;
+    place += 1;
+    if (place === weaponNumber) return lingoEquals(wpnPos.getAt(i), sym('b'));
+  }
+  return false;
+}
+
+/** A simple emissive shader under the world. */
+function glowShader(name: string, c: [number, number, number], blend = 100): Shader | undefined {
+  const w = world();
+  let sh = w.shader(name);
+  if (!sh) {
+    sh = w.newShader(name, sym('standard'));
+    sh.emissive = rgb(...c);
+    sh.diffuse = rgb(...c);
+    sh.ambient = rgb(0, 0, 0);
+    sh.specular = rgb(0, 0, 0);
+    sh.renderStyle = sym('fill');
+  }
+  sh.blend = blend;
+  return sh;
+}
+
+/** The translucent cyan material shared by every model of a Ghost decoy. */
+function holoShader(name: string): Shader {
+  const w = world();
+  let sh = w.shader(name);
+  if (!sh) {
+    sh = w.newShader(name, sym('standard'));
+    sh.ambient = rgb(0, 45, 65);
+    sh.diffuse = rgb(40, 185, 225);
+    sh.emissive = rgb(30, 205, 255);
+    sh.specular = rgb(0, 0, 0);
+    sh.renderStyle = sym('fill');
+    sh.texture = undefined;
+    sh.textureMode = sym('none');
+  }
+  sh.transparent = true;
+  sh.blend = 52;
+  return sh;
+}
+
+function boxModel(name: string, size: [number, number, number], sh: Shader): Model {
+  const w = world();
+  let res = w.modelResource('res' + name);
+  if (!res) {
+    res = w.newModelResource('res' + name, sym('box'));
+    res.width = size[0];
+    res.height = size[1];
+    res.length = size[2];
+  }
+  const m = w.newModel(name, res);
+  m.shaderList[1] = sh;
+  m.parent = w.group('world');
+  return m;
+}
+
+function sphereModel(name: string, radius: number, sh: Shader): Model {
+  const w = world();
+  let res = w.modelResource('res' + name);
+  if (!res) {
+    res = w.newModelResource('res' + name, sym('sphere'));
+    res.radius = radius;
+  }
+  const m = w.newModel(name, res);
+  m.shaderList[1] = sh;
+  m.parent = w.group('world');
+  return m;
+}
+
+/** A soft round white glow for the Arc Tether's yellow-white sparks (the floater dust's
+ * image, without its cyan tint: the particle colour range does the tinting). */
+function sparkGlow(): DImage {
+  const n = 32;
+  const im = new DImage(n, n, 32);
+  im.useAlpha = true;
+  const c = (n - 1) / 2;
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const d = Math.min(1, Math.hypot(x - c, y - c) / c);
+      const i = (y * n + x) * 4;
+      im.data[i] = 255;
+      im.data[i + 1] = 255;
+      im.data[i + 2] = 245;
+      im.data[i + 3] = Math.round(255 * (1 - d) * (1 - d));
+    }
+  }
+  im.touch();
+  return im;
+}
+
+/** One reusable 6x6x100 box for the Arc Tether's lightning segments. */
+function boltModel(name: string, sh: Shader): Model {
+  const w = world();
+  let res = w.modelResource('resarctetherbolt');
+  if (!res) {
+    res = w.newModelResource('resarctetherbolt', sym('box'));
+    res.width = 6;
+    res.height = 6;
+    res.length = 100;
+  }
+  const m = w.newModel(name, res);
+  m.shaderList[1] = sh;
+  m.parent = w.group('world');
+  return m;
+}
+
+/** Stable per-frame flicker in [-1, 1]; the bolt changes shape ~18 times a second. */
+function boltNoise(step: number, i: number, k: number): number {
+  const s = Math.sin(step * 57.31 + i * 13.77 + k * 7.13) * 43758.5453;
+  return (s - Math.floor(s)) * 2 - 1;
+}
+
+/** Places a box segment between two world points with its local z running a -> b. */
+function placeBolt(m: Model, a: LVector, b: LVector, thick: number) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const dz = b.z - a.z;
+  const len = Math.max(1, Math.hypot(dx, dy, dz));
+  m.worldPosition = vector((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
+  m.transform.rotation = vector(
+    -Math.asin(Math.max(-1, Math.min(1, dy / len))) / DEG,
+    Math.atan2(dx, dz) / DEG,
+    0,
+  );
+  m.transform.scale = vector(thick, thick, (len * 1.16) / 100);
+}
+
+/** Writes the player's own counter; the opponent's is not shown. */
+function showAmmo(robotNumber: number, weaponNumber: number, left: number) {
+  if (robotNumber !== 1) return;
+  try {
+    member('weapon' + weaponNumber + ' num').text = lingoString(left);
+  } catch {
+    /* the counter is cosmetic */
+  }
+}
+
+/** 1. Arc Tether: a tower harpoon that drains the target's battery for 4 s. */
+export class VapenV40 {
+  robotNumber: number;
+  robotSp: number;
+  weaponNumber: number;
+  sp: number;
+  amLeft = 3;
+  state: LSymbol = sym('idle');
+  bolts: Model[] = [];
+  field?: Model;
+  sparks: Model[] = [];
+  sparkRes: ModelResource[] = [];
+  victim = 20;
+  pEnd = 0;
+  pStart = 0;
+  pZap = 0;
+  drained = 0;
+  restored = 0;
+
+  constructor(sp0: number, rn: number, rsp: number, n: number) {
+    this.sp = sp0;
+    this.robotNumber = rn;
+    this.robotSp = rsp;
+    this.weaponNumber = n;
+    showAmmo(rn, n, this.amLeft);
+  }
+
+  target(): number | undefined {
+    const p = posOf(this.robotSp);
+    if (!p) return undefined;
+    const [fx, fy] = heading(this.robotSp);
+    let best: number | undefined;
+    let bestD = 1800;
+    for (const s of robotList(this.robotSp)) {
+      const q = posOf(s)!;
+      const dx = q.x - p.x;
+      const dz = q.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d < bestD && (dx * fx + dz * fy) / Math.max(1, d) > -0.35) {
+        best = s;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  /** The harpoon emitter at the tip of the tower proxy, or the chassis as a fallback. */
+  tip(s: number, fallback: LVector): LVector {
+    const proxy = world().model('proxyarclancetip' + robotSuffix(s));
+    return proxy ? proxy.worldPosition : fallback;
+  }
+
+  clearBolt() {
+    for (const m of this.bolts) if (world().model(m.name)) world().deleteModel(m.name);
+    this.bolts = [];
+    if (this.field && world().model(this.field.name)) world().deleteModel(this.field.name);
+    this.field = undefined;
+    for (const m of this.sparks) if (world().model(m.name)) world().deleteModel(m.name);
+    this.sparks = [];
+    for (const r of this.sparkRes) world().deleteModelResource(r.name);
+    this.sparkRes = [];
+  }
+
+  ensureBolt() {
+    if (this.bolts.length) return;
+    const arc = glowShader('arctether' + this.sp, [255, 205, 80], 86);
+    const core = glowShader('arctethercore' + this.sp, [255, 255, 245], 98);
+    if (!arc || !core) return;
+    // Ten jagged gold-white segments with a white-hot core through each, then twenty-four
+    // short crackle segments that crawl over the victim so the hit reads as a shock.
+    for (let i = 0; i < 10; i++) this.bolts.push(boltModel('arctetherbolt' + this.sp + '_' + i, arc));
+    for (let i = 0; i < 10; i++) this.bolts.push(boltModel('arctethercorebolt' + this.sp + '_' + i, core));
+    for (let i = 0; i < 24; i++) this.bolts.push(boltModel('arctethercrackle' + this.sp + '_' + i, i % 4 === 0 ? core : arc));
+    const glow = glowShader('arctetherfield' + this.sp, [255, 185, 55], 20);
+    if (glow) {
+      glow.transparent = true;
+      this.field = sphereModel('arctetherfield' + this.sp, 1, glow);
+    }
+    // Nine soft particle emitters ride the arc and the victim: the floater pods' dust
+    // look, tinted white-hot to amber, so the sparks read as electricity, not blood.
+    const texName = 'arctetherglow' + this.sp;
+    let tex = world().texture(texName);
+    if (!tex) tex = world().newTexture(texName, sym('fromImageObject'), sparkGlow());
+    if (tex) {
+      for (let i = 0; i < 9; i++) {
+        const resName = 'resarctetherspark' + this.sp + '_' + i;
+        let res = world().modelResource(resName);
+        if (!res) res = world().newModelResource(resName, sym('particle'));
+        res.texture = tex;
+        res.lifeTime = 620;
+        res.colorRange.start = rgb(255, 255, 240);
+        res.colorRange.end = rgb(255, 176, 32);
+        res.tweenMode = sym('age');
+        res.sizeRange.start = 18;
+        res.sizeRange.end = 2.5;
+        res.blendRange.start = 100;
+        res.blendRange.end = 0;
+        res.emitter.mode = sym('stream');
+        res.emitter.loop = true;
+        res.emitter.direction = vector(0, 1, 0);
+        res.emitter.angle = 180;
+        res.emitter.region = new LList([vector(0, 0, 0)]);
+        res.emitter.distribution = sym('gaussian');
+        res.emitter.path = new LList([]);
+        res.emitter.pathStrength = 0;
+        res.emitter.minSpeed = 25;
+        res.emitter.maxSpeed = 120;
+        res.emitter.numParticles = 14;
+        res.drag = 4;
+        res.gravity = vector(0, -30, 0);
+        const m = world().newModel('arctetherspark' + this.sp + '_' + i, res);
+        m.parent = world().group('world');
+        this.sparks.push(m);
+        this.sparkRes.push(res);
+      }
+    }
+  }
+
+  renderBolt() {
+    const p = posOf(this.robotSp);
+    const q = posOf(this.victim);
+    if (!p || !q) return;
+    const from = this.tip(this.robotSp, vector(p.x, p.y + 210, p.z));
+    const to = vector(q.x, q.y + 95, q.z);
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const dz = to.z - from.z;
+    const len = Math.max(1, Math.hypot(dx, dy, dz));
+    const ax = dx / len;
+    const ay = dy / len;
+    const az = dz / len;
+    // Two perpendiculars so the zigzag spreads sideways instead of shortening the span.
+    const flat = Math.hypot(ax, az) || 1;
+    const px = -az / flat;
+    const pz = ax / flat;
+    const sx = (ay * pz) / 1;
+    const sy = -(az * az + ax * ax) / flat;
+    const sz = (-ay * px) / 1;
+    const step = Math.floor(now() / 55);
+    const amp = Math.min(135, len * 0.14);
+    const N = 10;
+    const pts: LVector[] = [];
+    for (let i = 0; i <= N; i++) {
+      const t = i / N;
+      const env = Math.sin(Math.PI * t);
+      const j1 = boltNoise(step, i, 1) * amp * env;
+      const j2 = boltNoise(step, i, 2) * amp * env;
+      pts.push(vector(
+        from.x + dx * t + px * j1 + sx * j2,
+        from.y + dy * t + sy * j2,
+        from.z + dz * t + pz * j1 + sz * j2,
+      ));
+    }
+    for (let i = 0; i < N; i++) {
+      placeBolt(this.bolts[i], pts[i], pts[i + 1], 1.0 + Math.abs(boltNoise(step, i, 3)) * 0.7);
+      placeBolt(this.bolts[10 + i], pts[i], pts[i + 1], 0.36);
+    }
+    // Crackle arcs on the victim's torso; shorter, restless, all around the body.
+    for (let c = 0; c < 6; c++) {
+      const a0 = boltNoise(step, c, 11) * Math.PI;
+      const a1 = a0 + Math.PI * (0.55 + Math.abs(boltNoise(step, c, 12)) * 0.6);
+      const ra = 95 + Math.abs(boltNoise(step, c, 13)) * 70;
+      const rb = 95 + Math.abs(boltNoise(step, c, 14)) * 70;
+      const a = vector(to.x + Math.cos(a0) * ra, to.y + boltNoise(step, c, 15) * 65, to.z + Math.sin(a0) * ra);
+      const b = vector(to.x + Math.cos(a1) * rb, to.y + boltNoise(step, c, 16) * 65, to.z + Math.sin(a1) * rb);
+      const base = 20 + c * 4;
+      let prev = a;
+      for (let i = 1; i <= 4; i++) {
+        const t = i / 4;
+        const env = Math.sin(Math.PI * t);
+        const next = i === 4
+          ? b
+          : vector(
+              a.x + (b.x - a.x) * t + boltNoise(step, c, 17 + i) * 22 * env,
+              a.y + (b.y - a.y) * t + boltNoise(step, c, 21 + i) * 22 * env,
+              a.z + (b.z - a.z) * t + boltNoise(step, c, 25 + i) * 22 * env,
+            );
+        placeBolt(this.bolts[base + i - 1], prev, next, 1.3);
+        prev = next;
+      }
+    }
+    if (this.field) {
+      this.field.worldPosition = vector(to.x, to.y, to.z);
+      const s = 140 + Math.sin(now() * 0.018) * 16 + boltNoise(step, 0, 31) * 7;
+      this.field.transform.scale = vector(s, s, s);
+    }
+    // Yellow-white sparks stream from six points along the zigzag and three around the
+    // victim. The emitter region is a world point because these models sit at the origin.
+    for (let i = 0; i < this.sparkRes.length; i++) {
+      let at: LVector;
+      if (i < 6) {
+        const f = ((i + 0.3) / 6) * N;
+        const seg = Math.min(N - 1, Math.floor(f));
+        const t = f - seg;
+        const a = pts[seg];
+        const b = pts[seg + 1];
+        at = vector(
+          a.x + (b.x - a.x) * t,
+          a.y + (b.y - a.y) * t + 8,
+          a.z + (b.z - a.z) * t,
+        );
+      } else {
+        const c = i - 6;
+        const ang = c * ((Math.PI * 2) / 3) + now() * 0.0013;
+        const r = 85 + Math.abs(boltNoise(step, c, 53)) * 55;
+        at = vector(
+          to.x + Math.cos(ang) * r,
+          to.y + boltNoise(step, c, 54) * 50,
+          to.z + Math.sin(ang) * r,
+        );
+      }
+      this.sparkRes[i].emitter.region = new LList([at]);
+    }
+    if (now() >= this.pZap) {
+      this.pZap = now() + 520;
+      playsound('laserhit', 70);
+    }
+  }
+
+  fire(buttondown: LValue) {
+    if (!buttondown || this.state !== sym('idle')) return;
+    if (this.amLeft <= 0) {
+      playsound('noammo', 255);
+      return;
+    }
+    const t = this.target();
+    if (t === undefined) {
+      playsound('noammo', 255);
+      return;
+    }
+    this.victim = t;
+    this.amLeft -= 1;
+    showAmmo(this.robotNumber, this.weaponNumber, this.amLeft);
+    this.state = sym('tether');
+    this.pEnd = now() + 4000;
+    this.pStart = now();
+    this.drained = 0;
+    this.restored = 0;
+    this.ensureBolt();
+    this.pZap = 0;
+    playsound('emp_sound', 255);
+  }
+
+  prepareFrame() {
+    if (this.state !== sym('tether')) return;
+    const p = posOf(this.robotSp);
+    const q = posOf(this.victim);
+    const far = !p || !q || p.distanceTo(q) > 2200 || dead(this.victim) || now() > this.pEnd;
+    if (far) {
+      this.clearBolt();
+      this.state = sym('idle');
+      return;
+    }
+    this.ensureBolt();
+    this.renderBolt();
+    // A full four-second tether moves at most 500 energy out and 250 back: three
+    // charges can take 1500, not a whole pair of nuclear batteries.
+    const elapsed = Math.min(4000, now() - this.pStart) / 4000;
+    const drain = elapsed * 500;
+    const restore = elapsed * 250;
+    if (drain > this.drained) {
+      sendSprite(this.victim, 'drainBattery', drain - this.drained);
+      this.drained = drain;
+    }
+    if (restore > this.restored) {
+      sendSprite(this.robotSp, 'rechargeBattery', restore - this.restored);
+      this.restored = restore;
+    }
+  }
+}
+
+/** 2. Ghost Protocol: a rear projector that clones the robot as a flickering decoy. */
+export class VapenV41 {
+  robotNumber: number;
+  robotSp: number;
+  robot2Sp: number;
+  weaponNumber: number;
+  sp: number;
+  decoy?: Group3D;
+  home?: LVector;
+  baseRot?: LVector;
+  models: Model[] = [];
+  shards: { m: Model; v: LVector; pEnd: number }[] = [];
+  pStart = 0;
+  pEnd = 0;
+  pNext = 0;
+  pGlitch = 0;
+  pLast = 0;
+  deploys = 0;
+  shardSeq = 0;
+
+  constructor(sp0: number, rn: number, rsp: number, n: number) {
+    this.sp = sp0;
+    this.robotNumber = rn;
+    this.robotSp = rsp;
+    this.robot2Sp = rsp === 10 ? 20 : 10;
+    this.weaponNumber = n;
+  }
+
+  fire(buttondown: LValue) {
+    if (!buttondown || now() < this.pNext || this.decoy) return;
+    const p = posOf(this.robotSp);
+    const rg = sp(this.robotSp, 'pRobot') as Group3D | undefined;
+    if (!p || !rg) return;
+    this.pNext = now() + 10000;
+    const sh = holoShader('ghostholo' + this.sp);
+    // A real copy of the robot, not an abstract block: clone its whole part tree, then
+    // put it in the world at the deploy point and give every mesh the holo material.
+    const decoy = rg.clone('ghostdecoy' + this.sp + '_' + ++this.deploys) as Group3D;
+    decoy.addToWorld();
+    this.models = [];
+    for (const n of decoy.descendants()) {
+      if (n instanceof Model) {
+        // The robot carries an invisible "dummy" box above the chassis. Cloning the
+        // whole tree brings it along; forcing every model visible made that helper a
+        // big rectangle floating over the decoy. Keep invisible helpers invisible.
+        if (n.name.startsWith('dummy') || lingoEquals(n.visibility, sym('none'))) {
+          n.visibility = sym('none');
+          continue;
+        }
+        n.shaderList = sh;
+        n.visibility = sym('front');
+        this.models.push(n);
+      }
+    }
+    this.decoy = decoy;
+    this.home = vector(p.x, p.y, p.z);
+    decoy.worldPosition = this.home;
+    const r = decoy.transform.rotation;
+    this.baseRot = vector(r.x, r.y, r.z);
+    this.pStart = now();
+    this.pEnd = now() + 8000;
+    this.pGlitch = now();
+    this.pLast = now();
+    playsound('emp_sound', 255);
+  }
+
+  private clearDecoy() {
+    const d = this.decoy;
+    if (d) {
+      const w = world();
+      for (const n of [...d.descendants()].reverse()) {
+        if (n instanceof Model) w.deleteModel(n);
+        else if (n instanceof Group3D) w.deleteGroup(n);
+      }
+      if (w.group(d.name)) w.deleteGroup(d);
+    }
+    this.decoy = undefined;
+    this.home = undefined;
+    this.baseRot = undefined;
+    this.models = [];
+  }
+
+  private shatter(at: LVector) {
+    const sh = glowShader('ghostshard' + this.sp, [90, 235, 255], 72);
+    if (!sh) return;
+    this.shardSeq += 1;
+    for (let i = 0; i < 11; i++) {
+      const size = 5 + Math.random() * 10;
+      const m = boxModel('ghostshard' + this.sp + '_' + this.shardSeq + '_' + i, [size, size * 0.35, size], sh);
+      m.worldPosition = vector(at.x + (Math.random() - 0.5) * 70, at.y + 20 + Math.random() * 110, at.z + (Math.random() - 0.5) * 70);
+      m.transform.rotation = vector(Math.random() * 180, Math.random() * 180, Math.random() * 180);
+      this.shards.push({
+        m,
+        v: vector((Math.random() - 0.5) * 240, 80 + Math.random() * 180, (Math.random() - 0.5) * 240),
+        pEnd: now() + 500 + Math.random() * 450,
+      });
+    }
+  }
+
+  prepareFrame() {
+    const dt = Math.min(0.1, Math.max(0.001, (now() - this.pLast) / 1000));
+    this.pLast = now();
+    // Shattered-glass burst: cyan shards fly out and fall under gravity.
+    for (const s of this.shards) {
+      const q = s.m.worldPosition;
+      s.m.worldPosition = vector(q.x + s.v.x * dt, q.y + s.v.y * dt, q.z + s.v.z * dt);
+      s.v = vector(s.v.x, s.v.y - 520 * dt, s.v.z);
+      s.m.transform.preRotate(160 * dt, 90 * dt, 0);
+    }
+    this.shards = this.shards.filter((s) => {
+      if (now() < s.pEnd) return true;
+      if (world().model(s.m.name)) world().deleteModel(s.m);
+      return false;
+    });
+
+    const d = this.decoy;
+    if (!d || !this.home || !this.baseRot) return;
+    const t = (now() - this.pStart) / 1000;
+    // A small evasive strafe, not a static block: the copy slides and bobs.
+    d.worldPosition = vector(
+      this.home.x + Math.sin(t * 2.1) * 82 + Math.sin(t * 5.7) * 16,
+      this.home.y + Math.sin(t * 6.3) * 3,
+      this.home.z + Math.cos(t * 1.7) * 52,
+    );
+    d.transform.rotation = vector(this.baseRot.x, this.baseRot.y + Math.sin(t * 1.3) * 12, this.baseRot.z);
+    const sh = world().shader('ghostholo' + this.sp);
+    if (sh) sh.blend = 30 + 28 * Math.abs(Math.sin(t * 12)) + (Math.random() < 0.12 ? 22 : 0);
+    if (now() >= this.pGlitch) {
+      this.pGlitch = now() + 90 + Math.random() * 150;
+      for (const m of this.models) m.visibility = Math.random() < 0.07 ? sym('none') : sym('front');
+    }
+    const near = robotList(this.robotSp).some((s) => {
+      const q = posOf(s);
+      return !!q && q.distanceTo(d.worldPosition) < 170;
+    });
+    if (near || now() > this.pEnd) {
+      const at = d.worldPosition;
+      sendSprite(0, 'createSparkle', at);
+      sendSprite(0, 'createSparkle', at);
+      this.shatter(at);
+      this.clearDecoy();
+    }
+  }
+}
+
+/** 3. Ion Lance: a hitscan piercer that hits a second robot for half damage. */
+export class VapenV42 {
+  robotNumber: number;
+  robotSp: number;
+  robot2Sp: number;
+  weaponNumber: number;
+  sp: number;
+  amLeft = 20;
+  pNext = 0;
+  beamParts: Model[] = [];
+  pBeamEnd = 0;
+
+  constructor(sp0: number, rn: number, rsp: number, n: number) {
+    this.sp = sp0;
+    this.robotNumber = rn;
+    this.robotSp = rsp;
+    this.robot2Sp = rsp === 10 ? 20 : 10;
+    this.weaponNumber = n;
+    showAmmo(rn, n, this.amLeft);
+  }
+
+  fire(buttondown: LValue) {
+    if (!buttondown || now() < this.pNext) return;
+    if (this.amLeft <= 0) {
+      playsound('noammo', 255);
+      return;
+    }
+    this.amLeft -= 1;
+    showAmmo(this.robotNumber, this.weaponNumber, this.amLeft);
+    this.pNext = now() + 1500;
+    const p = posOf(this.robotSp);
+    if (!p) return;
+    const [hx, hy] = heading(this.robotSp);
+    const back = firesBackward(this.robotSp, this.weaponNumber);
+    const fx = back ? -hx : hx;
+    const fy = back ? -hy : hy;
+    const hits: { s: number; t: number }[] = [];
+    for (const s of robotList(this.robotSp)) {
+      const q = posOf(s)!;
+      const rx = q.x - p.x;
+      const rz = q.z - p.z;
+      const t = rx * fx + rz * fy;
+      const perp = Math.abs(rx * fy - rz * fx);
+      if (t > 0 && t < 2500 && perp < 140) hits.push({ s, t });
+    }
+    hits.sort((a, b) => a.t - b.t);
+    hits.slice(0, 2).forEach((h, i) => {
+      sendSprite(h.s, 'damage', i === 0 ? 12 : 6, sym('splitter'));
+      sendSprite(0, 'createSparkle', posOf(h.s) ?? p);
+    });
+    const len = hits.length ? Math.min(2500, hits[hits.length - 1].t + 150) : 2500;
+    // The lance's muzzle, not the chassis centre: the proxy's tip is the model that
+    // actually points down the barrel (the rear mount's proxy is turned 180 degrees).
+    const tip = world().model('proxyionlancetip' + robotSuffix(this.robotSp)) as Model | undefined;
+    const muzzle = tip
+      ? vector(tip.worldPosition.x + fx * 6, tip.worldPosition.y, tip.worldPosition.z + fy * 6)
+      : vector(p.x + fx * 250, p.y + 82, p.z + fy * 250);
+    const start = Math.max(0, (muzzle.x - p.x) * fx + (muzzle.z - p.z) * fy);
+    const beamLen = Math.max(40, len - start);
+    // A white ion core inside a wider translucent cyan sheath, with a muzzle bloom.
+    // The beam follows the chassis for its short life, so a turn keeps it on the lance.
+    const core = glowShader('ionlancecore' + this.sp, [225, 255, 255], 95);
+    const sheath = glowShader('ionlancesheath' + this.sp, [70, 225, 255], 34);
+    const yaw = Math.atan2(fx, fy) / DEG;
+    const mid = vector(muzzle.x + (fx * beamLen) / 2, muzzle.y, muzzle.z + (fy * beamLen) / 2);
+    const chassis = sp(this.robotSp, 'pRobot') as Group3D | undefined;
+    const follow = chassis?.parent;
+    if (core) {
+      const m = boxModel('ionlancecorebeam' + this.sp, [3, 3, beamLen], core);
+      m.worldPosition = mid;
+      m.transform.rotation = vector(0, yaw, 0);
+      if (follow) follow.addChild(m);
+      this.beamParts.push(m);
+    }
+    if (sheath) {
+      const m = boxModel('ionlancesheathbeam' + this.sp, [16, 16, beamLen], sheath);
+      m.worldPosition = mid;
+      m.transform.rotation = vector(0, yaw, 0);
+      if (follow) follow.addChild(m);
+      this.beamParts.push(m);
+      const flash = sphereModel('ionlancemuzzle' + this.sp, 15, sheath);
+      flash.worldPosition = muzzle;
+      if (follow) follow.addChild(flash);
+      this.beamParts.push(flash);
+      const last = hits.length ? posOf(hits[hits.length - 1].s) : undefined;
+      if (last) {
+        const impact = sphereModel('ionlanceimpact' + this.sp, 12, core ?? sheath);
+        impact.worldPosition = last;
+        this.beamParts.push(impact);
+      }
+    }
+    this.pBeamEnd = now() + 160;
+    playsound('laserhit', 255);
+  }
+
+  prepareFrame() {
+    if (this.beamParts.length > 0 && now() > this.pBeamEnd) {
+      for (const m of this.beamParts) if (world().model(m.name)) world().deleteModel(m);
+      this.beamParts = [];
+    }
+  }
+}
+
+/** 4. Fracture Ward: a one-shot shard burst when hit from behind or the side. */
+export class VapenV43 {
+  robotNumber: number;
+  robotSp: number;
+  robot2Sp: number;
+  weaponNumber: number;
+  sp: number;
+  amLeft = 1;
+  lastPansar?: number;
+
+  constructor(sp0: number, rn: number, rsp: number, n: number) {
+    this.sp = sp0;
+    this.robotNumber = rn;
+    this.robotSp = rsp;
+    this.robot2Sp = rsp === 10 ? 20 : 10;
+    this.weaponNumber = n;
+  }
+
+  fire(_buttondown: LValue) {
+    /* passive */
+  }
+
+  prepareFrame() {
+    const p = pansarOf(this.robotSp);
+    const last = this.lastPansar;
+    this.lastPansar = p;
+    if (last === undefined || p >= last || this.amLeft <= 0) return;
+    const me = posOf(this.robotSp);
+    if (!me) return;
+    const [fx, fy] = heading(this.robotSp);
+    const enemy = robotList(this.robotSp).find((s) => {
+      const q = posOf(s);
+      if (!q) return false;
+      const d = Math.hypot(q.x - me.x, q.z - me.z);
+      if (d > 420) return false;
+      const dot = ((q.x - me.x) * fx + (q.z - me.z) * fy) / Math.max(1, d);
+      return dot < 0.3;
+    });
+    if (enemy === undefined) return;
+    this.amLeft = 0;
+    sendSprite(enemy, 'damage', 12, sym('splitter'));
+    sendSprite(enemy, 'hopp', 'fracture', 35);
+    sendSprite(0, 'createSparkle', me);
+    sendSprite(0, 'createSparkle', me);
+    playsound('hit_33', 255);
+  }
+}
+
+/**
+ * 5. Nano-Regen Cloud: a stationary nanobot rain that heals armour inside its radius
+ * for 10 s. The cloud is many small particles that fall from above the robot to the
+ * floor and loop, not one big blob. Healing checks the flat distance, so standing
+ * under the cloud is in range even though the particles start high above.
+ */
+export class VapenV44 {
+  robotNumber: number;
+  robotSp: number;
+  robot2Sp: number;
+  weaponNumber: number;
+  sp: number;
+  amLeft = 5;
+  parts: Model[] = [];
+  fall: { x: number; z: number; y: number; v: number; ph: number; size: number }[] = [];
+  center?: LVector;
+  pEnd = 0;
+  pHeal = 0;
+  pStart = 0;
+  pLast = 0;
+
+  constructor(sp0: number, rn: number, rsp: number, n: number) {
+    this.sp = sp0;
+    this.robotNumber = rn;
+    this.robotSp = rsp;
+    this.robot2Sp = rsp === 10 ? 20 : 10;
+    this.weaponNumber = n;
+    showAmmo(rn, n, this.amLeft);
+  }
+
+  fire(buttondown: LValue) {
+    if (!buttondown || this.center || this.amLeft <= 0) return;
+    const p = posOf(this.robotSp);
+    if (!p) return;
+    this.amLeft -= 1;
+    showAmmo(this.robotNumber, this.weaponNumber, this.amLeft);
+    const sh = glowShader('nanocloud' + this.sp, [80, 255, 160], 70);
+    if (!sh) return;
+    this.center = vector(p.x, 0, p.z);
+    this.parts = [];
+    this.fall = [];
+    const count = 18;
+    for (let i = 0; i < count; i++) {
+      const size = i % 3 === 0 ? 9 : i % 3 === 1 ? 6 : 4;
+      const m = boxModel('nanopart' + this.sp + '_' + i, [size, size, size], sh);
+      const a = (i / count) * Math.PI * 2;
+      const r = 35 + (i % 4) * 28;
+      this.parts.push(m);
+      this.fall.push({
+        x: Math.cos(a) * r,
+        z: Math.sin(a) * r,
+        y: 40 + ((i * 47) % 210),
+        v: 95 + (i % 5) * 28,
+        ph: i * 1.7,
+        size,
+      });
+    }
+    this.pStart = now();
+    this.pEnd = now() + 10000;
+    this.pHeal = now();
+    this.pLast = now();
+    playsound('emp_sound', 255);
+  }
+
+  private clear() {
+    for (const m of this.parts) if (world().model(m.name)) world().deleteModel(m.name);
+    this.parts = [];
+    this.fall = [];
+    this.center = undefined;
+  }
+
+  prepareFrame() {
+    const c = this.center;
+    if (!c) return;
+    if (now() > this.pEnd) {
+      this.clear();
+      return;
+    }
+    const t = (now() - this.pStart) / 1000;
+    // Seconds since the last frame, kept short so a hitch cannot drop every particle.
+    const dt = Math.min(0.1, Math.max(0.001, (now() - this.pLast) / 1000));
+    this.pLast = now();
+    for (let i = 0; i < this.parts.length; i++) {
+      const d = this.fall[i];
+      d.y -= d.v * dt;
+      if (d.y < 8) {
+        // Back to the top of the cloud, at a new spot in the column.
+        d.y = 210 + Math.random() * 45;
+        const a = Math.random() * Math.PI * 2;
+        const r = 30 + Math.random() * 95;
+        d.x = Math.cos(a) * r;
+        d.z = Math.sin(a) * r;
+      }
+      const sway = 7 + d.size;
+      this.parts[i].worldPosition = vector(
+        c.x + d.x + Math.sin(t * 2.2 + d.ph) * sway,
+        d.y,
+        c.z + d.z + Math.cos(t * 1.9 + d.ph) * sway,
+      );
+    }
+    if (now() >= this.pHeal) {
+      this.pHeal = now() + 2000;
+      for (const s of ROBOTS) {
+        const q = posOf(s);
+        // Flat distance: the cloud hangs above the robot, so its height must not count.
+        if (q && !dead(s) && Math.hypot(q.x - c.x, q.z - c.z) < 300) {
+          sendSprite(s, 'repair', 10);
+          sendSprite(0, 'createSparkle', q);
+        }
+      }
+    }
+  }
+}
+
+/** 6. Phase Step: a 0.3 s invulnerable blink two robot lengths forward. */
+export class VapenV45 {
+  robotNumber: number;
+  robotSp: number;
+  robot2Sp: number;
+  weaponNumber: number;
+  sp: number;
+  amLeft = 1;
+
+  constructor(sp0: number, rn: number, rsp: number, n: number) {
+    this.sp = sp0;
+    this.robotNumber = rn;
+    this.robotSp = rsp;
+    this.robot2Sp = rsp === 10 ? 20 : 10;
+    this.weaponNumber = n;
+  }
+
+  fire(buttondown: LValue) {
+    if (!buttondown || this.amLeft <= 0) return;
+    this.amLeft -= 1;
+    const p = posOf(this.robotSp);
+    if (p) {
+      sendSprite(0, 'createSparkle', p);
+      sendSprite(0, 'createSparkle', p);
+    }
+    sendSprite(this.robotSp, 'phaseStep', 300);
+    playsound('emp_sound', 255);
+  }
+
+  prepareFrame() {
+    /* one instantaneous blink */
+  }
+}
+
+/** 7. Sticky EMP Slug: a slow adhesive round that stuns on contact or as a trap. */
+export class VapenV46 {
+  robotNumber: number;
+  robotSp: number;
+  robot2Sp: number;
+  weaponNumber: number;
+  sp: number;
+  amLeft = 3;
+  state: LSymbol = sym('idle');
+  slug?: Model;
+  dirX = 0;
+  dirZ = 0;
+  travelled = 0;
+  pDet = 0;
+  pRelease = 0;
+  targetSp?: number;
+
+  constructor(sp0: number, rn: number, rsp: number, n: number) {
+    this.sp = sp0;
+    this.robotNumber = rn;
+    this.robotSp = rsp;
+    this.robot2Sp = rsp === 10 ? 20 : 10;
+    this.weaponNumber = n;
+    showAmmo(rn, n, this.amLeft);
+  }
+
+  fire(buttondown: LValue) {
+    if (!buttondown || this.state !== sym('idle') || this.amLeft <= 0) return;
+    const p = posOf(this.robotSp);
+    if (!p) return;
+    this.amLeft -= 1;
+    showAmmo(this.robotNumber, this.weaponNumber, this.amLeft);
+    const [hx, hy] = heading(this.robotSp);
+    const back = firesBackward(this.robotSp, this.weaponNumber);
+    const fx = back ? -hx : hx;
+    const fy = back ? -hy : hy;
+    this.dirX = fx;
+    this.dirZ = fy;
+    this.travelled = 0;
+    const sh = glowShader('empslug' + this.sp, [230, 190, 40], 100);
+    if (!sh) return;
+    this.slug = boxModel('empslug' + this.sp, [16, 16, 26], sh);
+    this.slug.worldPosition = vector(p.x + fx * 130, 40, p.z + fy * 130);
+    this.slug.transform.rotation = vector(0, Math.atan2(fx, fy) / DEG, 0);
+    this.state = sym('fly');
+    playsound('placenail', 255);
+  }
+
+  private burst(at: LVector) {
+    const m = this.slug;
+    sendSprite(0, 'createSparkle', at);
+    sendSprite(0, 'createSparkle', at);
+    playsound('emp_sound', 255);
+    if (m && world().model(m.name)) world().deleteModel(m.name);
+    this.slug = undefined;
+  }
+
+  prepareFrame() {
+    const m = this.slug;
+    if (!m) return;
+    const p = m.worldPosition;
+    if (this.state === sym('fly')) {
+      const step = 16;
+      m.worldPosition = vector(p.x + this.dirX * step, 40, p.z + this.dirZ * step);
+      this.travelled += step;
+      const hit = robotList(this.robotSp).find((s) => {
+        const q = posOf(s);
+        return !!q && q.distanceTo(m.worldPosition) < 130;
+      });
+      if (hit !== undefined) {
+        this.targetSp = hit;
+        this.state = sym('stuck');
+        this.pDet = now() + 1500;
+      } else if (this.travelled > 2400) {
+        this.state = sym('trap');
+        this.pDet = now() + 60000;
+      }
+    } else if (this.state === sym('trap')) {
+      const near = robotList(this.robotSp).find((s) => {
+        const q = posOf(s);
+        return !!q && q.distanceTo(m.worldPosition) < 210;
+      });
+      if (near !== undefined) {
+        const t = near;
+        this.targetSp = t;
+        this.state = sym('armed');
+        this.pRelease = now() + 3000 + Math.random() * 2000;
+        this.burst(m.worldPosition);
+        sendSprite(t, 'emp', sym('dis'));
+      }
+    } else if (this.state === sym('stuck')) {
+      if (now() >= this.pDet) {
+        const t = this.targetSp!;
+        const q = posOf(t);
+        this.state = sym('armed');
+        this.pRelease = now() + 3000 + Math.random() * 2000;
+        this.burst(q ?? p);
+        sendSprite(t, 'emp', sym('dis'));
+      }
+    } else if (this.state === sym('armed')) {
+      if (now() >= this.pRelease) {
+        if (this.targetSp !== undefined) sendSprite(this.targetSp, 'noemp');
+        this.targetSp = undefined;
+        this.state = sym('idle');
+      }
+    }
+  }
+}
+

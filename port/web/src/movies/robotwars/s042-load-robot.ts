@@ -120,8 +120,11 @@ export class LoadRobot extends Behavior {
         const txtdata = netTextResult(this.pnetId);
         if (eq(err, 'OK')) {
           setItemDelimiter(TAB);
-          text2image(member('map1A').image, item(txtdata, 1));
-          if (itemCount(txtdata) > 1) text2image(member('map1B').image, item(txtdata, 2));
+          // A missing or broken map bitmap must not stop the login on this frame.
+          const mapA = member('map1A').image;
+          if (mapA) text2image(mapA, item(txtdata, 1));
+          const mapB = member('map1B').image;
+          if (mapB && itemCount(txtdata) > 1) text2image(mapB, item(txtdata, 2));
           this.state = sym('done');
           this.wait = 60;
         } else {

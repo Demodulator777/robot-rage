@@ -9,6 +9,7 @@ import { InventoryBehavior } from '../robotwars/s041-inventory';
 import { RobotWarsReceive, RobotWarsSend, setMessage } from '../robotwars/s019-net-lingo';
 import { cleanUpChannels, createSprite } from './create-sprite';
 import { HorizontalScrollBehavior } from './s192-horizontal-scroll';
+import { installVapendrop, removeVapendrop } from './s302-vapendrop';
 import { addBoughtWeapons } from './s303-sms-autocheck';
 import { inventory, userPL } from './util';
 
@@ -28,6 +29,7 @@ export class BuyFramescript extends Behavior {
     // Sprite 6's InitRobot (called from MouseGotoMenuitem) resets the world before showing a part.
     this.CleanUpSprites();
     this.UpdateAll();
+    installVapendrop();
   }
 
   CleanUpSprites() {
@@ -35,6 +37,7 @@ export class BuyFramescript extends Behavior {
   }
 
   endSprite() {
+    removeVapendrop();
     this.CleanUpSprites();
   }
 
@@ -59,6 +62,10 @@ export class BuyFramescript extends Behavior {
   }
 
   prepareFrame() {
+    // The Super Weapons layout parks channel 61 (normally the PREVIEW tab) at the
+    // bottom-left as an empty list row. The tab behavior still draws its green bitmap,
+    // which reads as a stray button there; keep the tab in its normal top-right place.
+    if (the.frame >= 145 && the.frame <= 159) sprite(61).loc = point(531, 191);
     const st = this.state;
     if (st === sym('send')) {
       const infoList = new LPropList();

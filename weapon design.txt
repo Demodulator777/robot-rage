@@ -1,0 +1,77 @@
+1. Arc Tether — Tower-mounted
+Charges: 3 per round.
+
+Mechanism: Fires a conductive cable with a magnetic grappling hook. On hit, establishes a high-voltage arc that drains the target's battery and transfers a portion to you. Tether breaks if distance exceeds limit or after ~4 seconds.
+
+Why Tower: Needs a stable elevated firing arc to sell the grapple line and avoid chassis clipping.
+
+Cyberpunk Visuals: Neon purple arcs, low-frequency buzz, sparks at contact.
+
+Tactical Role: Anti-kiting, battery-denial. Limited charges force timing.
+
+2. Ghost Protocol Projector — Back-mounted
+Mechanism: Deploys a stationary holographic decoy mimicking your robot, performing simple evasive maneuvers. No armor; disappears when hit. Bait for heat-seekers, guided missiles, spear guns, and player attention.
+
+Why Back: Deployable rear module; keeps front clean for primary weapon.
+
+Cyberpunk Visuals: Scanline glitches, static flicker, shattered-glass particle burst on destruction.
+
+Tactical Role: Survivability and information deception for light builds.
+
+3. Ion Lance — Front OR Back-mounted (player choice)
+Type: Long-range precision / Energy
+
+Mechanism: Charged beam weapon firing a piercing ion bolt in a straight line. Passes through the first target and damages a second behind it (reduced damage on the second). 12 damage per charge, but can't be fired rapidly, next charge in 1.5s
+
+Charges: 20
+
+Why Front or Back: Front reads as a "main gun" on the nose; back reads as a rear-firing lance for retreating shots or punishing chasers. Both are viable builds, so it's a player choice.
+
+Cyberpunk Visuals: Thin cyan-white beam with ionized air distortion; lance tip glows during charge-up.
+
+Tactical Role: Rewards lining up enemies in 4 way battle, otherwise just useful in 1 v 1
+
+4. Fracture Ward — Back-mounted
+Type: Reactive defense / Debris field
+
+Mechanism: Passive rear module. When you take melee damage from behind or the side, it shatters and releases a directional shard burst — piercing damage + knockback to the attacker. 1 charge per round, long cooldown if recharging.
+
+Why Back: Rear-guard defense protecting the blind spot
+
+Cyberpunk Visuals: Digital shard particle explosion, hex-grid flash on trigger.
+
+Tactical Role: One-time punish for melee flankers — anti-backstab insurance for snipers and support builds.
+
+5. Nano-Regen Cloud — Tower-mounted
+Charges: 5 per round.
+
+Mechanism: Deploys a stationary nanobot cloud at your location. Duration: 10 seconds per charge. Heals 10 armor every 2 seconds to allies inside (including you) — up to 50 armor per charge if you stay in range. Enemies inside have sensor range reduced (vision obscured).
+
+Range: Limited radius (roughly 1–2 robot lengths).
+
+Why Tower: It's a chassis-wide emitter array, same silhouette logic as Arc Tether and Phase Step. Also keeps it out of the contested back slot.
+
+Tactical Role: Area support and denial. Limited charges, limited range, fixed duration — a commitment, not a free heal.
+
+
+6. Phase Step — Tower-mounted
+Type: Mobility / Evasion
+
+Mechanism: Short-range blink dash (~2 robot lengths) in the direction you're facing, with brief invulnerability frames during the dash (~0.3s). 1 charge per round, long cooldown.
+
+Why Tower: Whole-chassis phase-emitter array; reads as a "spine" module, not a gun.
+
+Cyberpunk Visuals: Robot dissolves into glitchy scanline fragments at origin, reassembles at destination, brief afterimage.
+
+Tactical Role: Skill-based escape/reposition; timing-based dodge that rewards prediction without reflecting damage.
+
+7. Sticky EMP Slug — Front OR Back-mounted (player choice), limited charges
+Charges: 3 per round.
+
+Mechanism: Fires a slow, adhesive projectile. On hit, sticks to the enemy; on terrain, becomes a trap. Detonates after a short delay or when an enemy approaches, disabling weapons and hotkeys for 3–5 seconds (shorter than existing EMP, but with range/trap utility).
+
+Why Front or Back: Front for aggressive trap-laying and direct interruption; back for defensive denial (dropping slugs behind you as you retreat, or covering your blind spot). Player choice.
+
+Cyberpunk Visuals: Lumpy dark-yellow organic-mechanical slug with blinking red lights; electric spark burst on detonation.
+
+Tactical Role: Skill-based alternative to the existing EMP — interrupt burst combos or block key pathways, now with limited charges to prevent spam.
