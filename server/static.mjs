@@ -20,6 +20,7 @@ const MIME = {
   ".wasm": "application/wasm",
   ".dcr": "application/x-director",
   ".cct": "application/x-director",
+  ".glb": "model/gltf-binary",
   ".txt": "text/plain; charset=utf-8",
   ".png": "image/png",
   ".svg": "image/svg+xml",

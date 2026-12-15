@@ -9,7 +9,9 @@ import { toDColor } from '../../director/sprite';
 import { member3d, vector, type Group3D, type Model, type Node3D, type Shockwave3dMember } from '../../director/s3d';
 import { LColor, LList, LPropList, LVector, add, contains, div, listp, mul, rgb, sub, sym, symbol, voidp, type LValue } from '../../lingo';
 import { callMovie, eq, getaPropOf } from './util';
-import { BuildWeaponProxy, PROXY_PARTS } from './proxy-parts';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { BuildWeaponProxy, PROXY_PARTS, ensureProxyLights } from './proxy-parts';
 
 // global gUserData, gopponentdata, world, gRobot1, gRobot2, gPlayerNumber
 
@@ -143,133 +145,9 @@ export function InstallFloaters(dstMember: Shockwave3dMember, botGroup: Group3D,
     [-112, 30, 92],
     [112, 30, 92],
   ];
-  spots.forEach(([x, y, z], i) => {
-    const gName = 'floater' + (i + 1) + s;
-    if (dstMember.group(gName) !== undefined) return;
-    const g = dstMember.newGroup(gName);
-    g.transform.position = vector(x, y, z);
-    const box = (
-      name: string,
-      size: [number, number, number],
-      pos: [number, number, number],
-      rot: [number, number, number],
-      sh: typeof hull,
-    ) => {
-      const resName = 'floatersrc' + s + i + name;
-      let res = dstMember.modelResource(resName);
-      if (!res) res = dstMember.newModelResource(resName, sym('box'));
-      res.width = size[0];
-      res.height = size[1];
-      res.length = size[2];
-      const modelName = 'floater' + (i + 1) + name + s;
-      let m = dstMember.model(modelName);
-      if (!m) m = dstMember.newModel(modelName, res);
-      m.transform.position = vector(...pos);
-      m.transform.rotation = vector(...rot);
-      m.shaderList[1] = sh;
-      if (m.parent !== g) g.addChild(m, sym('preserveParent'));
-    };
-    // Faceted body: a metal shell over a dark skirt, with a raised plated top.
-    box('body', [42, 14, 58], [0, 0, 0], [0, 0, 0], hull);
-    box('skirt', [34, 8, 46], [0, -10, 0], [0, 0, 0], skirt);
-    box('plate', [28, 5, 40], [0, 9, 0], [0, 0, 0], trim);
-    // Thin light strips along the top and bottom edges, not slabs.
-    box('railTL', [2.5, 2.5, 54], [-20.5, 5.5, 0], [0, 0, 0], glow);
-    box('railTR', [2.5, 2.5, 54], [20.5, 5.5, 0], [0, 0, 0], glow);
-    box('railBL', [2.5, 2.5, 54], [-20.5, -5.5, 0], [0, 0, 0], glow);
-    box('railBR', [2.5, 2.5, 54], [20.5, -5.5, 0], [0, 0, 0], glow);
-    // A bright bar at the front and two swept fins at the back.
-    box('bar', [24, 2.5, 2.5], [0, 1, -29], [0, 0, 0], glow);
-    box('finL', [5, 9, 18], [-15, 2, 29], [0, 28, 0], trim);
-    box('finR', [5, 9, 18], [15, 2, 29], [0, -28, 0], trim);
-    // A tinted sensor dome and two small marker lights make it read as a hover pod,
-    // not a wheel-shaped block.
-    const domeResName = 'floatersrc' + s + i + 'dome';
-    let domeRes = dstMember.modelResource(domeResName);
-    if (!domeRes) domeRes = dstMember.newModelResource(domeResName, sym('sphere'));
-    domeRes.radius = 11;
-    const domeName = 'floater' + (i + 1) + 'dome' + s;
-    let dome = dstMember.model(domeName);
-    if (!dome) dome = dstMember.newModel(domeName, domeRes);
-    dome.transform.position = vector(0, 9, 3);
-    dome.shaderList[1] = glass;
-    if (dome.parent !== g) g.addChild(dome, sym('preserveParent'));
-    const dot = (name: string, pos: [number, number, number], sh: typeof glow) => {
-      const resName = 'floatersrc' + s + i + name;
-      let dr = dstMember.modelResource(resName);
-      if (!dr) dr = dstMember.newModelResource(resName, sym('sphere'));
-      dr.radius = 2.5;
-      const dn = 'floater' + (i + 1) + name + s;
-      let dm = dstMember.model(dn);
-      if (!dm) dm = dstMember.newModel(dn, dr);
-      dm.transform.position = vector(...pos);
-      dm.shaderList[1] = sh;
-      if (dm.parent !== g) g.addChild(dm, sym('preserveParent'));
-    };
-    dot('dotF', [0, 6, -30], glow);
-    dot('dotB', [0, 6, 30], glow);
-    // The hover ring and its hot core, below the body.
-    const ringResName = 'floatersrc' + s + i + 'ring';
-    let ringRes = dstMember.modelResource(ringResName);
-    if (!ringRes) ringRes = dstMember.newModelResource(ringResName, sym('cylinder'));
-    ringRes.topRadius = 21;
-    ringRes.bottomRadius = 24;
-    ringRes.height = 5;
-    const ringName = 'floater' + (i + 1) + 'ring' + s;
-    let ring = dstMember.model(ringName);
-    if (!ring) ring = dstMember.newModel(ringName, ringRes);
-    ring.transform.position = vector(0, -15, 0);
-    ring.shaderList[1] = glow;
-    if (ring.parent !== g) g.addChild(ring, sym('preserveParent'));
-    const ringRes2 = 'floatersrc' + s + i + 'ring2';
-    let ring2 = dstMember.modelResource(ringRes2);
-    if (!ring2) ring2 = dstMember.newModelResource(ringRes2, sym('cylinder'));
-    ring2.topRadius = 14;
-    ring2.bottomRadius = 16;
-    ring2.height = 3;
-    const ring2Name = 'floater' + (i + 1) + 'ring2' + s;
-    let ring2m = dstMember.model(ring2Name);
-    if (!ring2m) ring2m = dstMember.newModel(ring2Name, ring2);
-    ring2m.transform.position = vector(0, -10, 0);
-    ring2m.shaderList[1] = trim;
-    if (ring2m.parent !== g) g.addChild(ring2m, sym('preserveParent'));
-    const coreResName = 'floatersrc' + s + i + 'core';
-    let coreRes = dstMember.modelResource(coreResName);
-    if (!coreRes) coreRes = dstMember.newModelResource(coreResName, sym('sphere'));
-    coreRes.radius = 8;
-    const ballName = 'floater' + (i + 1) + 'core' + s;
-    let ball = dstMember.model(ballName);
-    if (!ball) ball = dstMember.newModel(ballName, coreRes);
-    ball.transform.position = vector(0, -17, 0);
-    ball.shaderList[1] = core;
-    if (ball.parent !== g) g.addChild(ball, sym('preserveParent'));
-    // The exhaust nozzle under the core: a dark throat with a hot cyan centre.
-    const throatRes = 'floatersrc' + s + i + 'throat';
-    let throat = dstMember.modelResource(throatRes);
-    if (!throat) throat = dstMember.newModelResource(throatRes, sym('cylinder'));
-    throat.topRadius = 10;
-    throat.bottomRadius = 7;
-    throat.height = 5;
-    const throatName = 'floater' + (i + 1) + 'throat' + s;
-    let throatM = dstMember.model(throatName);
-    if (!throatM) throatM = dstMember.newModel(throatName, throat);
-    throatM.transform.position = vector(0, -22, 0);
-    throatM.shaderList[1] = skirt;
-    if (throatM.parent !== g) g.addChild(throatM, sym('preserveParent'));
-    const jetRes = 'floatersrc' + s + i + 'jet';
-    let jet = dstMember.modelResource(jetRes);
-    if (!jet) jet = dstMember.newModelResource(jetRes, sym('cylinder'));
-    jet.topRadius = 5;
-    jet.bottomRadius = 2;
-    jet.height = 4;
-    const jetName = 'floater' + (i + 1) + 'jet' + s;
-    let jetM = dstMember.model(jetName);
-    if (!jetM) jetM = dstMember.newModel(jetName, jet);
-    jetM.transform.position = vector(0, -25, 0);
-    jetM.shaderList[1] = glow;
-    if (jetM.parent !== g) g.addChild(jetM, sym('preserveParent'));
-    // A stream of dust falling from the ring, so the pod is held up by something.
-    const dustResName = 'floaterdust' + s + (i + 1);
+
+  const addFloaterDust = (group: Group3D, index: number) => {
+    const dustResName = 'floaterdust' + s + (index + 1);
     let pr = dstMember.modelResource(dustResName);
     if (!pr) pr = dstMember.newModelResource(dustResName, sym('particle'));
     let tex = dstMember.texture('floaterglow' + s);
@@ -296,15 +174,180 @@ export function InstallFloaters(dstMember: Shockwave3dMember, botGroup: Group3D,
     pr.emitter.numParticles = 34;
     pr.drag = 5;
     pr.gravity = vector(0, -30, 0);
-    const dustName = 'floater' + (i + 1) + 'dust' + s;
+    const dustName = 'floater' + (index + 1) + 'dust' + s;
     let dust = dstMember.model(dustName);
     if (!dust) dust = dstMember.newModel(dustName, pr);
-    // On the pod, pointing down, for the workshop's previews. The arena's robot behavior
-    // moves the dust out into the world so the puffs are left behind as a trail.
     dust.transform.position = vector(0, -22, 0);
-    if (dust.parent !== g) g.addChild(dust, sym('preserveParent'));
+    if (dust.parent !== group) group.addChild(dust, sym('preserveParent'));
+  };
+
+  spots.forEach(([x, y, z], i) => {
+    const gName = 'floater' + (i + 1) + s;
+    if (dstMember.group(gName) !== undefined) return;
+    const g = dstMember.newGroup(gName);
+    g.transform.position = vector(x, y, z);
+
+    const buildFallback = () => {
+      if (g.deleted || !dstMember.groups.includes(g)) return;
+      const box = (
+        name: string,
+        size: [number, number, number],
+        pos: [number, number, number],
+        rot: [number, number, number],
+        sh: typeof hull,
+      ) => {
+        const resName = 'floatersrc' + s + i + name;
+        let res = dstMember.modelResource(resName);
+        if (!res) res = dstMember.newModelResource(resName, sym('box'));
+        res.width = size[0];
+        res.height = size[1];
+        res.length = size[2];
+        const modelName = 'floater' + (i + 1) + name + s;
+        let m = dstMember.model(modelName);
+        if (!m) m = dstMember.newModel(modelName, res);
+        m.transform.position = vector(...pos);
+        m.transform.rotation = vector(...rot);
+        m.shaderList[1] = sh;
+        if (m.parent !== g) g.addChild(m, sym('preserveParent'));
+      };
+      box('body', [42, 14, 58], [0, 0, 0], [0, 0, 0], hull);
+      box('skirt', [34, 8, 46], [0, -10, 0], [0, 0, 0], skirt);
+      box('plate', [28, 5, 40], [0, 9, 0], [0, 0, 0], trim);
+      box('railTL', [2.5, 2.5, 54], [-20.5, 5.5, 0], [0, 0, 0], glow);
+      box('railTR', [2.5, 2.5, 54], [20.5, 5.5, 0], [0, 0, 0], glow);
+      box('railBL', [2.5, 2.5, 54], [-20.5, -5.5, 0], [0, 0, 0], glow);
+      box('railBR', [2.5, 2.5, 54], [20.5, -5.5, 0], [0, 0, 0], glow);
+      box('bar', [24, 2.5, 2.5], [0, 1, -29], [0, 0, 0], glow);
+      box('finL', [5, 9, 18], [-15, 2, 29], [0, 28, 0], trim);
+      box('finR', [5, 9, 18], [15, 2, 29], [0, -28, 0], trim);
+      const domeResName = 'floatersrc' + s + i + 'dome';
+      let domeRes = dstMember.modelResource(domeResName);
+      if (!domeRes) domeRes = dstMember.newModelResource(domeResName, sym('sphere'));
+      domeRes.radius = 11;
+      const domeName = 'floater' + (i + 1) + 'dome' + s;
+      let dome = dstMember.model(domeName);
+      if (!dome) dome = dstMember.newModel(domeName, domeRes);
+      dome.transform.position = vector(0, 9, 3);
+      dome.shaderList[1] = glass;
+      if (dome.parent !== g) g.addChild(dome, sym('preserveParent'));
+      const dot = (name: string, pos: [number, number, number], sh: typeof glow) => {
+        const resName = 'floatersrc' + s + i + name;
+        let dr = dstMember.modelResource(resName);
+        if (!dr) dr = dstMember.newModelResource(resName, sym('sphere'));
+        dr.radius = 2.5;
+        const dn = 'floater' + (i + 1) + name + s;
+        let dm = dstMember.model(dn);
+        if (!dm) dm = dstMember.newModel(dn, dr);
+        dm.transform.position = vector(...pos);
+        dm.shaderList[1] = sh;
+        if (dm.parent !== g) g.addChild(dm, sym('preserveParent'));
+      };
+      dot('dotF', [0, 6, -30], glow);
+      dot('dotB', [0, 6, 30], glow);
+      const ringResName = 'floatersrc' + s + i + 'ring';
+      let ringRes = dstMember.modelResource(ringResName);
+      if (!ringRes) ringRes = dstMember.newModelResource(ringResName, sym('cylinder'));
+      ringRes.topRadius = 21;
+      ringRes.bottomRadius = 24;
+      ringRes.height = 5;
+      const ringName = 'floater' + (i + 1) + 'ring' + s;
+      let ring = dstMember.model(ringName);
+      if (!ring) ring = dstMember.newModel(ringName, ringRes);
+      ring.transform.position = vector(0, -15, 0);
+      ring.shaderList[1] = glow;
+      if (ring.parent !== g) g.addChild(ring, sym('preserveParent'));
+      const ringRes2Name = 'floatersrc' + s + i + 'ring2';
+      let ring2 = dstMember.modelResource(ringRes2Name);
+      if (!ring2) ring2 = dstMember.newModelResource(ringRes2Name, sym('cylinder'));
+      ring2.topRadius = 14;
+      ring2.bottomRadius = 16;
+      ring2.height = 3;
+      const ring2Name = 'floater' + (i + 1) + 'ring2' + s;
+      let ring2m = dstMember.model(ring2Name);
+      if (!ring2m) ring2m = dstMember.newModel(ring2Name, ring2);
+      ring2m.transform.position = vector(0, -10, 0);
+      ring2m.shaderList[1] = trim;
+      if (ring2m.parent !== g) g.addChild(ring2m, sym('preserveParent'));
+      const coreResName = 'floatersrc' + s + i + 'core';
+      let coreRes = dstMember.modelResource(coreResName);
+      if (!coreRes) coreRes = dstMember.newModelResource(coreResName, sym('sphere'));
+      coreRes.radius = 8;
+      const ballName = 'floater' + (i + 1) + 'core' + s;
+      let ball = dstMember.model(ballName);
+      if (!ball) ball = dstMember.newModel(ballName, coreRes);
+      ball.transform.position = vector(0, -17, 0);
+      ball.shaderList[1] = core;
+      if (ball.parent !== g) g.addChild(ball, sym('preserveParent'));
+      const throatRes = 'floatersrc' + s + i + 'throat';
+      let throat = dstMember.modelResource(throatRes);
+      if (!throat) throat = dstMember.newModelResource(throatRes, sym('cylinder'));
+      throat.topRadius = 10;
+      throat.bottomRadius = 7;
+      throat.height = 5;
+      const throatName = 'floater' + (i + 1) + 'throat' + s;
+      let throatM = dstMember.model(throatName);
+      if (!throatM) throatM = dstMember.newModel(throatName, throat);
+      throatM.transform.position = vector(0, -22, 0);
+      throatM.shaderList[1] = skirt;
+      if (throatM.parent !== g) g.addChild(throatM, sym('preserveParent'));
+      const jetRes = 'floatersrc' + s + i + 'jet';
+      let jet = dstMember.modelResource(jetRes);
+      if (!jet) jet = dstMember.newModelResource(jetRes, sym('cylinder'));
+      jet.topRadius = 5;
+      jet.bottomRadius = 2;
+      jet.height = 4;
+      const jetName = 'floater' + (i + 1) + 'jet' + s;
+      let jetM = dstMember.model(jetName);
+      if (!jetM) jetM = dstMember.newModel(jetName, jet);
+      jetM.transform.position = vector(0, -25, 0);
+      jetM.shaderList[1] = glow;
+      if (jetM.parent !== g) g.addChild(jetM, sym('preserveParent'));
+      addFloaterDust(g, i);
+    };
+
+    void loadFloaterTemplate()
+      .then((template) => {
+        if (g.deleted || !dstMember.groups.includes(g)) return;
+        if (!template) {
+          buildFallback();
+          return;
+        }
+        ensureProxyLights(dstMember);
+        g.obj.add(template.clone(true));
+        addFloaterDust(g, i);
+      })
+      .catch(() => buildFallback());
+
     if (g.parent !== botGroup) botGroup.addChild(g, sym('preserveParent'));
   });
+}
+
+const floaterTemplateCache = new Map<string, Promise<THREE.Group | null>>();
+const floaterGltfLoader = new GLTFLoader();
+function loadFloaterTemplate(): Promise<THREE.Group | null> {
+  const cached = floaterTemplateCache.get('floater');
+  if (cached) return cached;
+  const promise = new Promise<THREE.Group | null>((resolve) => {
+    floaterGltfLoader.load(
+      '/weapon-models/floater.glb',
+      (gltf) => {
+        const remove: THREE.Object3D[] = [];
+        gltf.scene.traverse((o) => {
+          const obj = o as THREE.Object3D & { isLight?: boolean; isCamera?: boolean };
+          if (obj.isLight || obj.isCamera) remove.push(o);
+        });
+        for (const o of remove) o.removeFromParent();
+        resolve(gltf.scene);
+      },
+      undefined,
+      () => resolve(null),
+    );
+  }).then((scene) => {
+    if (!scene) floaterTemplateCache.delete('floater');
+    return scene;
+  });
+  floaterTemplateCache.set('floater', promise);
+  return promise;
 }
 
 // srcMember is unused: the chassis member comes from the robot's frame.

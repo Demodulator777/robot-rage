@@ -9,7 +9,10 @@
     "test:full": "node scripts/test-multiplayer.mjs && node port/tools/regress.mjs --full",
     "test:server": "node scripts/test-multiplayer.mjs",
     "test:port": "node port/tools/regress.mjs",
-    "test:fast": "node port/tools/regress.mjs --fast"
+    "test:fast": "node port/tools/regress.mjs --fast",
+    "weapon:export": "node scripts/weapon-models.mjs export",
+    "weapon:import": "node scripts/weapon-models.mjs import",
+    "weapon:check": "node scripts/weapon-models.mjs check"
   },
   "dependencies": {
     "ws": "^8.18.0"
