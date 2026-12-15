@@ -305,27 +305,42 @@ export function InstallFloaters(dstMember: Shockwave3dMember, botGroup: Group3D,
       addFloaterDust(g, i);
     };
 
-    void loadFloaterTemplate()
-      .then((template) => {
-        if (g.deleted || !dstMember.groups.includes(g)) return;
-        if (!template) {
+    const syncFloater = floaterResolved.has('floater') ? floaterResolved.get('floater') : undefined;
+    if (syncFloater !== undefined) {
+      if (!(g.deleted || !dstMember.groups.includes(g))) {
+        if (!syncFloater) {
           buildFallback();
-          return;
+        } else {
+          ensureProxyLights(dstMember);
+          g.obj.add(syncFloater.clone(true));
+          addFloaterDust(g, i);
         }
-        ensureProxyLights(dstMember);
-        g.obj.add(template.clone(true));
-        addFloaterDust(g, i);
-      })
-      .catch(() => buildFallback());
+      }
+    } else {
+      void loadFloaterTemplate()
+        .then((template) => {
+          if (g.deleted || !dstMember.groups.includes(g)) return;
+          if (!template) {
+            buildFallback();
+            return;
+          }
+          ensureProxyLights(dstMember);
+          g.obj.add(template.clone(true));
+          addFloaterDust(g, i);
+        })
+        .catch(() => buildFallback());
+    }
 
     if (g.parent !== botGroup) botGroup.addChild(g, sym('preserveParent'));
   });
 }
 
-const floaterTemplateCache = new Map<string, Promise<THREE.Group | null>>();
+const floaterResolved = new Map<string, THREE.Group | null>();
+const floaterInflight = new Map<string, Promise<THREE.Group | null>>();
 const floaterGltfLoader = new GLTFLoader();
 function loadFloaterTemplate(): Promise<THREE.Group | null> {
-  const cached = floaterTemplateCache.get('floater');
+  if (floaterResolved.has('floater')) return Promise.resolve(floaterResolved.get('floater') ?? null);
+  const cached = floaterInflight.get('floater');
   if (cached) return cached;
   const promise = new Promise<THREE.Group | null>((resolve) => {
     floaterGltfLoader.load(
@@ -343,10 +358,12 @@ function loadFloaterTemplate(): Promise<THREE.Group | null> {
       () => resolve(null),
     );
   }).then((scene) => {
-    if (!scene) floaterTemplateCache.delete('floater');
+    if (scene) floaterResolved.set('floater', scene);
+    else floaterResolved.delete('floater');
+    floaterInflight.delete('floater');
     return scene;
   });
-  floaterTemplateCache.set('floater', promise);
+  floaterInflight.set('floater', promise);
   return promise;
 }
 
@@ -682,3 +699,6 @@ export function GetMassPoint(m: Model): LVector {
 export function GetMiddlePoint(m: Model): LVector {
   return m.boundingSphere.getAt(1) as LVector;
 }
+
+// Warm the cache as soon as this module loads.
+void loadFloaterTemplate();

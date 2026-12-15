@@ -79,18 +79,18 @@ const spots: Record<ProxyMount, Vec3> = {
   preview: [0, 0, 0],
 };
 
-const proxyTemplates = new Map<string, Promise<THREE.Group | null>>();
+const proxyResolved = new Map<string, THREE.Group | null>();
+const proxyInflight = new Map<string, Promise<THREE.Group | null>>();
 const gltfLoader = new GLTFLoader();
 
 function loadProxyTemplate(key: string): Promise<THREE.Group | null> {
-  const cached = proxyTemplates.get(key);
+  if (proxyResolved.has(key)) return Promise.resolve(proxyResolved.get(key) ?? null);
+  const cached = proxyInflight.get(key);
   if (cached) return cached;
   const promise = new Promise<THREE.Group | null>((resolve) => {
     gltfLoader.load(
       `/weapon-models/${key}.glb`,
       (gltf) => {
-        // Keep only the designer's model. Cameras and lights saved in Blender
-        // are not part of the weapon.
         const remove: THREE.Object3D[] = [];
         gltf.scene.traverse((o) => {
           const obj = o as THREE.Object3D & { isLight?: boolean; isCamera?: boolean };
@@ -103,10 +103,12 @@ function loadProxyTemplate(key: string): Promise<THREE.Group | null> {
       () => resolve(null),
     );
   }).then((scene) => {
-    if (!scene) proxyTemplates.delete(key);
+    if (scene) proxyResolved.set(key, scene);
+    else proxyResolved.delete(key);
+    proxyInflight.delete(key);
     return scene;
   });
-  proxyTemplates.set(key, promise);
+  proxyInflight.set(key, promise);
   return promise;
 }
 
@@ -187,6 +189,17 @@ export function BuildWeaponProxy(
     }
   };
 
+  const syncTemplate = proxyResolved.has(key) ? proxyResolved.get(key) : undefined;
+  if (syncTemplate !== undefined) {
+    if (g.deleted || !dstMember.groups.includes(g)) return;
+    if (!syncTemplate) {
+      buildFallback();
+      return;
+    }
+    ensureProxyLights(dstMember);
+    g.obj.add(syncTemplate.clone(true));
+    return;
+  }
   void loadProxyTemplate(key)
     .then((template) => {
       if (g.deleted || !dstMember.groups.includes(g)) return;
@@ -199,3 +212,7 @@ export function BuildWeaponProxy(
     })
     .catch(buildFallback);
 }
+
+// Warm the cache as soon as this module loads, so the GLBs are already in flight
+// when a robot is built instead of popping in later.
+for (const key of new Set(Object.values(PROXY_PARTS))) loadProxyTemplate(key);
