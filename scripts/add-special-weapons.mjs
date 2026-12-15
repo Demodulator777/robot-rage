@@ -23,7 +23,7 @@ const WEAPONS = [
   { id: "v43", name: "Fracture Ward", price: 350, weight: 3, place: "Back", space: 2, desc: ["1 charge", "Press fire: hex shield for 5 s.", "Blocks all damage, deals 75", "damage and knocks back."] },
   { id: "v44", name: "Nano-Regen Cloud", price: 500, weight: 2, place: "Tower", space: 2, desc: ["Charges: 5", "Heals 10 armour every 2 s", "for 10 s in its cloud."] },
   { id: "v45", name: "Phase Step", price: 600, weight: 1, place: "Tower", space: 2, desc: ["Charges: 5", "Blinks 2 robot lengths", "forward, briefly invulnerable."] },
-  { id: "v46", name: "Sticky EMP Slug", price: 280, weight: 2, place: "Front/Back", space: 2, desc: ["Charges: 3", "Sticks or lies as a trap.", "Press fire again to detonate.", "Stuns the target for 3-5 s."] },
+  { id: "v46", name: "Sticky EMP Slug", price: 280, weight: 2, place: "Front/Back", space: 2, desc: ["Charges: 3", "Sticks or lies as a trap.", "Scrambles controls and disables weapons for 3-5 s.", "Press fire again to detonate."] },
 ];
 
 const IDS = WEAPONS.map((w) => w.id);

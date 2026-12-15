@@ -1150,14 +1150,23 @@ export class VapenV46 {
 
   /** Nearest live enemy within radius of a world point (flat distance). */
   private enemyNear(at: LVector, radius: number): number | undefined {
-    return robotList(this.robotSp).find((s) => {
+    let best: number | undefined;
+    let bestDist = radius;
+    for (const s of robotList(this.robotSp)) {
       const q = posOf(s);
-      return !!q && this.flatDist(q, at) < radius;
-    });
+      if (!q) continue;
+      const d = this.flatDist(q, at);
+      if (d < bestDist) {
+        bestDist = d;
+        best = s;
+      }
+    }
+    return best;
   }
 
   private applyEmp(target: number) {
-    sendSprite(target, 'emp', sym('dis'));
+    // A slug scrambles the target's controls and disables its weapons together.
+    sendSprite(target, 'emp', sym('scr'));
     const release = now() + 3000 + Math.random() * 2000;
     const active = this.effects.find((e) => e.target === target);
     if (active) active.pRelease = release;
@@ -1179,7 +1188,7 @@ export class VapenV46 {
     }
     const at = m.worldPosition;
     this.burst(at);
-    const target = this.enemyNear(at, 260);
+    const target = this.enemyNear(at, 420);
     if (target !== undefined) this.applyEmp(target);
     if (world().model(m.name)) world().deleteModel(m.name);
     this.slug = undefined;
@@ -1203,7 +1212,7 @@ export class VapenV46 {
       m.worldPosition = vector(nx, this.slugY, nz);
       this.travelled += step;
       const at = vector(nx, this.slugY, nz);
-      const hit = this.enemyNear(at, 130);
+      const hit = this.enemyNear(at, 360);
       if (hit !== undefined) {
         this.targetSp = hit;
         this.state = sym('stuck');
@@ -1212,7 +1221,7 @@ export class VapenV46 {
         this.state = sym('trap');
       }
     } else if (this.state === sym('trap')) {
-      const near = this.enemyNear(p, 210);
+      const near = this.enemyNear(p, 420);
       if (near !== undefined) {
         this.targetSp = near;
         this.detonate();
