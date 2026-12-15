@@ -66,6 +66,9 @@ export function BuildWorld() {
   if (G.gCustomMap) buildCustomMapWorld(world());
 }
 
+/** Weapons that must not appear in the opponent's weapon list, so they stay a surprise. */
+const HIDDEN_WEAPONS = ['v41', 'v43', 'v44', 'v45', 'v46'];
+
 export function initWeapons(robot: Group3D, rd: LPropList, robotNumber: number, robotSprite: number) {
   put('initweapons: ' + lingoString(robot as never), rd, robotNumber, robotSprite);
   const knappar = new LList(['Z', 'X', 'C']);
@@ -97,7 +100,9 @@ export function initWeapons(robot: Group3D, rd: LPropList, robotNumber: number, 
           }
         } else {
           sprite(39 + robotNumber * 10 + place).visible = true;
-          member('oweapon' + place + ' text').text = TAB + lingoString(namn);
+          // Hidden weapons leave the opponent's row blank instead of showing their name.
+          const hidden = HIDDEN_WEAPONS.some((v) => eq(q, sym(v)));
+          member('oweapon' + place + ' text').text = hidden ? '' : TAB + lingoString(namn);
           if (['v13', 'v14', 'v15', 'v1', 'v21', 'v22', 'v23', 'v25', 'v31', 'v32', 'v33', 'v34', 'v36'].some((v) => eq(q, sym(v)))) {
             sprite(36 + robotNumber * 10 + place).visible = false;
           }
