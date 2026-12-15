@@ -733,17 +733,20 @@ export class RobotBehavior extends Behavior {
     }
   }
 
-  hit(dx0: number, dy0: number, angle0: number, speed0: number) {
+  hit(dx0: number, dy0: number, angle0: number, speed0: number, otherSp?: number) {
+    // In a 4-way battle sp2 is the AI's target and may be a third robot far away;
+    // use the robot that actually collided for mass, torque and push-apart.
+    const other = otherSp ?? this.sp2;
     this.krockNum = this.krockNum + 1;
     this.x = this.lastx;
     this.y = this.lasty;
     this.angle = this.lastangle;
-    const k = (n(spProp(this.sp2, 'vikt')) * 1.0) / (this.vikt + n(spProp(this.sp2, 'vikt')));
+    const k = (n(spProp(other, 'vikt')) * 1.0) / (this.vikt + n(spProp(other, 'vikt')));
     this.dx = -0.2 * this.dx + 2 * k * n(dx0);
     this.dy = -0.2 * this.dy + 2 * k * n(dy0);
     if (this.krockNum % 5 === 0) {
-      const drx = sprite(this.sp).locH - sprite(this.sp2).locH;
-      const dry = sprite(this.sp).locV - sprite(this.sp2).locV;
+      const drx = sprite(this.sp).locH - sprite(other).locH;
+      const dry = sprite(this.sp).locV - sprite(other).locV;
       const dr = this.getDist(drx, dry);
       if (dr !== 0) {
         this.dx = this.dx + (0.1 * drx) / Math.sqrt(dr);
@@ -757,9 +760,9 @@ export class RobotBehavior extends Behavior {
     if (d > 180) {
       d = d - 360;
     }
-    const x2 = n(spProp(this.sp2, 'x'));
-    const y2 = n(spProp(this.sp2, 'y'));
-    const a2 = n(spProp(this.sp2, 'angle'));
+    const x2 = n(spProp(other, 'x'));
+    const y2 = n(spProp(other, 'y'));
+    const a2 = n(spProp(other, 'angle'));
     const t = n(
       FindLineIntersection(
         this.x, this.y, this.x + 10 * Math.cos(rad(this.angle)), this.y + 10 * Math.sin(rad(this.angle)),

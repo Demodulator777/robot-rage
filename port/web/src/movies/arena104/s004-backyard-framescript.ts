@@ -138,8 +138,8 @@ export class BackyardFramescript {
         sendSprite(opp, s('damage'), 1, s('no'));
         G.gLastHitTime = the.milliSeconds;
       }
-      sendSprite(10, s('hit'), sp(opp, 'dx'), sp(opp, 'dy'), sp(opp, 'angle'), sp(opp, 'speed'));
-      sendSprite(opp, s('hit'), dx10, dy10, angle10, speed10);
+      sendSprite(10, s('hit'), sp(opp, 'dx'), sp(opp, 'dy'), sp(opp, 'angle'), sp(opp, 'speed'), opp);
+      sendSprite(opp, s('hit'), dx10, dy10, angle10, speed10, 10);
     }
     const hole = floorHoleAt(this.playerSp);
     if (intersects(this.playerSp, 6) || hole) {

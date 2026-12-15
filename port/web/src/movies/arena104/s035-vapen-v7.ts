@@ -67,8 +67,8 @@ export class VapenV7 {
         const dy10 = sp(this.robotSp, 'dy');
         const angle10 = sp(this.robotSp, 'angle');
         const speed10 = sp(this.robotSp, 'speed');
-        sendSprite(this.robotSp, 'hit', sp(this.robot2Sp, 'dx'), sp(this.robot2Sp, 'dy'), sp(this.robot2Sp, 'angle'), sp(this.robot2Sp, 'speed'));
-        sendSprite(this.robot2Sp, 'hit', dx10, dy10, angle10, speed10);
+        sendSprite(this.robotSp, 'hit', sp(this.robot2Sp, 'dx'), sp(this.robot2Sp, 'dy'), sp(this.robot2Sp, 'angle'), sp(this.robot2Sp, 'speed'), this.robot2Sp);
+        sendSprite(this.robot2Sp, 'hit', dx10, dy10, angle10, speed10, this.robotSp);
         if (the.milliSeconds > G.gLastHitTime + 400) {
           playsound('krock_m_pik', 255);
           sendSprite(this.robot2Sp, 'damage', dot(G.gPartDescription, 'v7', 'skada'), sym('nothing'));

@@ -1171,13 +1171,14 @@ export function updateBattleBots() {
   if (G.gBattleBotsReady !== 1 || !bots.length) return;
   // Every weapon must be able to reach every other robot, not just one opponent.
   retargetWeapons();
-  // Once before the AI plans (so no bot starts inside another) and once after it drives.
-  separateBots();
+  // Robot-robot collisions are handled by the frame script's checkCollision for every
+  // pair (10/20/30/90), using the game's marker overlap and hit bounce. No direct position
+  // separation here: the old 66 px zone felt like an invisible force and pushed bots
+  // through walls when squeezed.
   for (const bot of bots) {
     if (battleRobotOut(bot.sp)) continue;
     step(bot);
   }
-  separateBots();
   if (G.gBattleStarted === 1) {
     for (const bot of bots) if (battleRobotOut(bot.sp)) battleEliminate(bot.sp);
     if (battleRobotOut(10)) battleEliminate(10);
@@ -1228,6 +1229,32 @@ function separateBots() {
   }
 }
 
+/** Whether a robot marker at its current place hits a wall, fence or leaves the floor. */
+function markerBlocked(sp: number): boolean {
+  if (intersects(sp, 15) || intersects(sp, 16) || intersects(sp, 17) || intersects(sp, 18)) return true;
+  if (intersects(sp, 25) || intersects(sp, 26)) return true;
+  const s = sprite(sp);
+  const floor = getFallBounds();
+  return s.locH < floor.left || s.locH > floor.right || s.locV < floor.top || s.locV > floor.bottom;
+}
+
+/** Move a bot's marker and behavior by (dh, dv) screen pixels, unless that hits a wall. */
+function shiftBot(sp: number, beh: RobotBehavior, dh: number, dv: number): boolean {
+  const s = sprite(sp);
+  const oldH = s.locH;
+  const oldV = s.locV;
+  s.locH = oldH + dh;
+  s.locV = oldV + dv;
+  if (markerBlocked(sp)) {
+    s.locH = oldH;
+    s.locV = oldV;
+    return false;
+  }
+  beh.x = beh.x + dh * 4;
+  beh.y = beh.y + dv * 4;
+  return true;
+}
+
 function separatePair(a: HouseBot, b: HouseBot) {
   const sa = sprite(a.sp);
   const sb = sprite(b.sp);
@@ -1238,13 +1265,11 @@ function separatePair(a: HouseBot, b: HouseBot) {
   const bDead = OUT_OF_PLAY.includes(bb.state.name ?? '');
   if (aDead && bDead) return;
 
-  // Measure the distance between their centres, not the overlap of their markers: a
-  // marker is 33x26 px and the robot on screen is about twice that, so a marker test
-  // lets two robots drive through each other before it reacts.
+  // Act only when the real collision markers overlap, not in a wide invisible zone.
+  if (!intersects(a.sp, b.sp)) return;
   let nx = sb.locH - sa.locH;
   let ny = sb.locV - sa.locV;
   let d = Math.hypot(nx, ny);
-  if (d >= BOT_SIZE) return;
   if (d < 1) {
     // Exactly on top of each other: split them along the way they face.
     const mid = (((num(ba.angle) + num(bb.angle)) / 2) * Math.PI) / 180;
@@ -1255,16 +1280,16 @@ function separatePair(a: HouseBot, b: HouseBot) {
   nx /= d;
   ny /= d;
 
-  // Move them apart by the overlap only. A wreck stays where it is; the robot that
-  // drove into it takes the whole correction.
-  const push = BOT_SIZE - d;
+  // A small push apart each frame they overlap. A wreck stays where it is; the robot
+  // that drove into it takes the whole correction. A bot that would move into a wall
+  // stays put, so squeezing cannot shove it through the wall.
+  const push = 4;
   const moveA = aDead ? 0 : bDead ? push : push / 2;
   const moveB = bDead ? 0 : aDead ? push : push / 2;
-  if (moveA > 0) { ba.x = ba.x - nx * moveA * 4; ba.y = ba.y - ny * moveA * 4; }
-  if (moveB > 0) { bb.x = bb.x + nx * moveB * 4; bb.y = bb.y + ny * moveB * 4; }
-  // Keep the collision markers on the new places too.
-  if (moveA > 0) { sa.locH = 1200 + ba.x / 4; sa.locV = 200 + ba.y / 4; }
-  if (moveB > 0) { sb.locH = 1200 + bb.x / 4; sb.locV = 200 + bb.y / 4; }
+  const movedA = moveA > 0 ? shiftBot(a.sp, ba, -nx * moveA, -ny * moveA) : false;
+  const movedB = moveB > 0 ? shiftBot(b.sp, bb, nx * moveB, ny * moveB) : false;
+  if (!movedA && moveB > 0) shiftBot(b.sp, bb, nx * moveA, ny * moveA);
+  if (!movedB && moveA > 0) shiftBot(a.sp, ba, -nx * moveB, -ny * moveB);
 
   // A living bot that has bumped another (or a wreck) backs off for a moment, or
   // the two keep pushing into each other and neither can turn away.

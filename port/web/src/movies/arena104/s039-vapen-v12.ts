@@ -151,8 +151,8 @@ export class VapenV12 {
         const dy10 = sp(this.robotSp, 'dy');
         const angle10 = sp(this.robotSp, 'angle');
         const speed10 = sp(this.robotSp, 'speed');
-        sendSprite(this.robotSp, 'hit', sp(this.robot2Sp, 'dx'), sp(this.robot2Sp, 'dy'), sp(this.robot2Sp, 'angle'), sp(this.robot2Sp, 'speed'));
-        sendSprite(this.robot2Sp, 'hit', dx10, dy10, angle10, speed10);
+        sendSprite(this.robotSp, 'hit', sp(this.robot2Sp, 'dx'), sp(this.robot2Sp, 'dy'), sp(this.robot2Sp, 'angle'), sp(this.robot2Sp, 'speed'), this.robot2Sp);
+        sendSprite(this.robot2Sp, 'hit', dx10, dy10, angle10, speed10, this.robotSp);
         if (the.milliSeconds > G.gLastHitTime + 500 && this.dangle! > 10) {
           sendSprite(this.robot2Sp, 'damage', dot(G.gPartDescription, 'v12', 'skada'), sym('nothing'));
           G.gLastHitTime = the.milliSeconds;

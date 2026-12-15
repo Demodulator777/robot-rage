@@ -356,32 +356,35 @@ export class MainFramescript {
   }
 
   checkCollision() {
-    // A 4-way battle has three opponents (sprites 20, 30 and 90); a match has one.
-    const opponents = G.gBattle4 === 1 ? [20, 30, 90] : [this.opponentSp];
-    // The robots to compare: this page's own robot and each opponent. Robot 1 is on
-    // sprite 10 and robot 2 on sprite 20, but the player who joined is robot 2, and an
-    // opponent sprite of 10 would make `intersects(10, opp)` test sprite 10 against
-    // itself: always true. So the two robots lose 1 armour every 400 ms and the joining
-    // player breaks about 20 s after the countdown. Compare the two robots instead.
-    const mine = G.gBattle4 === 1 ? 10 : this.playerSp;
-    for (const opp of opponents) {
-      if (opp === mine) continue;
-      if (!intersects(mine, opp)) continue;
-      if (sp(mine, 'state') === s('fast') || sp(opp, 'state') === s('fast')) {
-        continue;
+    // A 4-way battle collides every pair of the four robots; a match only the two.
+    const pairs: [number, number][] = [];
+    if (G.gBattle4 === 1) {
+      for (let i = 0; i < BATTLE_SPRITES.length; i++) {
+        for (let j = i + 1; j < BATTLE_SPRITES.length; j++) pairs.push([BATTLE_SPRITES[i], BATTLE_SPRITES[j]]);
       }
-      const dxMine = sp(mine, 'dx');
-      const dyMine = sp(mine, 'dy');
-      const angleMine = sp(mine, 'angle');
-      const speedMine = sp(mine, 'speed');
+    } else {
+      // In a match the opponent sprite can be 10 for the joining player: compare the
+      // two robots, not 10 against itself (always intersecting).
+      pairs.push([this.playerSp, this.opponentSp]);
+    }
+    for (const [a, b] of pairs) {
+      if (a === b) continue;
+      if (!intersects(a, b)) continue;
+      if (sp(a, 'state') === s('fast') || sp(b, 'state') === s('fast')) continue;
+      const dxA = sp(a, 'dx');
+      const dyA = sp(a, 'dy');
+      const angleA = sp(a, 'angle');
+      const speedA = sp(a, 'speed');
       if (the.milliSeconds > n(G.gLastHitTime) + 400) {
         playsound('regular_krock', 255);
-        sendSprite(this.playerSp, s('damage'), 1, s('no'));
-        sendSprite(opp, s('damage'), 1, s('no'));
+        sendSprite(a, s('damage'), 1, s('no'));
+        sendSprite(b, s('damage'), 1, s('no'));
         G.gLastHitTime = the.milliSeconds;
       }
-      sendSprite(mine, s('hit'), sp(opp, 'dx'), sp(opp, 'dy'), sp(opp, 'angle'), sp(opp, 'speed'));
-      sendSprite(opp, s('hit'), dxMine, dyMine, angleMine, speedMine);
+      // Pass the robot actually hit: in a 4-way battle sp2 is the AI's target, not
+      // always the robot this one just collided with.
+      sendSprite(a, s('hit'), sp(b, 'dx'), sp(b, 'dy'), sp(b, 'angle'), sp(b, 'speed'), b);
+      sendSprite(b, s('hit'), dxA, dyA, angleA, speedA, a);
     }
     // A robot on the pit or on a floor hole tips into it. In a 4-way battle all four
     // robots are simulated here, so every one of them can fall; in a match the
