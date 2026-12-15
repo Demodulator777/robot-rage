@@ -59,7 +59,7 @@ const setList = (m, text, size, line) => {
 };
 
 // Everything the weapon feature added above the original h6 text (318-332).
-texter.members = texter.members.filter((m) => m.num < 318);
+texter.members = texter.members.filter((m) => m.num < 318 || m.name === 'h6 sell');
 
 // The category list holds the original sixteen weapons plus the seven new ones. The
 // rows are 13 px apart so all 23 names fit above the bottom bar.
@@ -72,9 +72,11 @@ setList(list12, AMMO_NAMES.join("\r"), [129, 315], 15);
 
 const descBase = texter.members.find((m) => m.num === 316);
 const textBase = texter.members.find((m) => m.num === 317);
+const sellBase = texter.members.find((m) => m.name === 'v7 sell');
 
 let nextDesc = 317;
 let nextText = 324;
+let nextSell = 331;
 for (const w of WEAPONS) {
   nextDesc += 1;
   nextText += 1;
@@ -103,6 +105,21 @@ for (const w of WEAPONS) {
   t.text.text = w.name;
   t.text.spans = [{ bold: false, color: "#ffcccccc", font: "Impact *", italic: false, size: 11, text: w.name, underline: false }];
   texter.members.push(t);
+
+  nextSell += 1;
+  const mv = Math.round(w.price * 0.9);
+  const sellText = `${w.name}\rMarket Value: ${mv} credits`;
+  const s = clone(sellBase);
+  s.num = nextSell;
+  s.name = w.id + " sell";
+  s.text.text = sellText;
+  s.text.paragraphRuns = [[0, 1], [sellText.length + 2, 0]];
+  s.text.size = [325, 30];
+  s.text.spans[0].text = w.name;
+  s.text.spans[1].text = "\rMarket Value: ";
+  s.text.spans[2].text = String(mv);
+  s.text.spans[3].text = " credits";
+  texter.members.push(s);
 }
 
 texter.castLibs[0].max = Math.max(...texter.members.map((m) => m.num));
