@@ -712,7 +712,76 @@ export class VapenV42 {
   }
 }
 
-/** 4. Fracture Ward: a one-shot shard burst when hit from behind or the side. */
+const SHIELD_DURATION = 5000;
+const SHIELD_RADIUS = 440;
+const SHIELD_CENTER_Y = 150;
+const SHIELD_BLAST = 1050;
+const SHIELD_DAMAGE = 75;
+
+type ShieldPoint = [number, number, number];
+
+/** The 90 edges of a truncated icosahedron: hexagons joined into a sphere. */
+function fractureShieldEdges(): [ShieldPoint, ShieldPoint][] {
+  const phi = (1 + Math.sqrt(5)) / 2;
+  const raw: ShieldPoint[] = [];
+  for (const a of [-1, 1]) {
+    for (const b of [-1, 1]) {
+      raw.push([0, a, b * phi], [a, b * phi, 0], [b * phi, 0, a]);
+    }
+  }
+  const verts = raw.map(([x, y, z]) => {
+    const l = Math.hypot(x, y, z);
+    return [x / l, y / l, z / l] as ShieldPoint;
+  });
+  const dist = (p: ShieldPoint, q: ShieldPoint) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+  let edgeLen = Infinity;
+  for (let i = 0; i < verts.length; i++) {
+    for (let j = i + 1; j < verts.length; j++) edgeLen = Math.min(edgeLen, dist(verts[i], verts[j]));
+  }
+  const adj: number[][] = verts.map(() => []);
+  for (let i = 0; i < verts.length; i++) {
+    for (let j = i + 1; j < verts.length; j++) {
+      if (Math.abs(dist(verts[i], verts[j]) - edgeLen) < 1e-6) {
+        adj[i].push(j);
+        adj[j].push(i);
+      }
+    }
+  }
+  const has = (a: number, b: number) => adj[a].includes(b);
+  const keyOf = (v: number, u: number) => v * verts.length + u;
+  const points = new Map<number, ShieldPoint>();
+  const pointOf = (v: number, u: number): number => {
+    const key = keyOf(v, u);
+    if (!points.has(key)) {
+      const p = [0, 1, 2].map((k) => (2 * verts[v][k] + verts[u][k]) / 3) as ShieldPoint;
+      const l = Math.hypot(p[0], p[1], p[2]);
+      points.set(key, [p[0] / l, p[1] / l, p[2] / l]);
+    }
+    return key;
+  };
+  const seen = new Set<string>();
+  const edges: [ShieldPoint, ShieldPoint][] = [];
+  const addEdge = (a: number, b: number) => {
+    const key = a < b ? a + ':' + b : b + ':' + a;
+    if (seen.has(key)) return;
+    seen.add(key);
+    edges.push([points.get(a)!, points.get(b)!]);
+  };
+  for (let a = 0; a < verts.length; a++) {
+    for (let b = a + 1; b < verts.length; b++) {
+      for (let c = b + 1; c < verts.length; c++) {
+        if (!has(a, b) || !has(b, c) || !has(a, c)) continue;
+        const seq = [pointOf(a, b), pointOf(b, a), pointOf(b, c), pointOf(c, b), pointOf(c, a), pointOf(a, c)];
+        for (let i = 0; i < 6; i++) addEdge(seq[i], seq[(i + 1) % 6]);
+      }
+    }
+  }
+  return edges;
+}
+
+const SHIELD_EDGES = fractureShieldEdges();
+
+/** 4. Fracture Ward: a one-charge control shield and blast. */
 export class VapenV43 {
   robotNumber: number;
   robotSp: number;
@@ -720,7 +789,11 @@ export class VapenV43 {
   weaponNumber: number;
   sp: number;
   amLeft = 1;
-  lastPansar?: number;
+  shield?: Group3D;
+  field?: Model;
+  shieldParts: Model[] = [];
+  pStart = 0;
+  pEnd = 0;
 
   constructor(sp0: number, rn: number, rsp: number, n: number) {
     this.sp = sp0;
@@ -728,38 +801,129 @@ export class VapenV43 {
     this.robotSp = rsp;
     this.robot2Sp = rsp === 10 ? 20 : 10;
     this.weaponNumber = n;
+    showAmmo(rn, n, this.amLeft);
   }
 
-  fire(_buttondown: LValue) {
-    /* passive */
-  }
-
-  prepareFrame() {
-    const p = pansarOf(this.robotSp);
-    const last = this.lastPansar;
-    this.lastPansar = p;
-    if (last === undefined || p >= last || this.amLeft <= 0) return;
+  fire(buttondown: LValue) {
+    if (!buttondown) return;
+    if (this.amLeft <= 0) {
+      playsound('noammo', 255);
+      return;
+    }
     const me = posOf(this.robotSp);
     if (!me) return;
-    const [fx, fy] = heading(this.robotSp);
-    const enemy = robotList(this.robotSp).find((s) => {
+    this.amLeft -= 1;
+    showAmmo(this.robotNumber, this.weaponNumber, this.amLeft);
+    const t = now();
+    this.pStart = t;
+    this.pEnd = t + SHIELD_DURATION;
+    this.raiseShield(me);
+    sendSprite(this.robotSp, 'ward', SHIELD_DURATION);
+
+    // Blast the nearest enemy in range: 75 damage and a push away from us.
+    let enemy: number | undefined;
+    let best = SHIELD_BLAST;
+    for (const s of robotList(this.robotSp)) {
       const q = posOf(s);
-      if (!q) return false;
+      if (!q) continue;
       const d = Math.hypot(q.x - me.x, q.z - me.z);
-      if (d > 420) return false;
-      const dot = ((q.x - me.x) * fx + (q.z - me.z) * fy) / Math.max(1, d);
-      return dot < 0.3;
-    });
-    if (enemy === undefined) return;
-    this.amLeft = 0;
-    // Throw the attacker away from us: hopp uses the named model as the blast point.
-    const suffix = robotSuffix(this.robotSp);
-    const core = world().model('proxyfracturecore' + suffix) ?? world().model('proxyfractureplate' + suffix);
-    if (core) sendSprite(enemy, 'hopp', core.name, 35);
-    sendSprite(enemy, 'damage', 12, sym('splitter'));
+      if (d <= best) {
+        best = d;
+        enemy = s;
+      }
+    }
+    if (enemy !== undefined) {
+      const suffix = robotSuffix(this.robotSp);
+      const core = world().model('proxyfracturecore' + suffix) ?? world().model('proxyfractureplate' + suffix);
+      if (core) sendSprite(enemy, 'hopp', core.name, 55);
+      sendSprite(enemy, 'damage', SHIELD_DAMAGE, sym('splitter'));
+      const q = posOf(enemy);
+      if (q) sendSprite(0, 'createSparkle', q);
+    }
     sendSprite(0, 'createSparkle', me);
     sendSprite(0, 'createSparkle', me);
     playsound('hit_33', 255);
+  }
+
+  private raiseShield(me: LVector) {
+    this.clearShield();
+    const w = world();
+    const line = glowShader('fracturewardhex' + this.sp, [90, 245, 255], 85);
+    const shell = glowShader('fracturewardfield' + this.sp, [40, 210, 240], 14);
+    if (!line) return;
+    const g = w.newGroup('fractureshield' + this.sp);
+    this.shield = g;
+    const resName = 'resfracturewardhex' + this.sp;
+    let res = w.modelResource(resName);
+    if (!res) {
+      res = w.newModelResource(resName, sym('box'));
+      res.width = 8;
+      res.height = 8;
+      res.length = 100;
+    }
+    for (let i = 0; i < SHIELD_EDGES.length; i++) {
+      const [a, b] = SHIELD_EDGES[i];
+      const ax = a[0] * SHIELD_RADIUS;
+      const ay = a[1] * SHIELD_RADIUS;
+      const az = a[2] * SHIELD_RADIUS;
+      const bx = b[0] * SHIELD_RADIUS;
+      const by = b[1] * SHIELD_RADIUS;
+      const bz = b[2] * SHIELD_RADIUS;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const dz = bz - az;
+      const len = Math.max(1, Math.hypot(dx, dy, dz));
+      const name = 'fracturehex' + this.sp + '_' + i;
+      if (w.model(name)) w.deleteModel(name);
+      const m = w.newModel(name, res);
+      m.shaderList[1] = line;
+      m.transform.position = vector((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
+      m.transform.rotation = vector(
+        -Math.asin(Math.max(-1, Math.min(1, dy / len))) / DEG,
+        Math.atan2(dx, dz) / DEG,
+        0,
+      );
+      m.transform.scale = vector(1, 1, (len * 1.08) / 100);
+      m.parent = g;
+      this.shieldParts.push(m);
+    }
+    if (shell) {
+      const field = sphereModel('fracturefield' + this.sp, SHIELD_RADIUS * 0.97, shell);
+      field.transform.position = vector(0, 0, 0);
+      field.parent = g;
+      this.field = field;
+    }
+    g.worldPosition = vector(me.x, me.y + SHIELD_CENTER_Y, me.z);
+  }
+
+  private clearShield() {
+    const w = world();
+    for (const m of this.shieldParts) if (w.model(m.name)) w.deleteModel(m.name);
+    this.shieldParts = [];
+    if (this.field && w.model(this.field.name)) w.deleteModel(this.field.name);
+    this.field = undefined;
+    if (this.shield && w.group(this.shield.name)) w.deleteGroup(this.shield);
+    this.shield = undefined;
+  }
+
+  prepareFrame() {
+    if (!this.shield) return;
+    const p = posOf(this.robotSp);
+    if (!p || now() >= this.pEnd || dead(this.robotSp)) {
+      this.clearShield();
+      return;
+    }
+    const t = (now() - this.pStart) / 1000;
+    this.shield.worldPosition = vector(p.x, p.y + SHIELD_CENTER_Y, p.z);
+    this.shield.transform.rotation = vector(0, t * 22, 0);
+    const sh = world().shader('fracturewardhex' + this.sp);
+    if (sh) sh.blend = 72 + 18 * Math.abs(Math.sin(t * 5.5));
+    const fsh = world().shader('fracturewardfield' + this.sp);
+    if (fsh) fsh.blend = 12 + 6 * Math.abs(Math.sin(t * 3.2));
+  }
+
+  endSprite() {
+    this.clearShield();
   }
 }
 

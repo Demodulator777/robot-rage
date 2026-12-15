@@ -293,6 +293,11 @@ export class RobotBehavior extends Behavior {
     }
   }
 
+  /** Fracture Ward: take no damage for Amount ms. */
+  ward(Amount: LValue) {
+    this.invulnUntil = Math.max(this.invulnUntil, the.milliSeconds + n(Amount));
+  }
+
   /** Phase Step: shift the robot forward, then ignore damage for 0.3 s. */
   phaseStep(Amount: LValue) {
     const dist = n(Amount);
