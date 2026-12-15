@@ -84,6 +84,9 @@ const FIRE = 160;
 const RESPAWN_MS = 6000;
 /** How often the same shot is pressed again (the behavior fires on a key's change). */
 const BURST_MS = 350;
+/** Rank +++ and up: how close the EMP is used, in map pixels. The sphere itself reaches
+ * much further, but an early EMP is wasted when the target is still out of the fight. */
+const EMP_RANGE = 520;
 
 /** Map pixels to the behavior's x/y (VectorToPoint is (1200 + x/4, 200 + y/4)). */
 const robotUnits = (h: number, v: number) => ({ locH: (h - 1200) * 4, locV: (v - 200) * 4 });
@@ -356,7 +359,13 @@ function routePoint(bot: HouseBot, rh: number, rv: number, goal: Waypoint, now: 
     bot.pathGoal = { h: goal.h, v: goal.v };
     bot.pathAt = now;
   }
-  if (!bot.path || bot.path.length === 0) return goal;
+  if (!bot.path || bot.path.length === 0) {
+    if (bot.rank < 3) return goal;
+    // No route: do not fall back to driving straight at a goal that may be across a
+    // pit. Hold on the nearest safe cell until the next replan.
+    const here = nearestFreeCell(g, rh, rv);
+    return here ? cellCenter(g, here) : { h: rh, v: rv };
+  }
   // Advance around corners; look a little further ahead so the steering is smooth. The
   // lookahead point must still be visible, or the robot would cut through a wall.
   while (bot.pathIndex < bot.path.length - 1 && Math.hypot(rh - bot.path[bot.pathIndex].h, rv - bot.path[bot.pathIndex].v) < PATH_STEP) {
@@ -457,6 +466,41 @@ function razorSlotsOf(rd: LValue): number[] {
   return slots;
 }
 
+/** Weapon slots (0-based) that hold the EMP bombs (v36). The EMP is not directional:
+ * it expands from the robot, so it must fire even when the launcher is mounted at the
+ * back and the target is in front. */
+function empSlotsOf(rd: LValue): number[] {
+  const slots: number[] = [];
+  if (!(rd instanceof LPropList)) return slots;
+  const vapen = rd.getaProp(sym('vapen'));
+  if (!(vapen instanceof LList)) return slots;
+  let place = 0;
+  for (let i = 1; i <= vapen.count; i++) {
+    const q = vapen.getAt(i);
+    if (eq(q, sym('v37')) || eq(q, sym('v23'))) continue;
+    place = place + 1;
+    if (eq(q, sym('v36'))) slots.push(place - 1);
+  }
+  return slots;
+}
+
+/** Weapon slots (0-based) that hold the laser cannon (v3). Its beam is instant and
+ * only a few degrees wide, so it must aim at the robot itself, not at a lead point. */
+function laserSlotsOf(rd: LValue): number[] {
+  const slots: number[] = [];
+  if (!(rd instanceof LPropList)) return slots;
+  const vapen = rd.getaProp(sym('vapen'));
+  if (!(vapen instanceof LList)) return slots;
+  let place = 0;
+  for (let i = 1; i <= vapen.count; i++) {
+    const q = vapen.getAt(i);
+    if (eq(q, sym('v37')) || eq(q, sym('v23'))) continue;
+    place = place + 1;
+    if (eq(q, sym('v3'))) slots.push(place - 1);
+  }
+  return slots;
+}
+
 /** Weapon slots (0-based) whose weapon is held to stay active (drill v10, saw v11,
  * rolling pin v12): these spin while the button is held and stop when released, so the
  * button must stay down instead of being toggled. */
@@ -544,6 +588,10 @@ interface HouseBot {
   cloakActivated: boolean;
   /** Weapon slots (0-based) that hold the mini-gun (v35), held while it has a line to shoot. */
   miniGunSlots: number[];
+  /** Weapon slots (0-based) that hold the EMP bombs (v36). */
+  empSlots: number[];
+  /** Weapon slots (0-based) that hold the instant-hit laser (v3). */
+  laserSlots: number[];
   /** Lobby rank of this bot (+ = 1 .. +++++ = 5); 0 for training robots. */
   rank: number;
   /** Until this time (ms) the bot backs away and turns the other way to break a circling dance. */
@@ -597,6 +645,10 @@ interface HouseBot {
   lastTargetV: number;
   lastTargetAt: number;
   lastTargetSp: number;
+  /** EMP charges are used first: no discs are spent until the EMP has gone off. */
+  empNextAt: number;
+  /** Until this time the target may be under the EMP's disable/scramble effect. */
+  empActiveUntil: number;
   flameFiring: boolean;
   lastFlameBurst: number;
 }
@@ -612,7 +664,7 @@ function paintMaps() {
   }
 }
 
-function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRobot4', start: Waypoint, patrol: Waypoint[] | null, maxArmour: number, armed: boolean, clawSlots: number[] = [], respawnAfterDeath = true, human = false, hasNails = false, backSlots: number[] = [], spearSlots: number[] = [], razorSlots: number[] = [], holdSlots: number[] = [], cloakSlots: number[] = [], miniGunSlots: number[] = [], tactic?: 'attack' | 'current' | 'adaptive'): HouseBot {
+function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRobot4', start: Waypoint, patrol: Waypoint[] | null, maxArmour: number, armed: boolean, clawSlots: number[] = [], respawnAfterDeath = true, human = false, hasNails = false, backSlots: number[] = [], spearSlots: number[] = [], razorSlots: number[] = [], holdSlots: number[] = [], cloakSlots: number[] = [], miniGunSlots: number[] = [], empSlots: number[] = [], laserSlots: number[] = [], tactic?: 'attack' | 'current' | 'adaptive'): HouseBot {
   return {
     sp,
     group,
@@ -630,6 +682,8 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     cloakSlots,
     cloakActivated: false,
     miniGunSlots,
+    empSlots,
+    laserSlots,
     rank: 0,
     respawnAfterDeath,
     human,
@@ -672,6 +726,8 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     lastTargetV: start.v,
     lastTargetAt: 0,
     lastTargetSp: 0,
+    empNextAt: 0,
+    empActiveUntil: 0,
   };
 }
 
@@ -756,8 +812,8 @@ export function buildHouseRobot() {
   paintMaps();
   nav = buildNavGrid(currentMap());
   bots = [
-    makeBot(20, 'robot2', 'gRobot2', PATROL[0], PATROL, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd)),
-    makeBot(30, 'robot3', 'gRobot3', HUNTER_START, null, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd)),
+    makeBot(20, 'robot2', 'gRobot2', PATROL[0], PATROL, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd), empSlotsOf(rd), laserSlotsOf(rd)),
+    makeBot(30, 'robot3', 'gRobot3', HUNTER_START, null, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd), empSlotsOf(rd), laserSlotsOf(rd)),
   ];
 
   for (const bot of bots) {
@@ -831,6 +887,10 @@ function deploy(bot: HouseBot) {
   bot.waypoint = 0;
   bot.chasing = false;
   bot.firing = false;
+  bot.razorFiring = false;
+  bot.flameFiring = false;
+  bot.empNextAt = 0;
+  bot.empActiveUntil = 0;
   bot.lastMap = '';
   bot.detourUntil = 0;
   bot.lastProbeAt = the.milliSeconds;
@@ -889,8 +949,8 @@ export function buildLobbyBot() {
   if (vapen instanceof LList) for (let i = 1; i <= vapen.count; i++) if (eq(vapen.getAt(i), sym('v13'))) hasNails = true;
   const _lb = lobbyBotFromOpponent(G.gopponentdata);
   const _rank = _lb?.rank ?? 0;
-  const _tactic = _rank >= 3 ? bestSharedApproach() as 'attack' | 'current' | 'adaptive' | undefined : undefined;
-  const _bot = makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd), _tactic);
+  const _tactic = _rank >= 4 ? 'attack' as const : _rank >= 3 ? ((bestSharedApproach() as 'attack' | 'current' | 'adaptive' | undefined) ?? 'adaptive') : undefined;
+  const _bot = makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd), empSlotsOf(rd), laserSlotsOf(rd), _tactic);
   _bot.flameSlots = flameSlotsOf(rd);
   _bot.rank = _rank;
   bots = [_bot];
@@ -1044,8 +1104,8 @@ export function buildBattleBots() {
     const start = cornerStart(nav!, corners[i] ?? corners[0], usedStarts);
     const _b = lobbyBotFromOpponent(data);
     const _rank = _b?.rank ?? 0;
-    const _tactic = _rank >= 3 ? bestSharedApproach() as 'attack' | 'current' | 'adaptive' | undefined : undefined;
-    const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd), _tactic);
+    const _tactic = _rank >= 4 ? 'attack' as const : _rank >= 3 ? ((bestSharedApproach() as 'attack' | 'current' | 'adaptive' | undefined) ?? 'adaptive') : undefined;
+    const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd), empSlotsOf(rd), laserSlotsOf(rd), _tactic);
     bot.flameSlots = flameSlotsOf(rd);
     bot.rank = _rank;
     bots.push(bot);
@@ -1298,6 +1358,44 @@ function separatePair(a: HouseBot, b: HouseBot) {
   if (!bDead) { b.lastBump = now; b.detourUntil = now + 700 + Math.floor(Math.random() * 600); b.detourSide = Math.random() < 0.5 ? 1 : -1; }
 }
 
+/** Rounds left in a weapon slot (the behavior keeps its ammo counter encrypted). */
+function weaponCharges(bot: HouseBot, slot: number): number {
+  try {
+    const wbeh = sprite(bot.sp + 2 + slot).scriptInstanceList[0] as { amLeft?: string };
+    if (wbeh?.amLeft) return Number(rocket_decrypt(wbeh.amLeft));
+  } catch {
+    // The weapon has not been built yet.
+  }
+  return 0;
+}
+
+/**
+ * The first heading within reach of `want` that does not drive the robot's centre into a
+ * wall, a pit, a trap or off the floor. The route itself is safe, but the random
+ * steering, avoidance turn and reverse detours used to be able to swing a bot straight
+ * over the edge. Returns safe=false when every attempt is blocked; the caller then only
+ * turns and does not drive.
+ */
+function safeHeading(rh: number, rv: number, want: number): { angle: number; safe: boolean } {
+  if (!nav) return { angle: want, safe: true };
+  const offsets = [0, 22, -22, 45, -45, 70, -70, 100, -100, 135, -135, 180];
+  const dists = [40, 78, 116];
+  for (const off of offsets) {
+    const angle = (want + off + 360) % 360;
+    const ca = Math.cos((angle * Math.PI) / 180);
+    const sa = Math.sin((angle * Math.PI) / 180);
+    let clear = true;
+    for (const d of dists) {
+      if (solidAt(nav, rh + ca * d, rv + sa * d, NAV_CLEARANCE)) {
+        clear = false;
+        break;
+      }
+    }
+    if (clear) return { angle, safe: true };
+  }
+  return { angle: want, safe: false };
+}
+
 function step(bot: HouseBot) {
   const marker = sprite(bot.sp);
   const b = marker.behavior(RobotBehavior);
@@ -1338,8 +1436,9 @@ function step(bot: HouseBot) {
     let bestD = Infinity;
     for (const sp of BATTLE_SPRITES) {
       if (sp === bot.sp || battleRobotOut(sp)) continue;
-      // Jitter the distance so bots do not all lock onto the same nearest target.
-      const d = Math.hypot(sprite(sp).locH - rh, sprite(sp).locV - rv) * (0.75 + Math.random() * 0.5);
+      // Jitter the distance so low-rank bots do not all lock onto the same nearest
+      // target. High ranks stay on the genuinely nearest robot and finish it.
+      const d = Math.hypot(sprite(sp).locH - rh, sprite(sp).locV - rv) * (bot.rank < 3 ? 0.75 + Math.random() * 0.5 : 1);
       if (d < bestD) {
         bestD = d;
         targetSp = sp;
@@ -1362,13 +1461,6 @@ function step(bot: HouseBot) {
   const dt = Math.max(1, now - bot.lastTargetAt);
   const tvx = (ph - bot.lastTargetH) / dt;
   const tvy = (pv - bot.lastTargetV) / dt;
-  // Predictive aim for +++ and higher: lead the target.
-  let aimPh = ph, aimPv = pv;
-  if (bot.rank >= 3) {
-    const leadMs = 400;
-    aimPh = ph + tvx * leadMs;
-    aimPv = pv + tvy * leadMs;
-  }
   // Update stored target pos for next frame (use current, not predicted).
   if (now - bot.lastTargetAt >= 16) {
     bot.lastTargetH = ph;
@@ -1377,13 +1469,46 @@ function step(bot: HouseBot) {
     bot.lastTargetSp = targetSp;
   }
   const pdist = Math.hypot(ph - rh, pv - rv);
-  // aimDiff: angle from this robot to the target (predicted for high ranks).
-  let aimDiff = (Math.atan2(aimPv - rv, aimPh - rh) * 180) / Math.PI - b.angle;
-  aimDiff = (((aimDiff + 540) % 360) + 360) % 360 - 180;
-  const targetBehind = Math.abs(aimDiff) > 140;
   // Target speed (map units per ms) and whether it is cornered/stationary.
   const targetSpeed = Math.hypot(tvx, tvy);
-  const stationary = targetSpeed < 0.05;
+  const stationary = targetSpeed < 0.04;
+  const smart = bot.rank >= 3;
+  // Line of sight: do not shoot through walls or barriers.
+  const lineOfSight = !nav || segmentFree(nav, { h: rh, v: rv }, { h: ph, v: pv }, 0);
+
+  // A disc crosses 10 map pixels per 20 fps tick (200 px/s), so at range it spends a
+  // long time in the air. Lead by the actual flight time instead of a fixed 400 ms;
+  // the old lead aimed behind a moving opponent, so discs went where it had been.
+  let discCharges = 0;
+  for (const slot of bot.razorSlots) if (weaponCharges(bot, slot) > 0) discCharges++;
+  let spearCharges = 0;
+  for (const slot of bot.spearSlots) if (weaponCharges(bot, slot) > 0) spearCharges++;
+  const hasProjectileWeapons = discCharges > 0 || spearCharges > 0;
+  const leadAim = smart && !stationary && hasProjectileWeapons;
+  let aimPh = ph;
+  let aimPv = pv;
+  if (leadAim) {
+    const flightMs = Math.min(bot.rank >= 4 ? 1800 : 1400, pdist * 5);
+    const leadScale = bot.rank >= 4 ? 0.95 : 0.8;
+    aimPh = ph + tvx * flightMs * leadScale;
+    aimPv = pv + tvy * flightMs * leadScale;
+    const leadLen = Math.hypot(aimPh - ph, aimPv - pv);
+    if (leadLen > 200) {
+      const k = 200 / leadLen;
+      aimPh = ph + (aimPh - ph) * k;
+      aimPv = pv + (aimPv - pv) * k;
+    }
+  }
+  const angleTo = (h: number, v: number) => {
+    let d = (Math.atan2(v - rv, h - rh) * 180) / Math.PI - b.angle;
+    return (((d + 540) % 360) + 360) % 360 - 180;
+  };
+  const aimCurrentDiff = angleTo(ph, pv);
+  const aimLeadDiff = angleTo(aimPh, aimPv);
+  // aimDiff: the angle the body is trying to put on the target. High ranks track the
+  // projectile lead when they carry one; instant-hit weapons (laser) aim at the robot.
+  const aimDiff = leadAim ? aimLeadDiff : aimCurrentDiff;
+  const targetBehind = Math.abs(aimDiff) > 140;
   let cornered = false;
   if (nav) {
     cornered = ph < nav.boundsLeft + 150 || ph > nav.boundsRight - 150 || pv < nav.boundsTop + 150 || pv > nav.boundsBottom - 150;
@@ -1403,7 +1528,7 @@ function step(bot: HouseBot) {
     bot.circleAngleStart = b.angle;
     bot.circleDistStart = pdist;
   }
-  if (bot.tactic !== 'attack' && bot.chasing && now - bot.circleCheckAt > bot.circleCheckInterval) {
+  if (bot.tactic !== 'attack' && bot.rank < 4 && bot.chasing && now - bot.circleCheckAt > bot.circleCheckInterval) {
     const angleDelta = (((b.angle - bot.circleAngleStart + 540) % 360) + 360) % 360 - 180;
     const distChange = Math.abs(pdist - bot.circleDistStart);
     if (Math.abs(angleDelta) > 90 && distChange < 40 && bot.escapePendingAt === 0 && now > bot.escapeUntil + 1000) {
@@ -1417,7 +1542,7 @@ function step(bot: HouseBot) {
     bot.circleDistStart = pdist;
   }
   // When the scheduled time arrives, begin a short back-up + turn.
-  if (bot.escapePendingAt > 0 && now >= bot.escapePendingAt) {
+  if (bot.escapePendingAt > 0 && now >= bot.escapePendingAt && bot.rank < 4) {
     bot.escapePendingAt = 0;
     bot.escapeUntil = now + bot.escapeDuration;
   }
@@ -1434,6 +1559,12 @@ function step(bot: HouseBot) {
   // Being dragged by an opponent's claw: fire the weapons that do not need aiming.
   const grabbed = b.state?.name === 'fast';
   let goal: Waypoint;
+  // High ranks lead a moving target even while driving at it, so the body is already
+  // pointed at the intercept point when the disc leaves the launcher.
+  const chaseGoal: Waypoint = smart && leadAim && pdist < 430 && lineOfSight &&
+    (!nav || segmentFree(nav, { h: rh, v: rv }, { h: aimPh, v: aimPv }))
+    ? { h: aimPh, v: aimPv }
+    : { h: ph, v: pv };
   if (bot.patrol) {
     if (bot.tactic === 'attack') {
       bot.chasing = !playerOut;
@@ -1449,7 +1580,7 @@ function step(bot: HouseBot) {
     // Out of the lane after a chase: come back down to it first (the left opening is
     // clear of the barrier, the right side of the block), then resume the patrol.
     goal = bot.chasing
-      ? { h: ph, v: pv }
+      ? chaseGoal
       : rv < LANE_V - 80
         ? { h: rh < 1070 ? bot.patrol[0].h : bot.patrol[1].h, v: LANE_V }
         : bot.patrol[bot.waypoint];
@@ -1458,7 +1589,7 @@ function step(bot: HouseBot) {
     // out of the game it works through its search waypoints.
     bot.chasing = !playerOut;
     if (bot.chasing) {
-      goal = { h: ph, v: pv };
+      goal = chaseGoal;
     } else {
       const wp = SEARCH[bot.waypoint];
       if (Math.hypot(wp.h - rh, wp.v - rv) < 55) bot.waypoint = (bot.waypoint + 1) % SEARCH.length;
@@ -1546,9 +1677,21 @@ function step(bot: HouseBot) {
     }
   }
 
-  // Randomness keeps bots from acting in sync.
-  if (bot.tactic !== 'attack' && bot.chasing && Math.random() < 0.12) {
+  // Randomness keeps low-rank bots from acting in sync. +++ and higher steer at the
+  // route instead of jittering, which used to swing them into pits and off edges.
+  if (bot.rank < 3 && bot.tactic !== 'attack' && bot.chasing && Math.random() < 0.12) {
     want = (want + (Math.random() < 0.5 ? -55 : 55) + 360) % 360;
+  }
+
+  // Never drive a high-rank bot's centre into a wall, pit, trap or off the floor. This
+  // guards the final heading after avoidance and detours, not the A* route itself.
+  let headingSafe = true;
+  // A claw robot dragging its opponent is deliberately driving them onto a hazard, so
+  // the hazard guard must not veto that goal.
+  if (bot.rank >= 3 && !holding) {
+    const safe = safeHeading(rh, rv, want);
+    want = safe.angle;
+    headingSafe = safe.safe;
   }
 
   let diff = want - b.angle;
@@ -1556,11 +1699,18 @@ function step(bot: HouseBot) {
 
   const keys = ['0', '0', '0', '0', '0', '0', '0', '0'];
   // Arcs toward the target: turn while driving, straighten when nearly on course.
-  const driving = Math.abs(diff) < 45;
+  const driving = headingSafe && Math.abs(diff) < 45;
+  // High ranks need a tight dead zone: a laser ray is only a few degrees wide, so
+  // stopping the turn at 18 degrees off the target guarantees a miss.
+  const turnDeadzone = bot.rank >= 3 ? 3 : 18;
   const goalDist = Math.hypot(goal.h - rh, goal.v - rv);
   // Behind a wall the direct line is blocked even when the player is close: keep driving
   // until the route has taken the robot around it.
   const gm = currentMap();
+  // Reversing is only safe when there is floor behind the robot: the old detours could
+  // back a bot straight into a pit while turning away from a wall.
+  const rearSafe = !nav || bot.rank < 3 ||
+    !solidAt(nav, rh - Math.cos((b.angle * Math.PI) / 180) * 80, rv - Math.sin((b.angle * Math.PI) / 180) * 80, NAV_CLEARANCE);
   const opponentOnHazard = holding && (
     gm.traps.some((t) => ph >= t.left && ph <= t.right && pv >= t.top && pv <= t.bottom) ||
     (gm.pit !== null && ph >= gm.pit.left && ph <= gm.pit.right && pv >= gm.pit.top && pv <= gm.pit.bottom)
@@ -1573,11 +1723,11 @@ function step(bot: HouseBot) {
   // Prioritize fighting with the front: always turn to face the target head-on, even
   // when back weapons are mounted, instead of swinging the back toward it.
   const turnDiff = diff;
-  if (turnDiff > 18) keys[1] = '1';
-  else if (turnDiff < -18) keys[0] = '1';
+  if (turnDiff > turnDeadzone) keys[1] = '1';
+  else if (turnDiff < -turnDeadzone) keys[0] = '1';
   if (bot.human && lowBattery) {
     // Trick: pushing left+right moves forward without spending battery.
-    if (Math.abs(diff) <= 18 && driving && !closeEnough) {
+    if (Math.abs(diff) <= turnDeadzone && driving && !closeEnough) {
       keys[0] = '1';
       keys[1] = '1';
     }
@@ -1603,7 +1753,7 @@ function step(bot: HouseBot) {
     keys[0] = '0';
     keys[2] = '0';
     keys[bot.detourSide > 0 ? 1 : 0] = '1';
-    keys[3] = '1';
+    keys[3] = rearSafe ? '1' : '0';
   }
 
   // Break a circling dance: back up and turn the opposite way for a random 5-10s.
@@ -1611,7 +1761,7 @@ function step(bot: HouseBot) {
     keys[0] = '0';
     keys[1] = '0';
     keys[2] = '0';
-    keys[3] = '1';
+    keys[3] = rearSafe ? '1' : '0';
     if (bot.escapeSide > 0) keys[1] = '1';
     else keys[0] = '1';
   }
@@ -1624,11 +1774,29 @@ function step(bot: HouseBot) {
   // Aggression mode: healthy robots (high armour) fire from further away.
   // Full-on-attack bots fire from further away.
   const fireRange = bot.tactic === 'attack' ? 300 : (num(pget(ds, 'pansar')) > 80 ? 220 : FIRE);
-  // Line of sight: do not shoot through walls or barriers.
-  const lineOfSight = !nav || segmentFree(nav, { h: rh, v: rv }, { h: ph, v: pv }, 0);
-  const inRange = bot.armed && bot.chasing && pdist < fireRange && lineOfSight && (Math.abs(aimDiff) < 30 || (targetBehind && bot.backSlots.length > 0));
-  // targetBehind already defined above.
+  const inRange = bot.armed && bot.chasing && pdist < fireRange && lineOfSight;
   const batteryOk = num(pget(ds, 'energy')) > 0;
+  // A ray or disc only hits if the body is pointed almost exactly at it. The old 30
+  // degree gate fired the laser whenever the target was roughly in front, which is why
+  // even a stationary robot was missed at range.
+  const aimTolerance = (radius: number, min: number, max: number) =>
+    Math.max(min, Math.min(max, (Math.atan2(radius, Math.max(40, pdist)) * 180) / Math.PI));
+  const projectileTol = aimTolerance(34, 4, 14);
+  // While the EMP effect is running the target is disabled or scrambled, so the discs
+  // can be unloaded with a little more margin instead of waiting for a perfect line.
+  const discTol = aimTolerance(38, 4, 15) + (bot.empActiveUntil > now ? 4 : 0);
+  const laserTol = aimTolerance(26, 3, 10);
+  // EMP first: it is not directional, so it fires even when mounted at the back and
+  // the target is in front. While it is available no discs are spent; once it goes
+  // off, the discs are unloaded into the disabled/scrambled target.
+  const empSlot = bot.empSlots.find((slot) => slot >= 0 && slot < 3 && weaponCharges(bot, slot) > 0);
+  const empPending = bot.rank >= 3 && bot.armed && bot.chasing && !playerOut &&
+    pdist < EMP_RANGE && now >= bot.empNextAt && empSlot !== undefined;
+  if (empPending && empSlot !== undefined && batteryOk) {
+    keys[4 + empSlot] = '1';
+    bot.empNextAt = now + 11000;
+    bot.empActiveUntil = now + 10000;
+  }
     if (bot.droppingNails && batteryOk) {
     // Drop all nails in one place: toggle the weapon keys rapidly.
     if (now - bot.lastBurst > 120) {
@@ -1722,9 +1890,21 @@ function step(bot: HouseBot) {
         if (bot.holdSlots.includes(slot)) continue;
         if (bot.cloakSlots.includes(slot)) continue;
         if (bot.miniGunSlots.includes(slot)) continue;
+        if (bot.empSlots.includes(slot) && bot.rank >= 3) continue;
         const isBack = bot.backSlots.includes(slot);
         if (isBack && !targetBehind) continue;
         if (!isBack && targetBehind) continue;
+        if (bot.rank >= 3) {
+          const isLaser = bot.laserSlots.includes(slot);
+          if (isLaser || bot.spearSlots.includes(slot)) {
+            const err = isLaser ? aimCurrentDiff : aimLeadDiff;
+            const tol = isLaser ? laserTol : projectileTol;
+            const onTarget = isBack ? 180 - Math.abs(err) <= tol : Math.abs(err) <= tol;
+            if (!onTarget) continue;
+          }
+        } else if (!isBack && Math.abs(aimCurrentDiff) >= 30) {
+          continue;
+        }
         // Spear gun: keep the last spear for a killing shot.
         if (bot.spearSlots.includes(slot)) {
           try {
@@ -1746,12 +1926,19 @@ function step(bot: HouseBot) {
     }
     // Razor discs: spam as fast as possible. Rear discs can fire while driving by,
     // so they trigger once the target is to the side or behind (not only directly behind).
-    if (bot.razorFiring) {
+    if (bot.razorFiring && !empPending) {
       for (const slot of bot.razorSlots) {
         if (slot < 0 || slot >= 3) continue;
         const isBack = bot.backSlots.includes(slot);
-        if (isBack && Math.abs(aimDiff) <= 90) continue;
-        if (!isBack && targetBehind) continue;
+        if (bot.rank >= 3) {
+          const err = Math.abs(aimLeadDiff);
+          const onTarget = isBack ? 180 - err <= discTol : err <= discTol;
+          if (!onTarget) continue;
+        } else {
+          if (isBack && Math.abs(aimDiff) <= 90) continue;
+          if (!isBack && targetBehind) continue;
+          if (!isBack && Math.abs(aimCurrentDiff) >= 30) continue;
+        }
         keys[4 + slot] = '1';
       }
     }
@@ -1770,6 +1957,7 @@ function step(bot: HouseBot) {
         const isBack = bot.backSlots.includes(slot);
         if (isBack && !targetBehind) continue;
         if (!isBack && targetBehind) continue;
+        if (bot.rank < 3 && !isBack && Math.abs(aimCurrentDiff) >= 30) continue;
         keys[4 + slot] = '1';
       }
     }
@@ -1800,7 +1988,9 @@ function step(bot: HouseBot) {
     for (const slot of bot.miniGunSlots) {
       if (slot < 0 || slot >= 3) continue;
       const isBack = bot.backSlots.includes(slot);
-      const aimed = isBack ? targetBehind : !targetBehind && Math.abs(aimDiff) < 25;
+      const aimed = bot.rank >= 3
+        ? (isBack ? 180 - Math.abs(aimLeadDiff) : Math.abs(aimLeadDiff)) <= Math.max(5, projectileTol)
+        : isBack ? targetBehind : !targetBehind && Math.abs(aimDiff) < 25;
       const hold = lineOfSight && aimed && bot.chasing;
       keys[4 + slot] = hold ? '1' : '0';
     }
