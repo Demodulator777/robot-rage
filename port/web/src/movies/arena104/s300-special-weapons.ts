@@ -9,6 +9,7 @@
 import { member, sendSprite, the } from '../../director';
 import { DImage } from '../../director/image';
 import { Group3D, Model, ModelResource, type Shader } from '../../director/s3d';
+import * as THREE from 'three';
 import { LList, LPropList, lingoEquals, lingoString, num, rgb, sym, vector, type LSymbol, type LValue, type LVector } from '../../lingo';
 import { playsound } from '../robotwars/s030-soundscript';
 import { robotSuffix, sp, world } from './weapon-util';
@@ -630,6 +631,37 @@ export class VapenV42 {
     showAmmo(rn, n, this.amLeft);
   }
 
+  /** World positions of every barrel tip in the proxy model (3 for the edited GLB). */
+  private tipMuzzles(fx: number, fy: number): LVector[] {
+    const suffix = robotSuffix(this.robotSp);
+    const out: LVector[] = [];
+    const g = world().group('proxyionlance' + suffix);
+    if (g) {
+      g.obj.updateMatrixWorld(true);
+      g.obj.traverse((o: any) => {
+        if (o instanceof THREE.Mesh && typeof o.name === 'string') {
+          const n = o.name.toLowerCase();
+          if (n.startsWith('tip') && !n.includes('cone')) {
+            const v = new THREE.Vector3();
+            o.getWorldPosition(v);
+            out.push(vector(v.x + fx * 6, v.y, v.z + fy * 6));
+          }
+        }
+      });
+    }
+    if (out.length === 0) {
+      const tip = world().model('proxyionlancetip' + suffix) as Model | undefined;
+      if (tip) {
+        out.push(vector(tip.worldPosition.x + fx * 6, tip.worldPosition.y, tip.worldPosition.z + fy * 6));
+      }
+    }
+    if (out.length === 0) {
+      const p = posOf(this.robotSp);
+      if (p) out.push(vector(p.x + fx * 250, p.y + 82, p.z + fy * 250));
+    }
+    return out;
+  }
+
   fire(buttondown: LValue) {
     if (!buttondown || now() < this.pNext) return;
     if (this.amLeft <= 0) {
@@ -645,60 +677,70 @@ export class VapenV42 {
     const back = firesBackward(this.robotSp, this.weaponNumber);
     const fx = back ? -hx : hx;
     const fy = back ? -hy : hy;
+    // The edited GLB has three barrels (three "tip" meshes). Collect every tip so
+    // the lance fires from all of them and covers a wider area. Fall back to the
+    // single chassis-based beam when no tips are found (GLB not loaded yet, or the
+    // primitive fallback model).
+    const muzzles = this.tipMuzzles(fx, fy);
     const hits: { s: number; t: number }[] = [];
     for (const s of robotList(this.robotSp)) {
       const q = posOf(s)!;
-      const rx = q.x - p.x;
-      const rz = q.z - p.z;
-      const t = rx * fx + rz * fy;
-      const perp = Math.abs(rx * fy - rz * fx);
-      if (t > 0 && t < 2500 && perp < 140) hits.push({ s, t });
+      let bestT = Infinity;
+      let hit = false;
+      for (const mz of muzzles) {
+        const rx = q.x - mz.x;
+        const rz = q.z - mz.z;
+        const t = rx * fx + rz * fy;
+        const perp = Math.abs(rx * fy - rz * fx);
+        if (t > 0 && t < 2500 && perp < 140) {
+          hit = true;
+        }
+        if (t < bestT) bestT = t;
+      }
+      if (hit) hits.push({ s, t: bestT });
     }
     hits.sort((a, b) => a.t - b.t);
     hits.slice(0, 2).forEach((h, i) => {
       sendSprite(h.s, 'damage', i === 0 ? 12 : 6, sym('splitter'));
       sendSprite(0, 'createSparkle', posOf(h.s) ?? p);
     });
-    const len = hits.length ? Math.min(2500, hits[hits.length - 1].t + 150) : 2500;
-    // The lance's muzzle, not the chassis centre: the proxy's tip is the model that
-    // actually points down the barrel (the rear mount's proxy is turned 180 degrees).
-    const tip = world().model('proxyionlancetip' + robotSuffix(this.robotSp)) as Model | undefined;
-    const muzzle = tip
-      ? vector(tip.worldPosition.x + fx * 6, tip.worldPosition.y, tip.worldPosition.z + fy * 6)
-      : vector(p.x + fx * 250, p.y + 82, p.z + fy * 250);
-    const start = Math.max(0, (muzzle.x - p.x) * fx + (muzzle.z - p.z) * fy);
-    const beamLen = Math.max(40, len - start);
+    const maxHitT = hits.length ? Math.max(...hits.map((h) => h.t)) : 2500;
+    const minStart = Math.min(...muzzles.map((mz) => Math.max(0, (mz.x - p.x) * fx + (mz.z - p.z) * fy)));
+    const beamLen = Math.max(40, Math.min(2500, maxHitT - minStart + 150));
     // A white ion core inside a wider translucent cyan sheath, with a muzzle bloom.
     // The beam follows the chassis for its short life, so a turn keeps it on the lance.
     const core = glowShader('ionlancecore' + this.sp, [225, 255, 255], 95);
     const sheath = glowShader('ionlancesheath' + this.sp, [70, 225, 255], 34);
     const yaw = Math.atan2(fx, fy) / DEG;
-    const mid = vector(muzzle.x + (fx * beamLen) / 2, muzzle.y, muzzle.z + (fy * beamLen) / 2);
     const chassis = sp(this.robotSp, 'pRobot') as Group3D | undefined;
     const follow = chassis?.parent;
-    if (core) {
-      const m = boxModel('ionlancecorebeam' + this.sp, [3, 3, beamLen], core);
-      m.worldPosition = mid;
-      m.transform.rotation = vector(0, yaw, 0);
-      if (follow) follow.addChild(m);
-      this.beamParts.push(m);
-    }
-    if (sheath) {
-      const m = boxModel('ionlancesheathbeam' + this.sp, [16, 16, beamLen], sheath);
-      m.worldPosition = mid;
-      m.transform.rotation = vector(0, yaw, 0);
-      if (follow) follow.addChild(m);
-      this.beamParts.push(m);
-      const flash = sphereModel('ionlancemuzzle' + this.sp, 15, sheath);
-      flash.worldPosition = muzzle;
-      if (follow) follow.addChild(flash);
-      this.beamParts.push(flash);
-      const last = hits.length ? posOf(hits[hits.length - 1].s) : undefined;
-      if (last) {
-        const impact = sphereModel('ionlanceimpact' + this.sp, 12, core ?? sheath);
-        impact.worldPosition = last;
-        this.beamParts.push(impact);
+    for (const mz of muzzles) {
+      const mid = vector(mz.x + (fx * beamLen) / 2, mz.y, mz.z + (fy * beamLen) / 2);
+      if (core) {
+        const m = boxModel('ionlancecorebeam' + this.sp + '_' + muzzles.indexOf(mz), [3, 3, beamLen], core);
+        m.worldPosition = mid;
+        m.transform.rotation = vector(0, yaw, 0);
+        if (follow) follow.addChild(m);
+        this.beamParts.push(m);
       }
+      if (sheath) {
+        const m = boxModel('ionlancesheathbeam' + this.sp + '_' + muzzles.indexOf(mz), [16, 16, beamLen], sheath);
+        m.worldPosition = mid;
+        m.transform.rotation = vector(0, yaw, 0);
+        if (follow) follow.addChild(m);
+        this.beamParts.push(m);
+        const flash = sphereModel('ionlancemuzzle' + this.sp + '_' + muzzles.indexOf(mz), 15, sheath);
+        flash.worldPosition = mz;
+        if (follow) follow.addChild(flash);
+        this.beamParts.push(flash);
+      }
+    }
+    const last = hits.length ? posOf(hits[hits.length - 1].s) : undefined;
+    if (last && sheath) {
+      const impact = sphereModel('ionlanceimpact' + this.sp, 12, core ?? sheath);
+      impact.worldPosition = last;
+      if (follow) follow.addChild(impact);
+      this.beamParts.push(impact);
     }
     this.pBeamEnd = now() + 160;
     playsound('laserhit', 255);
