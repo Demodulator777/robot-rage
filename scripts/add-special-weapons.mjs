@@ -17,13 +17,13 @@ const write = (p, data, indent) => fs.writeFileSync(path.join(root, p), JSON.str
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
 const WEAPONS = [
-  { id: "v40", name: "Arc Tether", price: 450, desc: ["Charges: 3", "Drains up to 500 energy", "and restores 250 to you."] },
-  { id: "v41", name: "Ghost Protocol Projector", price: 320, desc: ["Deploys a holographic decoy", "that draws fire."] },
-  { id: "v42", name: "Ion Lance", price: 420, desc: ["Charges: 20", "Piercing bolt: 12 damage,", "6 to a robot behind."] },
-  { id: "v43", name: "Fracture Ward", price: 350, desc: ["1 charge", "Shard burst when hit", "from behind or the side."] },
-  { id: "v44", name: "Nano-Regen Cloud", price: 500, desc: ["Charges: 5", "Heals 10 armour every 2 s", "for 10 s in its cloud."] },
-  { id: "v45", name: "Phase Step", price: 600, desc: ["1 charge", "Blinks 2 robot lengths", "forward, briefly invulnerable."] },
-  { id: "v46", name: "Sticky EMP Slug", price: 280, desc: ["Charges: 3", "Sticks or lies as a trap;", "disables weapons for 3-5 s."] },
+  { id: "v40", name: "Arc Tether", price: 450, weight: 2, place: "Tower", space: 2, desc: ["Charges: 3", "Drains up to 500 energy", "and restores 250 to you."] },
+  { id: "v41", name: "Ghost Protocol Projector", price: 320, weight: 2, place: "Back", space: 2, desc: ["Deploys a holographic decoy", "that draws fire."] },
+  { id: "v42", name: "Ion Lance", price: 420, weight: 3, place: "Front/Back", space: 3, desc: ["Charges: 20", "Piercing bolt: 12 damage,", "6 to a robot behind."] },
+  { id: "v43", name: "Fracture Ward", price: 350, weight: 3, place: "Back", space: 2, desc: ["1 charge", "Shard burst when hit", "from behind or the side."] },
+  { id: "v44", name: "Nano-Regen Cloud", price: 500, weight: 2, place: "Tower", space: 2, desc: ["Charges: 5", "Heals 10 armour every 2 s", "for 10 s in its cloud."] },
+  { id: "v45", name: "Phase Step", price: 600, weight: 1, place: "Tower", space: 2, desc: ["Charges: 5", "Blinks 2 robot lengths", "forward, briefly invulnerable."] },
+  { id: "v46", name: "Sticky EMP Slug", price: 280, weight: 2, place: "Front/Back", space: 2, desc: ["Charges: 3", "Sticks or lies as a trap.", "Press fire again to detonate.", "Stuns the target for 3-5 s."] },
 ];
 
 const IDS = WEAPONS.map((w) => w.id);
@@ -78,14 +78,17 @@ let nextText = 324;
 for (const w of WEAPONS) {
   nextDesc += 1;
   nextText += 1;
-  const body = w.desc.join("\r");
+  const req = ["", "Requirements:", `Space: ${w.space.toFixed(1)}`];
+  if (w.place === "Tower") req.push("Tower");
+  const body = [`Weight: ${w.weight.toFixed(1)} kg`, `Placement: ${w.place}`, ...w.desc, ...req].join("\r");
   const head = w.name;
+  const text = `${head}\rPrice: ${w.price} credits\r${body}`;
   const d = clone(descBase);
   d.num = nextDesc;
   d.name = w.id + " desc";
-  d.text.text = `${head}\rPrice: ${w.price} credits\r${body}`;
+  d.text.text = text;
   d.text.paragraphRuns = [[0, 1], [head.length + 1, 0]];
-  d.text.size = [170, 150];
+  d.text.size = [170, text.split("\r").length * 15];
   d.text.spans = [
     { bold: true, color: "#ffdddddd", font: "Verdana", italic: false, size: 10, text: head + "\r", underline: false },
     { bold: false, color: "#ffdddddd", font: "Verdana", italic: false, size: 10, text: "Price: ", underline: false },

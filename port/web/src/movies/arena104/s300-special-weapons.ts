@@ -29,8 +29,8 @@ const robotList = (self: number) => ROBOTS.filter((s) => s !== self && posOf(s) 
 
 /** Own damageStatus's pansar. */
 const pansarOf = (s: number): number => {
-  const ds = sp(s, 'damageStatus') as { pansar?: LValue } | undefined;
-  return ds ? num(ds.pansar) : 0;
+  const ds = sp(s, 'damageStatus') as LPropList | undefined;
+  return ds ? num(ds.getaProp(sym('pansar'))) : 0;
 };
 
 function heading(s: number): [number, number, number] {
@@ -752,8 +752,11 @@ export class VapenV43 {
     });
     if (enemy === undefined) return;
     this.amLeft = 0;
+    // Throw the attacker away from us: hopp uses the named model as the blast point.
+    const suffix = robotSuffix(this.robotSp);
+    const core = world().model('proxyfracturecore' + suffix) ?? world().model('proxyfractureplate' + suffix);
+    if (core) sendSprite(enemy, 'hopp', core.name, 35);
     sendSprite(enemy, 'damage', 12, sym('splitter'));
-    sendSprite(enemy, 'hopp', 'fracture', 35);
     sendSprite(0, 'createSparkle', me);
     sendSprite(0, 'createSparkle', me);
     playsound('hit_33', 255);
@@ -874,14 +877,14 @@ export class VapenV44 {
   }
 }
 
-/** 6. Phase Step: a 0.3 s invulnerable blink two robot lengths forward. */
+/** 6. Phase Step: five 0.3 s invulnerable blinks two robot lengths forward. */
 export class VapenV45 {
   robotNumber: number;
   robotSp: number;
   robot2Sp: number;
   weaponNumber: number;
   sp: number;
-  amLeft = 1;
+  amLeft = 5;
 
   constructor(sp0: number, rn: number, rsp: number, n: number) {
     this.sp = sp0;
@@ -889,11 +892,17 @@ export class VapenV45 {
     this.robotSp = rsp;
     this.robot2Sp = rsp === 10 ? 20 : 10;
     this.weaponNumber = n;
+    showAmmo(rn, n, this.amLeft);
   }
 
   fire(buttondown: LValue) {
-    if (!buttondown || this.amLeft <= 0) return;
+    if (!buttondown) return;
+    if (this.amLeft <= 0) {
+      playsound('noammo', 255);
+      return;
+    }
     this.amLeft -= 1;
+    showAmmo(this.robotNumber, this.weaponNumber, this.amLeft);
     const p = posOf(this.robotSp);
     if (p) {
       sendSprite(0, 'createSparkle', p);
@@ -921,9 +930,10 @@ export class VapenV46 {
   dirX = 0;
   dirZ = 0;
   travelled = 0;
+  slugY = 0;
   pDet = 0;
-  pRelease = 0;
   targetSp?: number;
+  effects: { target: number; pRelease: number }[] = [];
 
   constructor(sp0: number, rn: number, rsp: number, n: number) {
     this.sp = sp0;
@@ -935,7 +945,17 @@ export class VapenV46 {
   }
 
   fire(buttondown: LValue) {
-    if (!buttondown || this.state !== sym('idle') || this.amLeft <= 0) return;
+    if (!buttondown) return;
+    // A second press while a slug is in the air, stuck or waiting as a trap
+    // detonates it at once; the weapon is then free to fire another.
+    if (this.state !== sym('idle')) {
+      this.detonate();
+      return;
+    }
+    if (this.amLeft <= 0) {
+      playsound('noammo', 255);
+      return;
+    }
     const p = posOf(this.robotSp);
     if (!p) return;
     this.amLeft -= 1;
@@ -947,72 +967,98 @@ export class VapenV46 {
     this.dirX = fx;
     this.dirZ = fy;
     this.travelled = 0;
+    this.targetSp = undefined;
+    // The robot group sits at floor height; travel at body height, not at y = 40
+    // far above the arena floor.
+    this.slugY = p.y + 60;
     const sh = glowShader('empslug' + this.sp, [230, 190, 40], 100);
     if (!sh) return;
     this.slug = boxModel('empslug' + this.sp, [16, 16, 26], sh);
-    this.slug.worldPosition = vector(p.x + fx * 130, 40, p.z + fy * 130);
+    this.slug.worldPosition = vector(p.x + fx * 130, this.slugY, p.z + fy * 130);
     this.slug.transform.rotation = vector(0, Math.atan2(fx, fy) / DEG, 0);
     this.state = sym('fly');
     playsound('placenail', 255);
   }
 
+  private flatDist(a: LVector, b: LVector): number {
+    return Math.hypot(a.x - b.x, a.z - b.z);
+  }
+
+  /** Nearest live enemy within radius of a world point (flat distance). */
+  private enemyNear(at: LVector, radius: number): number | undefined {
+    return robotList(this.robotSp).find((s) => {
+      const q = posOf(s);
+      return !!q && this.flatDist(q, at) < radius;
+    });
+  }
+
+  private applyEmp(target: number) {
+    sendSprite(target, 'emp', sym('dis'));
+    const release = now() + 3000 + Math.random() * 2000;
+    const active = this.effects.find((e) => e.target === target);
+    if (active) active.pRelease = release;
+    else this.effects.push({ target, pRelease: release });
+  }
+
   private burst(at: LVector) {
-    const m = this.slug;
     sendSprite(0, 'createSparkle', at);
     sendSprite(0, 'createSparkle', at);
     playsound('emp_sound', 255);
-    if (m && world().model(m.name)) world().deleteModel(m.name);
+  }
+
+  /** Detonate the live slug, wherever it is, and apply the EMP to a robot inside the blast. */
+  private detonate() {
+    const m = this.slug;
+    if (!m) {
+      this.state = sym('idle');
+      return;
+    }
+    const at = m.worldPosition;
+    this.burst(at);
+    const target = this.enemyNear(at, 260);
+    if (target !== undefined) this.applyEmp(target);
+    if (world().model(m.name)) world().deleteModel(m.name);
     this.slug = undefined;
+    this.targetSp = undefined;
+    this.state = sym('idle');
   }
 
   prepareFrame() {
+    // End each 3-5 s stun a little after it was applied.
+    if (this.effects.length) {
+      for (const e of this.effects) if (now() >= e.pRelease) sendSprite(e.target, 'noemp');
+      this.effects = this.effects.filter((e) => now() < e.pRelease);
+    }
     const m = this.slug;
     if (!m) return;
     const p = m.worldPosition;
     if (this.state === sym('fly')) {
       const step = 16;
-      m.worldPosition = vector(p.x + this.dirX * step, 40, p.z + this.dirZ * step);
+      const nx = p.x + this.dirX * step;
+      const nz = p.z + this.dirZ * step;
+      m.worldPosition = vector(nx, this.slugY, nz);
       this.travelled += step;
-      const hit = robotList(this.robotSp).find((s) => {
-        const q = posOf(s);
-        return !!q && q.distanceTo(m.worldPosition) < 130;
-      });
+      const at = vector(nx, this.slugY, nz);
+      const hit = this.enemyNear(at, 130);
       if (hit !== undefined) {
         this.targetSp = hit;
         this.state = sym('stuck');
         this.pDet = now() + 1500;
       } else if (this.travelled > 2400) {
         this.state = sym('trap');
-        this.pDet = now() + 60000;
       }
     } else if (this.state === sym('trap')) {
-      const near = robotList(this.robotSp).find((s) => {
-        const q = posOf(s);
-        return !!q && q.distanceTo(m.worldPosition) < 210;
-      });
+      const near = this.enemyNear(p, 210);
       if (near !== undefined) {
-        const t = near;
-        this.targetSp = t;
-        this.state = sym('armed');
-        this.pRelease = now() + 3000 + Math.random() * 2000;
-        this.burst(m.worldPosition);
-        sendSprite(t, 'emp', sym('dis'));
+        this.targetSp = near;
+        this.detonate();
       }
     } else if (this.state === sym('stuck')) {
-      if (now() >= this.pDet) {
-        const t = this.targetSp!;
-        const q = posOf(t);
-        this.state = sym('armed');
-        this.pRelease = now() + 3000 + Math.random() * 2000;
-        this.burst(q ?? p);
-        sendSprite(t, 'emp', sym('dis'));
+      if (this.targetSp !== undefined) {
+        const q = posOf(this.targetSp);
+        if (q) m.worldPosition = vector(q.x, this.slugY, q.z);
       }
-    } else if (this.state === sym('armed')) {
-      if (now() >= this.pRelease) {
-        if (this.targetSp !== undefined) sendSprite(this.targetSp, 'noemp');
-        this.targetSp = undefined;
-        this.state = sym('idle');
-      }
+      if (now() >= this.pDet) this.detonate();
     }
   }
 }

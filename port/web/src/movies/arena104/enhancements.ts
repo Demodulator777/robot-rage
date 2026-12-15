@@ -58,9 +58,6 @@
 //   jump past 2 and the draw never came, or reach 2 with one robot flat. The port counts
 //   each robot once per round: gBatt holds bit 1 for this robot, bit 2 for the opponent,
 //   and the draw comes at 3 (?quirks=batt restores the original).
-// - EMP up close: an EMP scrambles a distant robot and disables a nearer one, but one
-//   within 2200 units got the blue bubble and no effect. It's disabled too
-//   (?quirks=emp restores the original).
 // - The opponent's Armour Regenerator: turning off, it wrote OFF over the local user's own
 //   ammo counter in that slot, and it stopped at the local user's armour instead of its
 //   owner's (?quirks=regen restores the original).
@@ -89,7 +86,6 @@ export const arenaFixes = {
   bothReport: !quirks.includes('results'),
   awayLoss: !quirks.includes('away'),
   batteryTie: !quirks.includes('batt'),
-  empClose: !quirks.includes('emp'),
   regenOwner: !quirks.includes('regen'),
 };
 if (!arenaFixes.ambient) mutedSounds.add('ambient sound');

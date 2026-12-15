@@ -1,13 +1,13 @@
 // arena104 behavior 248 "vapen v36": the EMP. A press (3 charges) sends out a growing
 // blue sphere from the robot; if it reaches the other robot while still small it wraps
-// it in a sphere for 10 s and stuns it (radius over 10) or scrambles its keys (over 20).
+// it in a sphere for 10 s. The hit has one of three random effects: disable the robot,
+// scramble its controls, or do nothing.
 
 import { G, member, sendSprite, the } from '../../director';
 import type { Group3D, Model, ModelResource, Shader } from '../../director/s3d';
 import { add, lingoString, mod, mul, num, rgb, sym, vector, type LSymbol, type LValue, type LVector } from '../../lingo';
 import { playsound } from '../robotwars/s030-soundscript';
 import { rocket_decrypt, rocket_encrypt } from '../robotwars/s072-rocket-encrypt';
-import { arenaFixes } from './enhancements';
 import { eq, world } from './weapon-util';
 
 // global gPartDescription, world, gPlayerNumber, gGamePlace
@@ -150,14 +150,10 @@ export class VapenV36 {
                 m3.transform.scale = vector(20, 20, 20);
                 m3.shader.blend = 50;
                 this.pHit = 1;
-                if (this.size > 20) {
-                  sendSprite(this.robot2Sp, 'emp', sym('scr'));
-                } else {
-                  // The closest robots got nothing but the bubble (arenaFixes.empClose).
-                  if (this.size > 10 || arenaFixes.empClose) {
-                    sendSprite(this.robot2Sp, 'emp', sym('dis'));
-                  }
-                }
+                // One of three outcomes at random: disable, scramble or no effect.
+                // RobotBehavior.emp rolls on the target's own arena and syncs the
+                // result to the opponent's copy.
+                sendSprite(this.robot2Sp, 'emp', sym('roll'));
                 this.pstartTime = the.milliSeconds;
                 this.pblend = 50;
               }

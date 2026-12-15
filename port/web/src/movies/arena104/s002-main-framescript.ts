@@ -1005,6 +1005,10 @@ export class MainFramescript {
       sendSprite(this.opponentSp, s('receivedEvent'), pget(content, 'x'), pget(content, 'y'), pget(content, 'dx'), pget(content, 'dy'), pget(content, 'angle'), pget(content, 'speed'), lag);
       sendSprite(this.opponentSp, s('keyEvent'), pget(content, 'keymap'), lag);
       sendSprite(this.opponentSp, s('updateDamage'), pget(content, 'ds'));
+    } else if (eq(subject, 'empstate')) {
+      sendSprite(this.opponentSp, s('empSync'), pget(content, 'typ'));
+    } else if (eq(subject, 'empclear')) {
+      sendSprite(this.opponentSp, s('empSyncClear'));
     } else if (eq(subject, 'ready')) {
       G.gOpIP = pget(content, 'ip');
       // lag is still VOID here.

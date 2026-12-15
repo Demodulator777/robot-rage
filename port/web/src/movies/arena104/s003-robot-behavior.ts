@@ -32,6 +32,8 @@ import { eq, n, pget, pset, sp as spProp, setSp, world } from './util';
 const s = (name: string) => sym(name);
 const rad = (deg: number) => (deg * PI) / 180;
 const botMatch = () => G.gBotMatch === 1;
+/** A two-player network match: the other robot is the opponent's remote copy. */
+const networkMatch = () => !botMatch() && G.gWatchMatch !== 1 && G.gBattle4 !== 1 && G.gGamePlace !== s('backyard') && !eq(G.gHouseRobot, 1) && G.muInstance !== undefined;
 
 export class RobotBehavior extends Behavior {
   sp: number = undefined as unknown as number;
@@ -1181,23 +1183,53 @@ export class RobotBehavior extends Behavior {
     sendSprite(this.minisp, 'steermini', Keys, this.speed);
   }
 
-  emp(typ: LValue) {
+  /** Apply an EMP state to this robot (no roll and no network sync). */
+  private applyEmp(typ: LValue) {
     if (this.state !== s('fall') && this.state !== s('stop') && this.state !== s('over')) {
       if (this.state !== s('mini')) {
-        if (typ === s('scr')) {
-          this.state = s('scrambled');
-        } else {
-          this.state = s('stunned');
-        }
+        this.state = lingoString(typ) === 'scr' ? s('scrambled') : s('stunned');
         sendAllSprites('stopshoot');
       }
     }
   }
 
-  noemp() {
-    if (this.state !== s('fall') && this.state !== s('stop') && this.state !== s('over')) {
-      this.state = s('move');
+  private sendEmpState(subject: string, typ?: string) {
+    if (!networkMatch() || !G.muInstance) return;
+    G.muInstance.sendNetMessage(
+      propList(s('recipients'), G.gOpponent, s('subject'), subject, s('content'), propList(s('typ'), typ ?? ''), s('udp'), G.gUseUDP),
+    );
+  }
+
+  emp(typ: LValue) {
+    // In a network match only the target's own arena rolls the result; empstate
+    // sends it to the opponent's copy. Bots and single-player run both robots here.
+    if (this.robotNumber === 2 && networkMatch()) return;
+    let effect: LValue = typ;
+    if (lingoString(typ) === 'roll') {
+      const r = Math.random();
+      if (r >= 2 / 3) return; // do nothing
+      effect = r < 1 / 3 ? sym('dis') : sym('scr');
     }
+    this.applyEmp(effect);
+    this.sendEmpState('empstate', lingoString(effect));
+  }
+
+  /** The opponent's arena rolled the EMP result; show the same state on its robot copy. */
+  empSync(typ: LValue) {
+    const tag = lingoString(typ);
+    if (tag === 'scr' || tag === 'dis') this.applyEmp(typ);
+  }
+
+  noemp() {
+    if (this.robotNumber === 2 && networkMatch()) return;
+    if (this.state !== s('stunned') && this.state !== s('scrambled')) return;
+    this.state = s('move');
+    this.sendEmpState('empclear');
+  }
+
+  /** The stunned robot's own arena ended the effect; clear the opponent's copy. */
+  empSyncClear() {
+    if (this.state === s('stunned') || this.state === s('scrambled')) this.state = s('move');
   }
 
   scramble(map1: string): string {
