@@ -85,8 +85,15 @@ const RESPAWN_MS = 6000;
 /** How often the same shot is pressed again (the behavior fires on a key's change). */
 const BURST_MS = 350;
 /** Rank +++ and up: how close the EMP is used, in map pixels. The sphere itself reaches
- * much further, but an early EMP is wasted when the target is still out of the fight. */
-const EMP_RANGE = 520;
+ * much further, but an EMP spent across the arena is wasted: it must land while the
+ * target is close enough that the follow-up discs can punish the disable. */
+const EMP_RANGE = 220;
+/** The spear is a slow projectile (200 px/s). High ranks only spend it at close range,
+ * where the lead is small enough to land reliably instead of guessing at long range. */
+const SPEAR_RANGE = 130;
+/** The glue puddle drops under the robot. Only lay one while actually moving, or the
+ * bot drives through its own glue. Map pixels per millisecond. */
+const GLUE_MIN_SPEED = 0.04;
 
 /** Map pixels to the behavior's x/y (VectorToPoint is (1200 + x/4, 200 + y/4)). */
 const robotUnits = (h: number, v: number) => ({ locH: (h - 1200) * 4, locV: (v - 200) * 4 });
@@ -501,6 +508,22 @@ function laserSlotsOf(rd: LValue): number[] {
   return slots;
 }
 
+/** Weapon slots (0-based) that hold the glue spreader (v14). */
+function glueSlotsOf(rd: LValue): number[] {
+  const slots: number[] = [];
+  if (!(rd instanceof LPropList)) return slots;
+  const vapen = rd.getaProp(sym('vapen'));
+  if (!(vapen instanceof LList)) return slots;
+  let place = 0;
+  for (let i = 1; i <= vapen.count; i++) {
+    const q = vapen.getAt(i);
+    if (eq(q, sym('v37')) || eq(q, sym('v23'))) continue;
+    place = place + 1;
+    if (eq(q, sym('v14'))) slots.push(place - 1);
+  }
+  return slots;
+}
+
 /** Weapon slots (0-based) whose weapon is held to stay active (drill v10, saw v11,
  * rolling pin v12): these spin while the button is held and stop when released, so the
  * button must stay down instead of being toggled. */
@@ -592,6 +615,8 @@ interface HouseBot {
   empSlots: number[];
   /** Weapon slots (0-based) that hold the instant-hit laser (v3). */
   laserSlots: number[];
+  /** Weapon slots (0-based) that hold the glue spreader (v14). */
+  glueSlots: number[];
   /** Lobby rank of this bot (+ = 1 .. +++++ = 5); 0 for training robots. */
   rank: number;
   /** Until this time (ms) the bot backs away and turns the other way to break a circling dance. */
@@ -645,12 +670,28 @@ interface HouseBot {
   lastTargetV: number;
   lastTargetAt: number;
   lastTargetSp: number;
+  /** Previous own position, for the "am I actually moving?" glue check. */
+  prevH: number;
+  prevV: number;
+  prevAt: number;
+  /** Own speed in map pixels per millisecond, sampled each step. */
+  selfSpeed: number;
+  /** Where/when the last glue puddle was laid, so a camp spot is not spammed. */
+  glueDropH: number;
+  glueDropV: number;
+  glueDropAt: number;
   /** EMP charges are used first: no discs are spent until the EMP has gone off. */
   empNextAt: number;
   /** Until this time the target may be under the EMP's disable/scramble effect. */
   empActiveUntil: number;
   flameFiring: boolean;
   lastFlameBurst: number;
+  /** Glue has its own retrigger timer because it can drop without line of sight. */
+  glueFiring: boolean;
+  lastGlueBurst: number;
+  /** A bounded corner-camp window and the cooldown before it may be used again. */
+  campUntil: number;
+  campNextAt: number;
 }
 
 let bots: HouseBot[] = [];
@@ -664,7 +705,7 @@ function paintMaps() {
   }
 }
 
-function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRobot4', start: Waypoint, patrol: Waypoint[] | null, maxArmour: number, armed: boolean, clawSlots: number[] = [], respawnAfterDeath = true, human = false, hasNails = false, backSlots: number[] = [], spearSlots: number[] = [], razorSlots: number[] = [], holdSlots: number[] = [], cloakSlots: number[] = [], miniGunSlots: number[] = [], empSlots: number[] = [], laserSlots: number[] = [], tactic?: 'attack' | 'current' | 'adaptive'): HouseBot {
+function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRobot4', start: Waypoint, patrol: Waypoint[] | null, maxArmour: number, armed: boolean, clawSlots: number[] = [], respawnAfterDeath = true, human = false, hasNails = false, backSlots: number[] = [], spearSlots: number[] = [], razorSlots: number[] = [], holdSlots: number[] = [], cloakSlots: number[] = [], miniGunSlots: number[] = [], empSlots: number[] = [], laserSlots: number[] = [], glueSlots: number[] = [], tactic?: 'attack' | 'current' | 'adaptive'): HouseBot {
   return {
     sp,
     group,
@@ -684,6 +725,7 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     miniGunSlots,
     empSlots,
     laserSlots,
+    glueSlots,
     rank: 0,
     respawnAfterDeath,
     human,
@@ -708,6 +750,10 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     razorFiring: false,
     flameFiring: false,
     lastFlameBurst: 0,
+    glueFiring: false,
+    lastGlueBurst: 0,
+    campUntil: 0,
+    campNextAt: 0,
     lastMap: '',
     lastBurst: 0,
     lastRazorBurst: 0,
@@ -726,6 +772,13 @@ function makeBot(sp: number, group: string, global: 'gRobot2' | 'gRobot3' | 'gRo
     lastTargetV: start.v,
     lastTargetAt: 0,
     lastTargetSp: 0,
+    prevH: start.h,
+    prevV: start.v,
+    prevAt: 0,
+    selfSpeed: 0,
+    glueDropH: start.h,
+    glueDropV: start.v,
+    glueDropAt: 0,
     empNextAt: 0,
     empActiveUntil: 0,
   };
@@ -812,8 +865,8 @@ export function buildHouseRobot() {
   paintMaps();
   nav = buildNavGrid(currentMap());
   bots = [
-    makeBot(20, 'robot2', 'gRobot2', PATROL[0], PATROL, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd), empSlotsOf(rd), laserSlotsOf(rd)),
-    makeBot(30, 'robot3', 'gRobot3', HUNTER_START, null, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd), empSlotsOf(rd), laserSlotsOf(rd)),
+    makeBot(20, 'robot2', 'gRobot2', PATROL[0], PATROL, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd), empSlotsOf(rd), laserSlotsOf(rd), glueSlotsOf(rd)),
+    makeBot(30, 'robot3', 'gRobot3', HUNTER_START, null, armour, true, clawSlots, true, false, false, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd), empSlotsOf(rd), laserSlotsOf(rd), glueSlotsOf(rd)),
   ];
 
   for (const bot of bots) {
@@ -950,7 +1003,7 @@ export function buildLobbyBot() {
   const _lb = lobbyBotFromOpponent(G.gopponentdata);
   const _rank = _lb?.rank ?? 0;
   const _tactic = _rank >= 4 ? 'attack' as const : _rank >= 3 ? ((bestSharedApproach() as 'attack' | 'current' | 'adaptive' | undefined) ?? 'adaptive') : undefined;
-  const _bot = makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd), empSlotsOf(rd), laserSlotsOf(rd), _tactic);
+  const _bot = makeBot(20, 'robot2', 'gRobot2', start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd), empSlotsOf(rd), laserSlotsOf(rd), glueSlotsOf(rd), _tactic);
   _bot.flameSlots = flameSlotsOf(rd);
   _bot.rank = _rank;
   bots = [_bot];
@@ -1105,7 +1158,7 @@ export function buildBattleBots() {
     const _b = lobbyBotFromOpponent(data);
     const _rank = _b?.rank ?? 0;
     const _tactic = _rank >= 4 ? 'attack' as const : _rank >= 3 ? ((bestSharedApproach() as 'attack' | 'current' | 'adaptive' | undefined) ?? 'adaptive') : undefined;
-    const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd), empSlotsOf(rd), laserSlotsOf(rd), _tactic);
+    const bot = makeBot(slot.sp, slot.group, slot.global, start, null, armour, true, clawSlotsOf(rd), false, human, hasNails, backSlotsOf(rd), spearSlotsOf(rd), razorSlotsOf(rd), holdSlotsOf(rd), cloakSlotsOf(rd), miniGunSlotsOf(rd), empSlotsOf(rd), laserSlotsOf(rd), glueSlotsOf(rd), _tactic);
     bot.flameSlots = flameSlotsOf(rd);
     bot.rank = _rank;
     bots.push(bot);
@@ -1369,6 +1422,17 @@ function weaponCharges(bot: HouseBot, slot: number): number {
   return 0;
 }
 
+/** The weapon behavior's current state symbol (undefined before the weapon is built). */
+function weaponState(bot: HouseBot, slot: number): LValue {
+  try {
+    const wbeh = sprite(bot.sp + 2 + slot).scriptInstanceList[0] as { state?: LValue };
+    return wbeh?.state;
+  } catch {
+    // The weapon has not been built yet.
+  }
+  return undefined;
+}
+
 /**
  * The first heading within reach of `want` that does not drive the robot's centre into a
  * wall, a pit, a trap or off the floor. The route itself is safe, but the random
@@ -1394,6 +1458,21 @@ function safeHeading(rh: number, rv: number, want: number): { angle: number; saf
     if (clear) return { angle, safe: true };
   }
   return { angle: want, safe: false };
+}
+
+/** Is a robot centre close to a wall or the arena's edge? A camped glue drop is only
+ * useful with a wall at its back, where the opponent must come through a narrow arc. */
+function nearWall(rh: number, rv: number): boolean {
+  if (!nav) return rh < 160 || rh > 2240 || rv < 160 || rv > 940;
+  if (rh < nav.boundsLeft + 150 || rh > nav.boundsRight - 150 ||
+      rv < nav.boundsTop + 150 || rv > nav.boundsBottom - 150) return true;
+  const walls = nav.data.base === 'arena' ? ARENA_LAYOUT.walls : nav.data.walls;
+  for (const w of walls) {
+    const dx = Math.max(w.left - rh, 0, rh - w.right);
+    const dv = Math.max(w.top - rv, 0, rv - w.bottom);
+    if (Math.hypot(dx, dv) < 120) return true;
+  }
+  return false;
 }
 
 function step(bot: HouseBot) {
@@ -1427,6 +1506,15 @@ function step(bot: HouseBot) {
   // network, so keep it on the behavior's own place every frame.
   marker.locH = rh;
   marker.locV = rv;
+  // Own velocity over the last frame. The glue puddle drops under the robot itself, so
+  // the glue gate below needs to know whether the bot is actually moving away.
+  const selfDt = Math.max(1, now - bot.prevAt);
+  const selfVH = bot.prevAt > 0 ? (rh - bot.prevH) / selfDt : 0;
+  const selfVV = bot.prevAt > 0 ? (rv - bot.prevV) / selfDt : 0;
+  bot.selfSpeed = Math.hypot(selfVH, selfVV);
+  bot.prevH = rh;
+  bot.prevV = rv;
+  bot.prevAt = now;
   // In a 4-way battle a bot hunts the nearest robot still fighting, not just the
   // player. Otherwise (Training, a lobby bot match) it hunts sprite 10.
   let targetSp = 10;
@@ -1475,6 +1563,13 @@ function step(bot: HouseBot) {
   const smart = bot.rank >= 3;
   // Line of sight: do not shoot through walls or barriers.
   const lineOfSight = !nav || segmentFree(nav, { h: rh, v: rv }, { h: ph, v: pv }, 0);
+  // The laser beam stays on for 1.2 s and follows the chassis rotation. While it is
+  // active, keep steering the body onto the target so a near miss can be corrected
+  // instead of being locked in at the instant the trigger was pulled.
+  const laserActive = bot.rank >= 3 && bot.laserSlots.some((slot) => {
+    const ws = weaponState(bot, slot);
+    return eq(ws, sym('initshoot')) || eq(ws, sym('shoot'));
+  });
 
   // A disc crosses 10 map pixels per 20 fps tick (200 px/s), so at range it spends a
   // long time in the air. Lead by the actual flight time instead of a fixed 400 ms;
@@ -1483,8 +1578,11 @@ function step(bot: HouseBot) {
   for (const slot of bot.razorSlots) if (weaponCharges(bot, slot) > 0) discCharges++;
   let spearCharges = 0;
   for (const slot of bot.spearSlots) if (weaponCharges(bot, slot) > 0) spearCharges++;
-  const hasProjectileWeapons = discCharges > 0 || spearCharges > 0;
-  const leadAim = smart && !stationary && hasProjectileWeapons;
+  // Discs are fast enough to lead at any range. A spear is slow and only spent at close
+  // range, so leading it from across the arena just throws the shot away: aim straight
+  // until it is close enough to fire.
+  const leadAim = smart && !stationary &&
+    (discCharges > 0 || (spearCharges > 0 && pdist <= SPEAR_RANGE + 40));
   let aimPh = ph;
   let aimPv = pv;
   if (leadAim) {
@@ -1555,6 +1653,22 @@ function step(bot: HouseBot) {
   }
   if (bot.retreatUntil > 0 && now > bot.retreatUntil) bot.retreatUntil = 0;
 
+  // Corner-camp tactic for a glue + laser build: when the opponent is actively closing
+  // and there is a wall at the bot's back, hold the position and let them walk into the
+  // glue while the laser burns. If they stop coming, resume the hunt instead of waiting.
+  const targetApproaching = targetSpeed < 0.02 ||
+    (tvx * (rh - ph) + tvy * (rv - pv)) > -0.1 * targetSpeed * Math.max(1, pdist);
+  const botAtWall = nearWall(rh, rv);
+  const campWindow = bot.rank >= 4 && bot.glueSlots.length > 0 && bot.laserSlots.length > 0 &&
+    armourNow > bot.maxArmour * 0.5 && botAtWall && !playerOut && lineOfSight &&
+    pdist > 140 && pdist < 480 && targetApproaching;
+  if (campWindow && bot.campUntil === 0 && now >= bot.campNextAt) bot.campUntil = now + 3500;
+  if ((!campWindow || now > bot.campUntil) && bot.campUntil > 0) {
+    bot.campUntil = 0;
+    bot.campNextAt = now + 6000;
+  }
+  const defensiveCamp = campWindow && now < bot.campUntil;
+
   const holding = b.state?.name === 'slow';
   // Being dragged by an opponent's claw: fire the weapons that do not need aiming.
   const grabbed = b.state?.name === 'fast';
@@ -1596,6 +1710,7 @@ function step(bot: HouseBot) {
       goal = SEARCH[bot.waypoint];
     }
   }
+  if (defensiveCamp && !holding) goal = { h: rh, v: rv };
 
   // When the claw has grabbed the opponent, stop hunting the player (who is now being
   // dragged) and drag them into the nearest hazard (spike trap, then the pit, then the
@@ -1683,6 +1798,12 @@ function step(bot: HouseBot) {
     want = (want + (Math.random() < 0.5 ? -55 : 55) + 360) % 360;
   }
 
+  const targetHeading = ((Math.atan2(pv - rv, ph - rh) * 180) / Math.PI + 360) % 360;
+  // A live laser beam follows the body: point the chassis straight at the target until
+  // the beam expires, so a shot that started slightly off can be walked onto them. A
+  // camped bot also faces the approach while holding its ground.
+  if (laserActive || defensiveCamp) want = targetHeading;
+
   // Never drive a high-rank bot's centre into a wall, pit, trap or off the floor. This
   // guards the final heading after avoidance and detours, not the A* route itself.
   let headingSafe = true;
@@ -1690,8 +1811,15 @@ function step(bot: HouseBot) {
   // the hazard guard must not veto that goal.
   if (bot.rank >= 3 && !holding) {
     const safe = safeHeading(rh, rv, want);
-    want = safe.angle;
-    headingSafe = safe.safe;
+    if (laserActive) {
+      // The beam is on: keep the body aimed at the target even when the floor beyond
+      // it is blocked. Only gate the throttle; the guard must not rotate the chassis
+      // away from the ray's target while it is burning.
+      headingSafe = safe.safe && Math.abs(safe.angle - want) < 0.5;
+    } else {
+      want = safe.angle;
+      headingSafe = safe.safe;
+    }
   }
 
   let diff = want - b.angle;
@@ -1699,10 +1827,13 @@ function step(bot: HouseBot) {
 
   const keys = ['0', '0', '0', '0', '0', '0', '0', '0'];
   // Arcs toward the target: turn while driving, straighten when nearly on course.
-  const driving = headingSafe && Math.abs(diff) < 45;
+  // While the beam is active and the target is well off the nose, turn on the spot
+  // instead of driving an arc: driving would sweep the ray away from them.
+  const laserTracking = laserActive && Math.abs(aimCurrentDiff) > 20;
+  const driving = headingSafe && Math.abs(diff) < 45 && !laserTracking && !defensiveCamp;
   // High ranks need a tight dead zone: a laser ray is only a few degrees wide, so
   // stopping the turn at 18 degrees off the target guarantees a miss.
-  const turnDeadzone = bot.rank >= 3 ? 3 : 18;
+  const turnDeadzone = bot.rank >= 3 ? (laserActive ? 1 : 3) : 18;
   const goalDist = Math.hypot(goal.h - rh, goal.v - rv);
   // Behind a wall the direct line is blocked even when the player is close: keep driving
   // until the route has taken the robot around it.
@@ -1719,7 +1850,25 @@ function step(bot: HouseBot) {
   const closeEnough = holding
     ? opponentOnHazard
     : (bot.chasing ? pdist <= 45 && !blocked : goalDist <= 35);
-    const lowBattery = (bot.human || bot.tactic === 'adaptive') && num(pget(ds, 'energy')) < 30;
+  const lowBattery = (bot.human || bot.tactic === 'adaptive') && num(pget(ds, 'energy')) < 30;
+  // Glue is a defensive drop, not a ramming tool. Laying it while stopped (or while
+  // driving at the target) just leaves the puddle under the bot itself, so a high-rank
+  // bot only uses it while genuinely moving away and leaving it behind for a chaser.
+  const movingAway = bot.selfSpeed >= GLUE_MIN_SPEED && pdist < 520 &&
+    (selfVH * (rh - ph) + selfVV * (rv - pv)) > 0.25 * bot.selfSpeed * Math.max(1, pdist);
+  // The other half of the glue tactic: a corner camp. With a laser to punish the
+  // approach and enough armour to survive a rush, a puddle under a stationary bot at a
+  // wall turns the opponent's closing move into a slow, easy target. Never do this in
+  // the open or with the target already on top of the bot, where it only traps itself.
+  const glueCamp = bot.rank >= 3 && bot.glueSlots.length > 0 && bot.laserSlots.length > 0 &&
+    botAtWall && bot.selfSpeed < GLUE_MIN_SPEED && Math.abs(aimCurrentDiff) < 60 &&
+    pdist > 120 && pdist < 460 && lineOfSight && num(pget(ds, 'pansar')) > bot.maxArmour * 0.4;
+  // A moving drop can be refreshed after a few seconds; a camp drop stays put, so it
+  // only refreshes once the bot has actually left that spot.
+  const glueFresh = Math.hypot(rh - bot.glueDropH, rv - bot.glueDropV) > 120 ||
+    (now - bot.glueDropAt > 7000 && bot.selfSpeed >= GLUE_MIN_SPEED);
+  const glueOk = bot.rank < 3 ||
+    (glueFresh && ((driving && !closeEnough && movingAway) || glueCamp));
   // Prioritize fighting with the front: always turn to face the target head-on, even
   // when back weapons are mounted, instead of swinging the back toward it.
   const turnDiff = diff;
@@ -1827,6 +1976,7 @@ function step(bot: HouseBot) {
         if (bot.clawSlots.includes(slot)) continue;
         if (bot.razorSlots.includes(slot)) continue;
         if (bot.flameSlots.includes(slot) && !flameOk) continue;
+        if (bot.glueSlots.includes(slot) && bot.rank >= 3) continue;
         // Reserve the last spear unless it is a killing shot.
         if (bot.spearSlots.includes(slot)) {
           try {
@@ -1838,6 +1988,11 @@ function step(bot: HouseBot) {
               if (ammo <= 1 && targetArmor > spearDamage) continue;
             }
           } catch { /* ignore */ }
+        }
+        if (bot.glueSlots.includes(slot)) {
+          bot.glueDropH = rh;
+          bot.glueDropV = rv;
+          bot.glueDropAt = now;
         }
         keys[4 + slot] = '1';
       }
@@ -1857,6 +2012,7 @@ function step(bot: HouseBot) {
         if (bot.miniGunSlots.includes(slot)) continue;
         if (bot.razorSlots.includes(slot)) continue;
         if (bot.flameSlots.includes(slot) && !flameOk) continue;
+        if (bot.glueSlots.includes(slot) && !glueOk) continue;
         if (bot.spearSlots.includes(slot)) {
           try {
             const wbeh = sprite(bot.sp + 2 + slot).scriptInstanceList[0] as { amLeft?: string };
@@ -1867,6 +2023,11 @@ function step(bot: HouseBot) {
               if (ammo <= 1 && targetArmor > spearDamage) continue;
             }
           } catch { /* ignore */ }
+        }
+        if (bot.glueSlots.includes(slot)) {
+          bot.glueDropH = rh;
+          bot.glueDropV = rv;
+          bot.glueDropAt = now;
         }
         keys[4 + slot] = '1';
       }
@@ -1891,9 +2052,13 @@ function step(bot: HouseBot) {
         if (bot.cloakSlots.includes(slot)) continue;
         if (bot.miniGunSlots.includes(slot)) continue;
         if (bot.empSlots.includes(slot) && bot.rank >= 3) continue;
+        if (bot.glueSlots.includes(slot) && bot.rank >= 3) continue;
         const isBack = bot.backSlots.includes(slot);
         if (isBack && !targetBehind) continue;
         if (!isBack && targetBehind) continue;
+        // A spear is a slow projectile: high ranks close the distance before spending
+        // one, instead of guessing at a lead from long range.
+        if (bot.spearSlots.includes(slot) && bot.rank >= 3 && pdist > SPEAR_RANGE) continue;
         if (bot.rank >= 3) {
           const isLaser = bot.laserSlots.includes(slot);
           if (isLaser || bot.spearSlots.includes(slot)) {
@@ -1920,6 +2085,11 @@ function step(bot: HouseBot) {
               }
             }
           } catch { /* ignore */ }
+        }
+        if (bot.glueSlots.includes(slot)) {
+          bot.glueDropH = rh;
+          bot.glueDropV = rv;
+          bot.glueDropAt = now;
         }
         keys[4 + slot] = '1';
       }
@@ -2006,6 +2176,27 @@ function step(bot: HouseBot) {
     bot.cloakActivated = true;
   }
 
+  // Glue does not need line of sight: it is dropped under the bot, not fired at the
+  // target. Keep it outside the in-range loop so a high-rank retreating/camping bot can
+  // leave a puddle behind even when the opponent is around a corner.
+  if (bot.rank >= 3 && batteryOk && glueOk && !holding && !grabbed) {
+    if (now - bot.lastGlueBurst > BURST_MS) {
+      bot.glueFiring = !bot.glueFiring;
+      bot.lastGlueBurst = now;
+    }
+    if (bot.glueFiring) {
+      for (const slot of bot.glueSlots) {
+        if (slot < 0 || slot >= 3) continue;
+        bot.glueDropH = rh;
+        bot.glueDropV = rv;
+        bot.glueDropAt = now;
+        keys[4 + slot] = '1';
+      }
+    }
+  } else {
+    bot.glueFiring = false;
+  }
+
   const map = keys.join('');
   if (map !== bot.lastMap) {
     sendSprite(bot.sp, sym('keyPressed'), map, 0);
@@ -2053,4 +2244,15 @@ function respawn(bot: HouseBot, b: RobotBehavior) {
   bot.pathIndex = 0;
   bot.pathGoal = { h: bot.start.h, v: bot.start.v };
   bot.pathAt = 0;
+  bot.prevH = bot.start.h;
+  bot.prevV = bot.start.v;
+  bot.prevAt = the.milliSeconds;
+  bot.selfSpeed = 0;
+  bot.glueDropH = bot.start.h;
+  bot.glueDropV = bot.start.v;
+  bot.glueDropAt = 0;
+  bot.glueFiring = false;
+  bot.lastGlueBurst = 0;
+  bot.campUntil = 0;
+  bot.campNextAt = 0;
 }
