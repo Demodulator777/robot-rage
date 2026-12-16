@@ -97,6 +97,54 @@ function loadProxyTemplate(key: string): Promise<THREE.Group | null> {
           if (obj.isLight || obj.isCamera) remove.push(o);
         });
         for (const o of remove) o.removeFromParent();
+        // Fit a custom model to the size of the part it replaces, so a model
+        // exported from Blender (game units) or imported from another tool
+        // (metres) both show up at the right size instead of a tiny speck.
+        try {
+          const def = DOC.parts[key];
+          let proxyMax = 0;
+          if (def) {
+            const mn = [Infinity, Infinity, Infinity];
+            const mx = [-Infinity, -Infinity, -Infinity];
+            for (const sh of def.shapes) {
+              let dims: number[] = [1, 1, 1];
+              if (sh.kind === 'box') dims = sh.size;
+              else if (sh.kind === 'cylinder') dims = [sh.top * 2, sh.height, sh.bottom * 2];
+              else if (sh.kind === 'sphere') dims = [sh.radius * 2, sh.radius * 2, sh.radius * 2];
+              for (let i = 0; i < 3; i++) {
+                mn[i] = Math.min(mn[i], sh.pos[i] - dims[i] / 2);
+                mx[i] = Math.max(mx[i], sh.pos[i] + dims[i] / 2);
+              }
+            }
+            proxyMax = Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]);
+          }
+          // Use only the main meshes (ignore tiny tips scaled up many times,
+          // such as Ion Lance barrel tips) so the scale estimate is sane.
+          const mainMeshes: THREE.Object3D[] = [];
+          gltf.scene.traverse((o) => {
+            const m = o as THREE.Mesh;
+            if (!m.isMesh) return;
+            const s = new THREE.Vector3();
+            m.getWorldScale(s);
+            if (Math.max(s.x, s.y, s.z) < 10) mainMeshes.push(m);
+          });
+          const targets = mainMeshes.length ? mainMeshes : [];
+          if (!targets.length) gltf.scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) targets.push(o); });
+          const box = new THREE.Box3();
+          for (const t of targets) box.expandByObject(t);
+          const size = box.getSize(new THREE.Vector3());
+          const center = box.getCenter(new THREE.Vector3());
+          const effectiveMax = Math.max(size.x, size.y, size.z);
+          if (proxyMax > 0 && effectiveMax > 0) {
+            const factor = proxyMax / effectiveMax;
+            if (factor > 5 || factor < 0.2) {
+              gltf.scene.scale.multiplyScalar(factor);
+              gltf.scene.position.sub(center.clone().multiplyScalar(factor));
+            }
+          }
+        } catch {
+          // Leave the model as loaded if fitting fails.
+        }
         resolve(gltf.scene);
       },
       undefined,
