@@ -39,7 +39,7 @@ import {
 } from './mapdata';
 import { createMapPreview, type MapPreview } from './editor3d';
 import { ARENA_MODELS, ARENA_TEXTURES } from './arenaworld';
-import { BACKGROUNDS, BELOW_OPTIONS, PROP_CATALOG, PROP_CATEGORIES, isGeneratedProp, propDefaults, registerCustomProp, persistCustomProps, customProps, buildPointGeometry, buildModelGroup, type CustomPropDef } from './props3d';
+import { BACKGROUNDS, BELOW_OPTIONS, PROP_CATALOG, PROP_CATEGORIES, isGeneratedProp, isCustomProp, propDefaults, registerCustomProp, persistCustomProps, customProps, buildPointGeometry, buildModelGroup, type CustomPropDef } from './props3d';
 import { saveProp, uploadModel, refreshProps as refreshPropsFromServer } from './propdata';
 import { generatePropFromText } from './propgen';
 
@@ -412,6 +412,8 @@ export async function openMapEditor() {
     const nameInput = document.createElement('input'); nameInput.type = 'text'; nameInput.value = 'my prop'; nameInput.placeholder = 'name';
     const colorInput = document.createElement('input'); colorInput.type = 'color'; colorInput.value = '#8899aa';
     const textureInput = document.createElement('input'); textureInput.type = 'text'; textureInput.placeholder = 'texture URL (optional)';
+    const textureFileInput = document.createElement('input'); textureFileInput.type = 'file'; textureFileInput.accept = 'image/*'; textureFileInput.style.display = 'none';
+    const importTextureBtn = document.createElement('button'); importTextureBtn.textContent = 'Import image…';
     // How thick the prop is: 0 keeps the outline as a flat pane, more makes a solid.
     const depthInput = document.createElement('input'); depthInput.type = 'number'; depthInput.step = '10'; depthInput.min = '0'; depthInput.value = '0';
     const pointsEl = document.createElement('div'); pointsEl.className = 'pb-points';
@@ -444,9 +446,10 @@ export async function openMapEditor() {
       makeField('Name', nameInput), makeField('Part', partSelect),
       makeField('Part colour', colorInput), makeField('Part depth (0 = flat pane)', depthInput),
       makeField('Texture URL', textureInput),
+      makeRow(importTextureBtn),
       selTitle, makeField('X', selX), makeField('Y', selY), makeField('Z', selZ),
       pointsEl,
-      makeRow(undoBtn, addPartBtn), makeRow(clearBtn), makeRow(saveBtn, cancelBtn), statusEl, modelInput);
+      makeRow(undoBtn, addPartBtn), makeRow(clearBtn), makeRow(saveBtn, cancelBtn), statusEl, modelInput, textureFileInput);
 
     function makeField(label: string, input: HTMLElement) {
       // The label and input look come from the #propbuilder rules.
@@ -774,6 +777,21 @@ export async function openMapEditor() {
     textureInput.addEventListener('change', () => {
       if (importedModel) importedModel.texture = textureInput.value.trim() || undefined;
       rebuildShape();
+    });
+    importTextureBtn.addEventListener('click', () => textureFileInput.click());
+    textureFileInput.addEventListener('change', () => {
+      const chosen = textureFileInput.files?.[0];
+      textureFileInput.value = '';
+      if (!chosen) return;
+      const reader = new FileReader();
+      reader.addEventListener('load', () => {
+        const src = String(reader.result ?? '');
+        if (!src) return;
+        textureInput.value = src;
+        if (importedModel) importedModel.texture = src;
+        rebuildShape();
+      });
+      reader.readAsDataURL(chosen);
     });
 
     let nameTouched = false;
@@ -2329,7 +2347,7 @@ export async function openMapEditor() {
    * moss covers it. Arena models keep their own textures, so they get no controls.
    */
   function propSkinFields(prop: Prop): HTMLElement[] {
-    if (!isGeneratedProp(prop.model)) return [];
+    if (!isGeneratedProp(prop.model) && !isCustomProp(prop.model)) return [];
     const set = (src: string) => {
       pushHistory();
       if (src) prop.skin = src;

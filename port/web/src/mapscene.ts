@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import { ARENA_LAYOUT, FLOOR, KERB_HEIGHT, MAP, mapExtents, type GameMap, type ImageLayer, type Prop, type Rect } from './mapdata';
-import { applyPropSkin, buildBackdrop, buildBelow, buildProp, isGeneratedProp, isGroundProp, type GroundHole } from './props3d';
+import { applyPropSkin, buildBackdrop, buildBelow, buildProp, isGeneratedProp, isCustomProp, isGroundProp, type GroundHole } from './props3d';
 
 /** The robot's ground height (world y / behavior z). */
 export const GROUND = -530;
@@ -323,7 +323,7 @@ export function buildMapScene(map: GameMap): MapScene {
   // any arena and look the same in the builder's 3D view and in the game. The arena's own
   // models are moved by editor3d/custommap instead, and skipped here.
   (map.props ?? []).forEach((prop, index) => {
-    if (!prop.visible || !isGeneratedProp(prop.model)) return;
+    if (!prop.visible || (!isGeneratedProp(prop.model) && !isCustomProp(prop.model))) return;
     const built = buildProp(prop.model, groundHolesFor(map, prop));
     if (!built) return;
     // A texture layer the map puts on this prop, before it is turned and placed.

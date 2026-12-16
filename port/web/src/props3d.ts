@@ -2790,6 +2790,7 @@ function skinTint(src: string, apply: (color: number) => void): void {
  */
 export function applyPropSkin(root: THREE.Object3D, src: string, tile = 400): void {
   if (!src) return;
+  const imported = !!(root as any)?.userData?.importedModel;
   let hasMesh = false;
   root.traverse((node) => { if ((node as any).isMesh) hasMesh = true; });
   if (!hasMesh) {
@@ -2805,6 +2806,14 @@ export function applyPropSkin(root: THREE.Object3D, src: string, tile = 400): vo
     const wear = (material: THREE.Material) => {
       const next = material.clone() as THREE.MeshBasicMaterial;
       next.userData.shared = false;
+      // An imported model wears the skin as its texture: the skin replaces whatever
+      // the model brought, so changing the texture in the map builder is visible.
+      if (imported) {
+        next.map = skinTexture(src, repeat);
+        next.color.setHex(0xffffff);
+        next.needsUpdate = true;
+        return next;
+      }
       if (next.map) {
         skinTint(src, (color) => next.color.setHex(color));
       } else {
