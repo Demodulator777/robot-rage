@@ -261,7 +261,9 @@ export function updateDirectorMaterial(mat: THREE.ShaderMaterial, p: DirectorMat
   if (mat.side !== p.side || mat.transparent !== transparent) mat.needsUpdate = true;
   mat.side = p.side;
   mat.transparent = transparent;
-  mat.depthWrite = p.opacity >= 1;
+  // Transparent textures (alpha in the image or blend below 100) must not write depth,
+  // or they hide models behind them, like the Ion Lance beam behind the arena planes.
+  mat.depthWrite = p.opacity >= 1 && !transparent;
 }
 
 const identity = new THREE.Matrix4();

@@ -130,24 +130,6 @@ function boxModel(name: string, size: [number, number, number], sh: Shader): Mod
   return m;
 }
 
-/** Draw an effect over the scene so nearer models and textures do not hide it. */
-function drawOnTop(m: Model) {
-  // Model meshes are built on the first draw; make them now so the flags stick.
-  m.sync();
-  m.obj.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    mesh.renderOrder = 20;
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    for (const mat of mats) {
-      if (!mat) continue;
-      mat.depthTest = false;
-      mat.depthWrite = false;
-      mat.needsUpdate = true;
-    }
-  });
-}
-
 function sphereModel(name: string, radius: number, sh: Shader): Model {
   const w = world();
   let res = w.modelResource('res' + name);
@@ -761,7 +743,6 @@ export class VapenV42 {
         m.worldPosition = mid;
         m.transform.rotation = vector(0, yaw, 0);
         if (follow) follow.addChild(m);
-        drawOnTop(m);
         this.beamParts.push(m);
       }
       if (sheath) {
@@ -769,12 +750,10 @@ export class VapenV42 {
         m.worldPosition = mid;
         m.transform.rotation = vector(0, yaw, 0);
         if (follow) follow.addChild(m);
-        drawOnTop(m);
         this.beamParts.push(m);
         const flash = sphereModel('ionlancemuzzle' + this.sp + '_' + muzzles.indexOf(mz), 15, sheath);
         flash.worldPosition = mz;
         if (follow) follow.addChild(flash);
-        drawOnTop(flash);
         this.beamParts.push(flash);
       }
     }
@@ -783,7 +762,6 @@ export class VapenV42 {
       const impact = sphereModel('ionlanceimpact' + this.sp, 12, core ?? sheath);
       impact.worldPosition = last;
       if (follow) follow.addChild(impact);
-      drawOnTop(impact);
       this.beamParts.push(impact);
     }
     this.pBeamEnd = now() + 160;
