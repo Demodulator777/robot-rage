@@ -2316,7 +2316,7 @@ export interface CustomPropDef {
   // Several pieces (a post and a dish); used instead of points when present.
   parts?: CustomPropPart[];
   // An imported 3D model (a Blender export) used instead of points and parts.
-  model?: { url: string; format?: string; height?: number };
+  model?: { url: string; format?: string; height?: number; texture?: string };
 }
 
 const CUSTOM_PROPS = new Map<string, CustomPropDef>();
@@ -2507,21 +2507,25 @@ export function buildPointGeometry(points: number[][], depth = 0): THREE.BufferG
  * materials are swapped for plain colour materials, because the arena's light rig may not
  * reach them (the same reason the built-in props are unlit).
  */
-export function buildModelGroup(model: { url: string; format?: string; height?: number }): THREE.Group {
+export function buildModelGroup(model: { url: string; format?: string; height?: number; texture?: string }): THREE.Group {
   const g = group();
+  g.userData.importedModel = true;
   const target = model.height && model.height > 1 ? model.height : 900;
   const fit = (root: THREE.Object3D) => {
+    const loader = model.texture ? new THREE.TextureLoader() : null;
+    const tex = loader ? loader.load(model.texture as string) : null;
     root.traverse((o: any) => {
       if (!o.isMesh || !o.material) return;
       const src = Array.isArray(o.material) ? o.material[0] : o.material;
       const map = src?.map ?? null;
-      o.material = new THREE.MeshBasicMaterial({
-        color: map ? 0xffffff : (src?.color ?? 0xffffff),
-        map,
+      const material = new THREE.MeshBasicMaterial({
+        color: tex ? 0xffffff : (map ? 0xffffff : (src?.color ?? 0xffffff)),
+        map: tex ?? map,
         side: THREE.DoubleSide,
         transparent: !!src?.transparent,
         opacity: src?.opacity ?? 1,
       });
+      o.material = material;
     });
     const box = new THREE.Box3().setFromObject(root);
     const size = new THREE.Vector3();
@@ -2532,6 +2536,11 @@ export function buildModelGroup(model: { url: string; format?: string; height?: 
     box.getCenter(centre);
     root.position.set(-centre.x * s, -box.min.y * s, -centre.z * s);
     g.add(root);
+    const pending = g.userData?.pendingSkin;
+    if (pending) {
+      applyPropSkin(g, pending.src, pending.tile);
+      delete g.userData.pendingSkin;
+    }
   };
   if (model.format === 'obj') {
     new OBJLoader().load(model.url, (obj) => fit(obj), undefined, () => {});
@@ -2781,6 +2790,13 @@ function skinTint(src: string, apply: (color: number) => void): void {
  */
 export function applyPropSkin(root: THREE.Object3D, src: string, tile = 400): void {
   if (!src) return;
+  let hasMesh = false;
+  root.traverse((node) => { if ((node as any).isMesh) hasMesh = true; });
+  if (!hasMesh) {
+    root.userData = root.userData || {};
+    root.userData.pendingSkin = { src, tile };
+    return;
+  }
   const step = Math.max(60, tile);
   root.traverse((node) => {
     const mesh = node as THREE.Mesh;

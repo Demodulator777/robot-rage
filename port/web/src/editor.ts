@@ -494,7 +494,7 @@ export async function openMapEditor() {
     let selectedIndex = -1;
     let transformDragging = false;
     // An imported 3D model: when set, it is the prop instead of the points.
-    let importedModel: { url: string; format: string; height: number } | null = null;
+    let importedModel: { url: string; format: string; height: number; texture?: string } | null = null;
     const partName = (i: number) => `Part ${i + 1}`;
     const currentPart = () => parts[Math.max(0, Math.min(parts.length - 1, activePart))];
     const editPoint = () => (selectedPart >= 0 && parts[selectedPart] ? parts[selectedPart].points[selectedIndex] : null);
@@ -609,6 +609,7 @@ export async function openMapEditor() {
       }
       // An imported model is the whole prop.
       if (importedModel) {
+        importedModel.texture = textureInput.value.trim() || undefined;
         const built = buildModelGroup(importedModel);
         shapeGroup = built;
         scene.add(built);
@@ -770,7 +771,10 @@ export async function openMapEditor() {
       currentPart().depth = Math.max(0, Number(depthInput.value) || 0);
       rebuildShape();
     });
-    textureInput.addEventListener('change', () => rebuildShape());
+    textureInput.addEventListener('change', () => {
+      if (importedModel) importedModel.texture = textureInput.value.trim() || undefined;
+      rebuildShape();
+    });
 
     let nameTouched = false;
     nameInput.addEventListener('input', () => { nameTouched = true; });
@@ -833,7 +837,7 @@ export async function openMapEditor() {
         statusEl.textContent = 'could not upload it: use a .glb, .gltf or .obj file up to 12 MB';
         return;
       }
-      importedModel = { url: up.url, format: up.format, height: 900 };
+      importedModel = { url: up.url, format: up.format, height: 900, texture: textureInput.value.trim() || undefined };
       parts.length = 0;
       parts.push({ points: [], depth: 0, color: 0x8899aa });
       activePart = 0; selectedPart = -1; selectedIndex = -1;
@@ -862,7 +866,7 @@ export async function openMapEditor() {
           points: [],
           height: 0,
           color: 0x8899aa,
-          model: { ...importedModel },
+          model: { ...importedModel, texture: importedModel.texture ?? (textureInput.value.trim() || undefined) },
         };
       } else {
         const filled = parts.filter((p) => p.points.length >= 3);
