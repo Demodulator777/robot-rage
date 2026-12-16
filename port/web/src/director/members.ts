@@ -80,7 +80,8 @@ export class BitmapMember extends Member {
     this._reg = doc?.reg ? [doc.reg[0], doc.reg[1]] : [0, 0];
     this.depth = doc?.depth ?? 32;
     this.useAlpha = doc?.useAlpha ?? false;
-    this.url = doc?.png ? `${castLib.base}/${doc.png}` : null;
+    // An absolute png path (e.g. an asset-editor preview image) is used as it is.
+    this.url = doc?.png ? (doc.png.startsWith('/') ? doc.png : `${castLib.base}/${doc.png}`) : null;
     if (doc?.paletteId && doc.paletteId > 0) this.paletteRef = { id: doc.paletteId, castLib: doc.clutCastLib ?? -1 };
     if (!doc?.png) this._image = new DImage(doc?.width ?? 0, doc?.height ?? 0, this.depth);
   }

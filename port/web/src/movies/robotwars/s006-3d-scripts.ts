@@ -12,6 +12,7 @@ import { callMovie, eq, getaPropOf } from './util';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BuildWeaponProxy, PROXY_PARTS, ensureProxyLights } from './proxy-parts';
+import { applyWeaponOverrides, loadWeaponOverrides } from '../../weapon-textures';
 
 // global gUserData, gopponentdata, world, gRobot1, gRobot2, gPlayerNumber
 
@@ -344,7 +345,7 @@ function loadFloaterTemplate(): Promise<THREE.Group | null> {
   if (cached) return cached;
   const promise = new Promise<THREE.Group | null>((resolve) => {
     floaterGltfLoader.load(
-      '/weapon-models/floater.glb',
+      `/weapon-models/floater.glb?t=${Date.now()}`,
       (gltf) => {
         const remove: THREE.Object3D[] = [];
         gltf.scene.traverse((o) => {
@@ -352,7 +353,12 @@ function loadFloaterTemplate(): Promise<THREE.Group | null> {
           if (obj.isLight || obj.isCamera) remove.push(o);
         });
         for (const o of remove) o.removeFromParent();
-        resolve(gltf.scene);
+        void loadWeaponOverrides()
+          .then((overrides) => {
+            try { applyWeaponOverrides(gltf.scene, 'floater', overrides); } catch { /* keep the model as loaded */ }
+            resolve(gltf.scene);
+          })
+          .catch(() => resolve(gltf.scene));
       },
       undefined,
       () => resolve(null),

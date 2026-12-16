@@ -10,6 +10,7 @@
 //   index.html?map=arena                        the local arena, rebuilt as map data
 //   index.html?map=<name>                       Training on a map from the map builder
 //   index.html?editor[&map=<name>]              the map builder (build, save and play maps)
+//   index.html?assets                           the asset editor (weapon model colours and textures)
 //   index.html?match=host&opp=1003               a match: this tab hosts (listens), opponent robot 1003
 //   index.html?match=client&host=10.9.9.1&opp=1005&user=rival@home.lan&pass=rage2005
 //                                                ... and joins the host at its tab address
@@ -31,6 +32,7 @@ import { installCustomMap2D, useMap } from './custommap';
 import { deserializeMap, findMap, mapsReady, refreshMaps, serializeMap, ensureMapSession, ensureAdminToken, type GameMap } from './mapdata';
 import { propsReady, refreshProps as refreshPropsFromServer } from './propdata';
 import { openMapEditor } from './editor';
+import { openAssetEditor } from './asseteditor';
 import { createRobotSample2 } from './movies/robotwars/s013-robot-descriptions';
 import { parseTabText } from './movies/robotwars/s011-purl';
 import { parseIniFile } from './movies/loader002/s004-ini';
@@ -111,6 +113,12 @@ function loadMaps(n: 1 | 2, text: string) {
 
 async function main() {
   await propsReady;
+  // ?assets (or ?editor&assets) is the asset editor: edit the weapon models' colours
+  // and textures. No game, no login needed.
+  if (query.has('assets')) {
+    await openAssetEditor();
+    return;
+  }
   // ?editor is the map builder: no game, just the map (editor.ts).
   //   ?editor (no clean flag) is the admin builder: it needs an admin token.
   //   ?editor&clean is the platform user's builder: it needs a map session and shows

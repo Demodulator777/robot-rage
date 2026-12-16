@@ -2,7 +2,7 @@
 // inventory along the top as puppet sprites from channel 100, and #updateSMS: asks the
 // server (getrobot) for weapons bought by SMS and puts new ones in the inventory.
 
-import { Behavior, G, dot, go, member, put, sendAllSprites, sendSprite, sprite, the } from '../../director';
+import { Behavior, G, dot, go, member, put, rectOf, rgbColor, sendAllSprites, sendSprite, sprite, the } from '../../director';
 import { member3d } from '../../director/s3d';
 import { LPropList, duplicate, lingoEquals, lingoString, point, sym, value, type LSymbol, type LValue } from '../../lingo';
 import { InventoryBehavior } from '../robotwars/s041-inventory';
@@ -12,6 +12,9 @@ import { HorizontalScrollBehavior } from './s192-horizontal-scroll';
 import { installVapendrop, removeVapendrop } from './s302-vapendrop';
 import { addBoughtWeapons } from './s303-sms-autocheck';
 import { inventory, userPL } from './util';
+
+/** Top of each row of the Super Weapons list (frames 146-159, in list order). */
+const SUPER_ROW_Y = [227, 242, 257, 272, 287, 301, 318, 333, 348, 363, 378, 393, 408, 423];
 
 export class BuyFramescript extends Behavior {
   state: LSymbol | undefined;
@@ -62,10 +65,24 @@ export class BuyFramescript extends Behavior {
   }
 
   prepareFrame() {
-    // The Super Weapons layout parks channel 61 (normally the PREVIEW tab) at the
-    // bottom-left as an empty list row. The tab behavior still draws its green bitmap,
-    // which reads as a stray button there; keep the tab in its normal top-right place.
-    if (the.frame >= 145 && the.frame <= 159) sprite(61).loc = point(531, 191);
+    // The Super Weapons pages (145-160) reuse channels 56-58 (the WORKSHOP, PAINTSHOP and
+    // SELL PARTS tab hotspots) and channel 61 (the PREVIEW tab) for empty list rows. Put
+    // the tab hotspots back over the tabs so they can be clicked there, keep the preview
+    // tab in its normal top-right place, and mark the page's list row (the pages are in
+    // list order), as the other Buy lists do.
+    if (the.frame >= 145 && the.frame <= 160) {
+      sprite(56).rect = rectOf(10, 3, 110, 25);
+      sprite(57).rect = rectOf(120, 3, 220, 25);
+      sprite(58).rect = rectOf(340, 3, 440, 25);
+      sprite(61).loc = point(531, 191);
+      if (the.frame >= 146 && the.frame <= 159) {
+        const hl = sprite(41);
+        hl.member = member(203, 'robotwars');
+        hl.loc = point(50, SUPER_ROW_Y[the.frame - 146]);
+        hl.foreColor = rgbColor(221, 221, 221);
+        hl.backColor = rgbColor(255, 255, 255);
+      }
+    }
     const st = this.state;
     if (st === sym('send')) {
       const infoList = new LPropList();

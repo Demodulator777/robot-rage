@@ -1,0 +1,798 @@
+// The asset editor: pick a weapon model and edit its materials' colours and textures.
+//
+//   index.html?assets          open the asset editor
+//   index.html?editor&assets   the same (linked from the map builder)
+//
+// The weapon models are the editable GLBs in public/weapon-models. The overrides
+// are saved on the server (server/index.mjs, /asset-textures) and applied when the
+// game loads a model (weapon-textures.ts), so an edited texture shows up in play.
+
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import {
+  applyMaterialOverride,
+  applyModelPlacement,
+  ensureMeshUv,
+  firePointOf,
+  loadWeaponOverrides,
+  MODEL_SETTINGS_KEY,
+  PREVIEWS_KEY,
+  setWeaponOverridesCache,
+  type MaterialOverride,
+  type PreviewOverrides,
+  type WeaponTextureOverrides,
+} from './weapon-textures';
+
+/** The weapon models the asset editor offers, with the names the garage shows. */
+const MODELS: [key: string, label: string][] = [
+  ['arclance', 'Arc Lance'],
+  ['ghost', 'Ghost Protocol Projector'],
+  ['ionlance', 'Ion Lance'],
+  ['fracture', 'Fracture Ward'],
+  ['nanocloud', 'Nano-Regen Cloud'],
+  ['phasestep', 'Phase Step'],
+  ['empslug', 'Sticky EMP Slug'],
+  ['floater', 'Anti-Grav Pods'],
+];
+
+/** The models that fire from a point (the others have no fire point to set). */
+const FIRE_POINT_MODELS = new Set(['arclance', 'ionlance', 'empslug']);
+
+const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp']);
+
+/** The workshop pictures the asset editor can replace: part name, image path under /assets. */
+const PREVIEWS: [label: string, path: string][] = [
+  ['Arc Lance', 'robotwars/bitmaps/1-210.png'],
+  ['Ghost Protocol Projector', 'robotwars/bitmaps/1-211.png'],
+  ['Ion Lance', 'robotwars/bitmaps/1-212.png'],
+  ['Fracture Ward', 'robotwars/bitmaps/1-213.png'],
+  ['Nano-Regen Cloud', 'robotwars/bitmaps/1-214.png'],
+  ['Phase Step', 'robotwars/bitmaps/1-215.png'],
+  ['Sticky EMP Slug', 'robotwars/bitmaps/1-216.png'],
+  ['Anti-Grav Pods', 'robotwars/bitmaps/1-136.png'],
+];
+
+// The workshop icon frame: an 89 x 85 picture with a 75 x 57 inner well at (7, 7).
+const PREVIEW_W = 89;
+const PREVIEW_H = 85;
+const PREVIEW_WELL_X = 7;
+const PREVIEW_WELL_Y = 7;
+const PREVIEW_WELL_W = 75;
+const PREVIEW_WELL_H = 57;
+
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
+
+const CSS = `
+#asseteditor { position: fixed; inset: 0; display: flex; background: #0b0d10; color: #d7dde4; font: 13px/1.4 system-ui, sans-serif; user-select: none; }
+#asseteditor canvas { flex: 1; min-width: 0; height: 100%; display: block; cursor: grab; touch-action: none; }
+#asseteditor aside { width: 340px; box-sizing: border-box; padding: 0 16px 18px; overflow-y: auto; background: linear-gradient(180deg, #161a20, #111419); border-left: 1px solid #262c34; box-shadow: -18px 0 40px rgba(0, 0, 0, 0.35); }
+#asseteditor .aenav { position: sticky; top: 0; z-index: 5; display: flex; gap: 6px; margin: 0 -16px 14px; padding: 10px 16px; background: rgba(12, 15, 19, 0.92); border-bottom: 1px solid #262c34; }
+#asseteditor .aenav a { color: #6f8aa6; text-decoration: none; font-size: 12px; padding: 4px 8px; border: 1px solid #333c47; border-radius: 4px; background: #1d222a; }
+#asseteditor .aenav a:hover { border-color: #4b5968; color: #fff; }
+#asseteditor h1 { margin: 0 0 2px; font-size: 17px; color: #fff; }
+#asseteditor .sub { margin: 0 0 12px; color: #7c8794; font-size: 12px; }
+#asseteditor h2 { margin: 16px 0 6px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8fa0b1; }
+#asseteditor button { font: inherit; color: #ddd; background: #1b2129; border: 1px solid #3a4553; border-radius: 4px; padding: 6px 8px; cursor: pointer; text-align: left; transition: background 0.12s ease, border-color 0.12s ease; }
+#asseteditor button:hover { background: #232a34; border-color: #50606f; color: #fff; }
+#asseteditor button.on { background: linear-gradient(180deg, #2c3a48, #243040); border-color: #7fa6c9; color: #fff; }
+#asseteditor .ae-models { display: flex; flex-direction: column; gap: 4px; }
+#asseteditor .ae-models button { display: flex; justify-content: space-between; gap: 8px; }
+#asseteditor .ae-models .n { color: #7c8794; font-size: 11px; }
+#asseteditor .ae-materials { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+#asseteditor .ae-mat { padding: 8px; background: rgba(255, 255, 255, 0.03); border: 1px solid #262c34; border-radius: 6px; }
+#asseteditor .ae-mat-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+#asseteditor .ae-swatch { width: 18px; height: 18px; border-radius: 3px; border: 1px solid #3a4553; flex: none; }
+#asseteditor .ae-mat-name { font-size: 12px; color: #cfe4f7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#asseteditor .ae-mat-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+#asseteditor .ae-mat-row label { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #93a1b0; }
+#asseteditor input[type=color] { width: 40px; height: 26px; padding: 2px; background: #1b2129; border: 1px solid #3a4553; border-radius: 4px; }
+#asseteditor input[type=number] { width: 56px; padding: 4px 5px; background: #1b2129; color: #ddd; border: 1px solid #3a4553; border-radius: 4px; font: inherit; }
+#asseteditor .ae-mat-row button { flex: 1; text-align: center; font-size: 12px; }
+#asseteditor .ae-placement { display: flex; flex-direction: column; gap: 6px; }
+#asseteditor .ae-placement .ae-mat-row { margin-top: 0; }
+#asseteditor .ae-placement input[type=number] { width: 46px; }
+#asseteditor .ae-firepoint-panel[hidden] { display: none; }
+#asseteditor .ae-firepoint-panel h2 { margin-top: 16px; }
+#asseteditor .ae-firepoint-panel .ae-hint { margin: 0; color: #7c8794; font-size: 11px; }
+#asseteditor .ae-mat-tex { margin-top: 6px; display: flex; align-items: center; gap: 8px; color: #7c8794; font-size: 11px; }
+#asseteditor .ae-mat-tex img { width: 60px; height: 44px; object-fit: cover; border-radius: 3px; background: #0b0d10; border: 1px solid #262c34; }
+#asseteditor .ae-row { display: flex; gap: 6px; margin-top: 12px; }
+#asseteditor .ae-row button { flex: 1; text-align: center; }
+#asseteditor .ae-row .ae-primary { background: linear-gradient(180deg, #2c3a48, #243040); border-color: #7fa6c9; }
+#asseteditor .ae-status { margin: 10px 0 0; padding-left: 10px; border-left: 2px solid rgba(143, 185, 143, 0.5); color: #8fb98f; font-size: 12px; min-height: 16px; white-space: pre-wrap; }
+#asseteditor .ae-tabs { display: flex; gap: 6px; margin: 0 0 12px; }
+#asseteditor .ae-tabs button { flex: 1; text-align: center; }
+#asseteditor .ae-panel[hidden] { display: none; }
+#asseteditor .ae-previews { display: flex; flex-direction: column; gap: 6px; }
+#asseteditor .ae-preview { display: flex; align-items: center; gap: 8px; padding: 6px; background: rgba(255, 255, 255, 0.03); border: 1px solid #262c34; border-radius: 6px; }
+#asseteditor .ae-preview img { width: 89px; height: 85px; flex: none; border-radius: 3px; background: #0b0d10; border: 1px solid #262c34; }
+#asseteditor .ae-preview-info { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 0; }
+#asseteditor .ae-preview-name { font-size: 12px; color: #cfe4f7; }
+#asseteditor .ae-preview-state { font-size: 11px; color: #7c8794; }
+#asseteditor .ae-preview-info button { flex: none; font-size: 12px; }
+`;
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Partial<HTMLElementTagNameMap[K]> = {},
+  ...kids: (Node | string)[]
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  Object.assign(node, props);
+  node.append(...kids);
+  return node;
+}
+
+/** Load an image from a URL, for the preview compositing. */
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('image load failed'));
+    img.src = src;
+  });
+}
+
+/**
+ * Put an uploaded picture into the workshop icon's inner well, keeping the frame
+ * exactly as the game has it. Uploads the finished 89 x 85 PNG and returns its URL.
+ */
+async function uploadPreviewImage(path: string, file: File): Promise<string> {
+  const frame = await loadImage(`/assets/${path}`);
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const art = await loadImage(objectUrl);
+    const canvas = document.createElement('canvas');
+    canvas.width = PREVIEW_W;
+    canvas.height = PREVIEW_H;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('no canvas');
+    // Copy the original icon (frame included), then clear only the inner well.
+    ctx.drawImage(frame, 0, 0);
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(PREVIEW_WELL_X, PREVIEW_WELL_Y, PREVIEW_WELL_W, PREVIEW_WELL_H);
+    const aw = art.naturalWidth || 1;
+    const ah = art.naturalHeight || 1;
+    // Fit the whole picture inside the well, centred.
+    const scale = Math.min(PREVIEW_WELL_W / aw, PREVIEW_WELL_H / ah);
+    const w = aw * scale;
+    const h = ah * scale;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(art, PREVIEW_WELL_X + (PREVIEW_WELL_W - w) / 2, PREVIEW_WELL_Y + (PREVIEW_WELL_H - h) / 2, w, h);
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('no png'))), 'image/png');
+    });
+    const res = await fetch('/asset-texture/upload.png', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: blob,
+    });
+    if (!res.ok) throw new Error(String(res.status));
+    const data = await res.json();
+    if (typeof data?.url !== 'string' || !data.url) throw new Error('no url');
+    return data.url;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+/** A thumbnail URL for a material's texture, when it has one. */
+async function textureThumbUrl(map: THREE.Texture | null | undefined): Promise<string | null> {
+  if (!map) return null;
+  const img = map.image as HTMLImageElement | ImageBitmap | undefined;
+  if (!img) return null;
+  if (typeof HTMLImageElement !== 'undefined' && img instanceof HTMLImageElement && img.src) return img.src;
+  try {
+    const canvas = document.createElement('canvas');
+    const w = (img as ImageBitmap).width ?? 64;
+    const h = (img as ImageBitmap).height ?? 64;
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(img as CanvasImageSource, 0, 0, Math.min(w, 64), Math.min(h, 64));
+    return canvas.toDataURL('image/png');
+  } catch {
+    return null;
+  }
+}
+
+export async function openAssetEditor() {
+  const loader = new GLTFLoader();
+  const overrides: WeaponTextureOverrides = await loadWeaponOverrides();
+  // Preview images live in the same saved document under the reserved "__previews" key.
+  const previews: PreviewOverrides = {};
+  {
+    const store = overrides as unknown as Record<string, unknown>;
+    const saved = store[PREVIEWS_KEY];
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+      for (const [path, url] of Object.entries(saved as Record<string, unknown>)) {
+        if (typeof url === 'string' && url) previews[path] = url;
+      }
+    }
+    delete store[PREVIEWS_KEY];
+  }
+
+  if (!document.getElementById('asseteditor-style')) {
+    document.head.append(el('style', { id: 'asseteditor-style', textContent: CSS }));
+  }
+
+  const canvas = el('canvas');
+  const modelsList = el('div', { className: 'ae-models' });
+  const placementList = el('div', { className: 'ae-placement' });
+  const firePointList = el('div', { className: 'ae-firepoint-panel', hidden: true });
+  const materialsList = el('div', { className: 'ae-materials' });
+  const previewsList = el('div', { className: 'ae-previews' });
+  const status = el('p', { className: 'ae-status' });
+  const saveBtn = el('button', { textContent: 'Save', className: 'ae-primary' });
+  const reloadBtn = el('button', { textContent: 'Reload model' });
+  const nav = el(
+    'div',
+    { className: 'aenav' },
+    el('a', { href: '/platform', textContent: '← Platform' }),
+    el('a', { href: '/index', textContent: 'Home' }),
+    el('a', { href: '/index?editor', textContent: 'Map builder' }),
+  );
+  const modelsTab = el('button', { textContent: 'Models', className: 'on' });
+  const previewsTab = el('button', { textContent: 'Preview images' });
+  const modelsPanel = el(
+    'div',
+    { className: 'ae-panel' },
+    el('h2', { textContent: 'Weapon models' }),
+    modelsList,
+    el('h2', { textContent: 'Placement and lighting' }),
+    placementList,
+    firePointList,
+    el('h2', { textContent: 'Materials and textures' }),
+    materialsList,
+  );
+  const previewsPanel = el(
+    'div',
+    { className: 'ae-panel', hidden: true },
+    el('p', {
+      className: 'sub',
+      textContent: 'These are the pictures the workshop shows for each part. Upload an image and only the picture inside the frame changes.',
+    }),
+    previewsList,
+  );
+  const side = el(
+    'aside',
+    {},
+    nav,
+    el('h1', { textContent: 'Asset editor' }),
+    el('p', { className: 'sub', textContent: 'Edit weapon models, and the pictures the workshop shows for them. Save shows the changes in the game.' }),
+    el('div', { className: 'ae-tabs' }, modelsTab, previewsTab),
+    modelsPanel,
+    previewsPanel,
+    el('div', { className: 'ae-row' }, saveBtn, reloadBtn),
+    status,
+  );
+  const root = el('div', { id: 'asseteditor' }, canvas, side);
+  document.body.append(root);
+
+  function showTab(tab: 'models' | 'previews') {
+    modelsTab.classList.toggle('on', tab === 'models');
+    previewsTab.classList.toggle('on', tab === 'previews');
+    modelsPanel.hidden = tab !== 'models';
+    previewsPanel.hidden = tab !== 'previews';
+  }
+  modelsTab.addEventListener('click', () => showTab('models'));
+  previewsTab.addEventListener('click', () => showTab('previews'));
+
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x0b0d10);
+  const camera = new THREE.PerspectiveCamera(45, 1, 1, 100000);
+  const controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x263040, 1.4));
+  const dir = new THREE.DirectionalLight(0xffffff, 2.2);
+  dir.position.set(120, 240, 180);
+  scene.add(dir);
+  const grid = new THREE.GridHelper(200, 20, 0x333333, 0x222222);
+  scene.add(grid);
+  // The fire point marker (a small ball at the set point, drawn through the model).
+  const fireMarker = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 12, 8),
+    new THREE.MeshBasicMaterial({ color: 0xff3b6b, depthTest: false, transparent: true, opacity: 0.95 }),
+  );
+  fireMarker.renderOrder = 999;
+  fireMarker.visible = false;
+  scene.add(fireMarker);
+
+  let currentKey = '';
+  let model: THREE.Object3D | null = null;
+  const original = new Map<string, { map: THREE.Texture | null; color: string; emissive: string }>();
+  const grouped = new Map<string, THREE.MeshStandardMaterial[]>();
+
+  // The colour picker for each material row, so a live edit updates it too.
+  const colorInputs = new Map<string, HTMLInputElement>();
+
+  function resize() {
+    const w = canvas.clientWidth || 1;
+    const h = canvas.clientHeight || 1;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  const ro = new ResizeObserver(resize);
+  ro.observe(canvas);
+  resize();
+
+  function disposeModel() {
+    fireMarker.visible = false;
+    if (model) {
+      model.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.geometry?.dispose?.();
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const m of mats) (m as THREE.Material)?.dispose?.();
+        }
+      });
+      scene.remove(model);
+      model = null;
+    }
+    original.clear();
+    grouped.clear();
+    colorInputs.clear();
+    materialsList.replaceChildren();
+  }
+
+  function frameModel(obj: THREE.Object3D) {
+    const box = new THREE.Box3().setFromObject(obj);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z, 1);
+    camera.near = Math.max(0.05, maxDim / 1000);
+    camera.far = maxDim * 100;
+    camera.position.set(center.x + maxDim * 1.6, center.y + maxDim * 1.1, center.z + maxDim * 1.9);
+    camera.updateProjectionMatrix();
+    controls.target.copy(center);
+    controls.update();
+    grid.scale.setScalar(Math.max(0.25, maxDim / 100));
+    fireMarker.scale.setScalar(Math.max(0.5, maxDim * 0.02));
+  }
+
+  function overridesFor(key: string): Record<string, MaterialOverride> {
+    overrides[key] ??= {};
+    return overrides[key];
+  }
+
+  function applyOverrideToMaterials(name: string, ov: MaterialOverride | undefined) {
+    const mats = grouped.get(name) ?? [];
+    const settings = overrides[currentKey]?.[MODEL_SETTINGS_KEY];
+    const brightness = clamp(settings?.brightness ?? 1, 0.1, 5);
+    const glow = clamp(settings?.glow ?? 1, 0, 5);
+    for (const mat of mats) {
+      const orig = original.get(name);
+      if (!ov || (!ov.color && !ov.texture)) {
+        mat.map = orig?.map ?? null;
+        mat.color.set(orig?.color ?? '#ffffff').multiplyScalar(brightness);
+        mat.emissive.set(orig?.emissive ?? '#000000').multiplyScalar(glow);
+        mat.needsUpdate = true;
+        continue;
+      }
+      if (ov.texture) {
+        // Give meshes without UVs a box projection, so the texture shows its details.
+        model?.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const mm = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          if (mm.some((m) => (m as THREE.Material) === mat)) ensureMeshUv(mesh);
+        });
+        applyMaterialOverride(mat, ov);
+        mat.color.multiplyScalar(brightness);
+        mat.emissive.multiplyScalar(glow);
+        mat.needsUpdate = true;
+      } else {
+        mat.map = orig?.map ?? null;
+        mat.emissive.set(orig?.emissive ?? '#000000').multiplyScalar(glow);
+        mat.color.set(ov.color || orig?.color || '#ffffff').multiplyScalar(brightness);
+        mat.needsUpdate = true;
+      }
+    }
+  }
+
+  type PlacementField = 'posX' | 'posY' | 'posZ' | 'rotX' | 'rotY' | 'rotZ' | 'scale' | 'brightness' | 'glow' | 'fireX' | 'fireY' | 'fireZ';
+  const placementInputs = new Map<PlacementField, HTMLInputElement>();
+  let fireOnInput: HTMLInputElement | null = null;
+
+  function updateFireMarker() {
+    const settings = overrides[currentKey]?.[MODEL_SETTINGS_KEY];
+    const fp = model && FIRE_POINT_MODELS.has(currentKey) ? firePointOf(settings) : undefined;
+    if (!model || !fp) {
+      fireMarker.visible = false;
+      return;
+    }
+    model.updateMatrixWorld(true);
+    fireMarker.position.set(fp.x, fp.y, fp.z).applyMatrix4(model.matrixWorld);
+    fireMarker.visible = true;
+  }
+
+  function applyPlacementAndLighting() {
+    if (!model) return;
+    const settings = overrides[currentKey]?.[MODEL_SETTINGS_KEY];
+    applyModelPlacement(model, settings);
+    updateFireMarker();
+    for (const name of grouped.keys()) {
+      applyOverrideToMaterials(name, overrides[currentKey]?.[name]);
+    }
+  }
+
+  function fillPlacementInputs() {
+    const s = overrides[currentKey]?.[MODEL_SETTINGS_KEY] ?? {};
+    const values: Record<PlacementField, number> = {
+      posX: s.posX ?? 0,
+      posY: s.posY ?? 0,
+      posZ: s.posZ ?? 0,
+      rotX: s.rotX ?? 0,
+      rotY: s.rotY ?? 0,
+      rotZ: s.rotZ ?? 0,
+      scale: s.scale ?? 1,
+      brightness: s.brightness ?? 1,
+      glow: s.glow ?? 1,
+      fireX: s.fireX ?? 0,
+      fireY: s.fireY ?? 0,
+      fireZ: s.fireZ ?? 0,
+    };
+    for (const [field, input] of placementInputs) input.value = String(values[field]);
+    if (fireOnInput) fireOnInput.checked = !!s.firePoint;
+  }
+
+  function buildPlacementUi() {
+    placementList.replaceChildren();
+    firePointList.replaceChildren();
+    placementInputs.clear();
+    const num = (field: PlacementField, label: string, step: string, min?: string, max?: string) => {
+      const input = el('input', { type: 'number', step, value: '0' });
+      if (min !== undefined) input.min = min;
+      if (max !== undefined) input.max = max;
+      placementInputs.set(field, input);
+      input.addEventListener('input', () => {
+        const n = Number(input.value);
+        if (!Number.isFinite(n)) return;
+        const o = overridesFor(currentKey);
+        const s = (o[MODEL_SETTINGS_KEY] ??= {});
+        (s as Record<string, number | undefined>)[field] = n;
+        if (field === 'fireX' || field === 'fireY' || field === 'fireZ') {
+          s.firePoint = true;
+          if (fireOnInput) fireOnInput.checked = true;
+        }
+        applyPlacementAndLighting();
+        status.textContent = `Changed ${label} (not saved yet).`;
+      });
+      return el('label', {}, label, input);
+    };
+    const row = (...kids: Node[]) => el('div', { className: 'ae-mat-row' }, ...kids);
+    placementList.append(
+      row(num('posX', 'Pos X', '1'), num('posY', 'Pos Y', '1'), num('posZ', 'Pos Z', '1')),
+      row(num('rotX', 'Rot X', '5'), num('rotY', 'Rot Y', '5'), num('rotZ', 'Rot Z', '5')),
+      row(num('scale', 'Scale', '0.05', '0.05', '20'), num('brightness', 'Brightness', '0.05', '0.1', '5'), num('glow', 'Lighting', '0.05', '0', '5')),
+    );
+    const resetBtn = el('button', { textContent: 'Reset placement, lighting and fire point' });
+    resetBtn.addEventListener('click', () => {
+      const o = overridesFor(currentKey);
+      delete o[MODEL_SETTINGS_KEY];
+      fillPlacementInputs();
+      applyPlacementAndLighting();
+      status.textContent = 'Reset placement, lighting and fire point (not saved yet).';
+    });
+    placementList.append(el('div', { className: 'ae-mat-row' }, resetBtn));
+
+    // Fire point: where the weapon shoots from, in the model's own coordinates.
+    fireOnInput = el('input', { type: 'checkbox' });
+    fireOnInput.addEventListener('change', () => {
+      const settings = (overridesFor(currentKey)[MODEL_SETTINGS_KEY] ??= {});
+      settings.firePoint = !!fireOnInput?.checked;
+      applyPlacementAndLighting();
+      status.textContent = settings.firePoint ? 'Fire point on (not saved yet).' : 'Fire point off (not saved yet).';
+    });
+    const fireRow = row(num('fireX', 'X', '1'), num('fireY', 'Y', '1'), num('fireZ', 'Z', '1'));
+    firePointList.append(
+      el('h2', { textContent: 'Fire point' }),
+      el('p', { className: 'ae-hint', textContent: 'Where the weapon shoots from, in the model\'s own coordinates. The red ball shows the point.' }),
+      row(el('label', {}, fireOnInput, 'Use fire point')),
+      fireRow,
+    );
+    fillPlacementInputs();
+  }
+
+  function buildMaterialRow(name: string) {
+    const mats = grouped.get(name) ?? [];
+    const first = mats[0];
+    const ov = overrides[currentKey]?.[name];
+
+    const swatch = el('span', { className: 'ae-swatch' });
+    swatch.style.background = '#' + (first?.color.getHexString() ?? 'ffffff');
+    const colorInput = el('input', { type: 'color' });
+    colorInput.value = '#' + (first?.color.getHexString() ?? 'ffffff');
+    colorInputs.set(name, colorInput);
+    colorInput.addEventListener('input', () => {
+      const value = colorInput.value;
+      const o = (overridesFor(currentKey)[name] ??= {});
+      o.color = value;
+      for (const mat of mats) mat.color.set(value);
+      swatch.style.background = value;
+      status.textContent = `Changed ${name} colour (not saved yet).`;
+    });
+
+    const fileInput = el('input', { type: 'file', accept: 'image/*' });
+    fileInput.style.display = 'none';
+    const pickBtn = el('button', { textContent: 'Replace texture…' });
+    pickBtn.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = '';
+      if (!file) return;
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      if (!IMAGE_EXT.has(ext)) {
+        status.textContent = 'Unsupported image type. Use png, jpg, webp, gif or bmp.';
+        return;
+      }
+      status.textContent = 'Uploading texture…';
+      try {
+        const res = await fetch(`/asset-texture/upload.${ext}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: file,
+        });
+        if (!res.ok) throw new Error(String(res.status));
+        const data = await res.json();
+        const url = typeof data?.url === 'string' ? data.url : '';
+        if (!url) throw new Error('no url');
+        const o = (overridesFor(currentKey)[name] ??= {});
+        o.texture = url;
+        // A texture replaces the flat colour: reset to white so the details show.
+        o.color = '#ffffff';
+        o.repeatX ??= 1;
+        o.repeatY ??= 1;
+        repeatXInput.value = String(o.repeatX);
+        repeatYInput.value = String(o.repeatY);
+        applyOverrideToMaterials(name, o);
+        colorInput.value = o.color;
+        swatch.style.background = o.color;
+        status.textContent = `Replaced ${name} texture (not saved yet).`;
+        void refreshThumb(texWrap, name);
+      } catch {
+        status.textContent = 'Could not upload the texture.';
+      }
+    });
+
+    // Texture size: how many times the image repeats across and down the material.
+    const repeatXInput = el('input', { type: 'number', min: '0.1', max: '64', step: '0.25' });
+    repeatXInput.value = String(ov?.repeatX ?? 1);
+    const repeatYInput = el('input', { type: 'number', min: '0.1', max: '64', step: '0.25' });
+    repeatYInput.value = String(ov?.repeatY ?? 1);
+    const updateRepeat = () => {
+      const o = overridesFor(currentKey)[name];
+      if (!o?.texture) {
+        status.textContent = 'Replace the texture first, then set its tiles.';
+        return;
+      }
+      const rx = Math.max(0.1, Math.min(64, Number(repeatXInput.value) || 1));
+      const ry = Math.max(0.1, Math.min(64, Number(repeatYInput.value) || 1));
+      o.repeatX = rx;
+      o.repeatY = ry;
+      for (const mat of mats) {
+        if (!mat.map) continue;
+        mat.map.wrapS = mat.map.wrapT = THREE.RepeatWrapping;
+        mat.map.repeat.set(rx, ry);
+        mat.map.needsUpdate = true;
+      }
+      status.textContent = `Set ${name} texture to ${rx} x ${ry} tiles (not saved yet).`;
+    };
+    repeatXInput.addEventListener('input', updateRepeat);
+    repeatYInput.addEventListener('input', updateRepeat);
+
+    const clearBtn = el('button', { textContent: 'Clear' });
+    clearBtn.addEventListener('click', () => {
+      const o = overridesFor(currentKey);
+      delete o[name];
+      applyOverrideToMaterials(name, undefined);
+      const orig = original.get(name);
+      colorInput.value = orig?.color ?? '#ffffff';
+      swatch.style.background = colorInput.value;
+      status.textContent = `Cleared ${name} overrides (not saved yet).`;
+      void refreshThumb(texWrap, name);
+    });
+
+    const texWrap = el('div', { className: 'ae-mat-tex' });
+    void refreshThumb(texWrap, name);
+
+    async function refreshThumb(wrap: HTMLElement, matName: string) {
+      const firstMat = grouped.get(matName)?.[0];
+      const url = await textureThumbUrl(firstMat?.map);
+      wrap.replaceChildren();
+      if (url) {
+        wrap.append(el('img', { src: url, alt: matName }), 'Current texture');
+      } else {
+        wrap.append('No texture');
+      }
+    }
+
+    const row = el(
+      'div',
+      { className: 'ae-mat' },
+      el('div', { className: 'ae-mat-head' }, swatch, el('span', { className: 'ae-mat-name', textContent: name })),
+      el('div', { className: 'ae-mat-row' }, el('label', {}, 'Colour', colorInput), pickBtn),
+      el('div', { className: 'ae-mat-row' }, el('label', {}, 'Tiles X', repeatXInput), el('label', {}, 'Tiles Y', repeatYInput)),
+      el('div', { className: 'ae-mat-row' }, clearBtn),
+      texWrap,
+      fileInput,
+    );
+    return row;
+  }
+
+  function buildMaterialsUi() {
+    materialsList.replaceChildren();
+    colorInputs.clear();
+    if (!grouped.size) {
+      materialsList.append(el('p', { className: 'sub', textContent: 'No materials in this model.' }));
+      return;
+    }
+    for (const name of [...grouped.keys()].sort()) {
+      materialsList.append(buildMaterialRow(name));
+    }
+  }
+
+  function buildPreviewsUi() {
+    previewsList.replaceChildren();
+    for (const [label, path] of PREVIEWS) {
+      const img = el('img', { alt: `${label} preview` });
+      img.src = previews[path] ?? `/assets/${path}`;
+      const state = el('span', {
+        className: 'ae-preview-state',
+        textContent: previews[path] ? 'Custom image' : 'Original image',
+      });
+      const fileInput = el('input', { type: 'file', accept: 'image/*' });
+      fileInput.style.display = 'none';
+      const pickBtn = el('button', { textContent: 'Upload image…' });
+      pickBtn.addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', async () => {
+        const file = fileInput.files?.[0];
+        fileInput.value = '';
+        if (!file) return;
+        const ext = (file.name.split('.').pop() || '').toLowerCase();
+        if (!IMAGE_EXT.has(ext)) {
+          status.textContent = 'Unsupported image type. Use png, jpg, webp, gif or bmp.';
+          return;
+        }
+        status.textContent = `Building ${label} preview…`;
+        try {
+          const url = await uploadPreviewImage(path, file);
+          previews[path] = url;
+          img.src = url;
+          state.textContent = 'Custom image (not saved yet).';
+          status.textContent = `Changed ${label} preview (not saved yet).`;
+        } catch {
+          status.textContent = 'Could not make the preview image.';
+        }
+      });
+      const resetBtn = el('button', { textContent: 'Reset to original' });
+      resetBtn.addEventListener('click', () => {
+        if (!previews[path]) return;
+        delete previews[path];
+        img.src = `/assets/${path}?t=${Date.now()}`;
+        state.textContent = 'Original image (not saved yet).';
+        status.textContent = `Reset ${label} preview (not saved yet).`;
+      });
+      previewsList.append(
+        el(
+          'div',
+          { className: 'ae-preview' },
+          img,
+          el(
+            'div',
+            { className: 'ae-preview-info' },
+            el('span', { className: 'ae-preview-name', textContent: label }),
+            state,
+            pickBtn,
+            resetBtn,
+          ),
+          fileInput,
+        ),
+      );
+    }
+  }
+
+  async function selectModel(key: string) {
+    currentKey = key;
+    for (const b of modelsList.querySelectorAll('button')) {
+      b.classList.toggle('on', (b as HTMLButtonElement).dataset.key === key);
+    }
+    status.textContent = 'Loading model…';
+    disposeModel();
+    const glbUrl = `/weapon-models/${key}.glb?t=${Date.now()}`;
+    loader.load(
+      glbUrl,
+      (gltf) => {
+        if (currentKey !== key) return;
+        model = gltf.scene;
+        model.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const mats = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as THREE.MeshStandardMaterial[];
+          for (const mat of mats) {
+            if (!mat) continue;
+            const name = mat.name || 'material';
+            let list = grouped.get(name);
+            if (!list) {
+              list = [];
+              grouped.set(name, list);
+              original.set(name, {
+                map: mat.map ?? null,
+                color: '#' + mat.color.getHexString(),
+                emissive: '#' + (mat.emissive?.getHexString() ?? '000000'),
+              });
+            }
+            if (!list.includes(mat)) list.push(mat);
+          }
+        });
+        scene.add(model);
+        // Apply the saved overrides on top of the model's own materials.
+        for (const name of grouped.keys()) {
+          applyOverrideToMaterials(name, overrides[key]?.[name]);
+        }
+        applyModelPlacement(model, overrides[key]?.[MODEL_SETTINGS_KEY]);
+        frameModel(model);
+        fillPlacementInputs();
+        firePointList.hidden = !FIRE_POINT_MODELS.has(key);
+        updateFireMarker();
+        buildMaterialsUi();
+        status.textContent = '';
+      },
+      undefined,
+      () => {
+        if (currentKey !== key) return;
+        status.textContent = `Could not load ${key}.glb.`;
+      },
+    );
+  }
+
+  for (const [key, label] of MODELS) {
+    const b = el('button', {}, el('span', { textContent: label }), el('span', { className: 'n', textContent: key }));
+    b.dataset.key = key;
+    b.addEventListener('click', () => void selectModel(key));
+    modelsList.append(b);
+  }
+
+  buildPlacementUi();
+  buildPreviewsUi();
+
+  saveBtn.addEventListener('click', async () => {
+    status.textContent = 'Saving…';
+    try {
+      const res = await fetch('/asset-textures/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ overrides: { ...overrides, [PREVIEWS_KEY]: previews } }),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      setWeaponOverridesCache(overrides);
+      const hasPreviews = Object.keys(previews).length > 0;
+      status.textContent = hasPreviews
+        ? 'Saved. Reload the game page to see the new preview images in the workshop.'
+        : 'Saved. Reload the game page (hard reload) to see it in play.';
+    } catch {
+      status.textContent = 'Could not save. Is the server running?';
+    }
+  });
+
+  reloadBtn.addEventListener('click', () => {
+    if (currentKey) void selectModel(currentKey);
+  });
+
+  function frame() {
+    controls.update();
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  frame();
+
+  await selectModel(MODELS[0][0]);
+}

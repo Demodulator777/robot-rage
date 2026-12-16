@@ -24,7 +24,7 @@
 //     on the address of the robot's owner (the original's garage sends none)
 
 import { createServer } from "node:http";
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -112,6 +112,10 @@ const PROPS_FILE = join(DATA_DIR, "props.json");
 // Imported 3D models (Blender exports): uploaded once, then served by URL to every player.
 const MODEL_DIR = join(DATA_DIR, "models");
 const MODEL_TYPES = { ".glb": "model/gltf-binary", ".gltf": "model/gltf+json", ".obj": "text/plain; charset=utf-8" };
+// Weapon texture overrides from the asset editor (?assets): colours and texture URLs per model/material.
+const ASSET_TEX_FILE = join(DATA_DIR, "asset-textures.json");
+const ASSET_TEX_DIR = join(DATA_DIR, "asset-textures");
+const IMAGE_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp" };
 
 /** Read the prop store. */
 function readPropsStore() {
@@ -127,6 +131,38 @@ function readPropsStore() {
 function writePropsStore(store) {
   mkdirSync(DATA_DIR, { recursive: true });
   writeFileSync(PROPS_FILE, JSON.stringify(store, null, 1), "utf8");
+}
+
+/** Read the weapon texture overrides document (empty object when missing). */
+function readAssetTexStore() {
+  try {
+    const raw = JSON.parse(readFileSync(ASSET_TEX_FILE, "utf8"));
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+// The game asks for a movie's index.json on every load, so keep the parsed store
+// until asset-textures.json changes.
+let assetTexCache = { key: "", doc: {} };
+function readAssetTexStoreCached() {
+  let key = "";
+  try {
+    const st = statSync(ASSET_TEX_FILE);
+    key = `${st.mtimeMs}:${st.size}`;
+  } catch {
+    assetTexCache = { key: "", doc: {} };
+    return assetTexCache.doc;
+  }
+  if (assetTexCache.key !== key) assetTexCache = { key, doc: readAssetTexStore() };
+  return assetTexCache.doc;
+}
+
+function writeAssetTexStore(doc) {
+  mkdirSync(DATA_DIR, { recursive: true });
+  writeFileSync(ASSET_TEX_FILE, JSON.stringify(doc, null, 1), "utf8");
+  assetTexCache = { key: "", doc: {} };
 }
 
 function mapMember(sid) {
@@ -305,6 +341,34 @@ async function serveApp(req, res, pathname) {
   // Clean URLs: /platform, /index, ... serve the matching .html page.
   if (!rel.includes(".") && existsSync(resolve(APP_DIR, rel.slice(1) + ".html"))) rel = rel + ".html";
   return route(APP_DIR, rel, "no-cache");
+}
+
+// Workshop preview images from the asset editor: every bitmap member in a movie's
+// index.json names its png path, and the saved file holds the picture with its frame.
+// Swap the path for the uploaded image so the game shows the new picture.
+function assetIndexWithPreviews(pathname) {
+  const m = /^\/assets\/([^/]+)\/index\.json$/.exec(pathname);
+  if (!m) return null;
+  const previews = readAssetTexStoreCached().__previews;
+  if (!previews || typeof previews !== "object" || Array.isArray(previews)) return null;
+  const path = resolveIn(ASSETS_DIR, pathname.slice("/assets".length));
+  if (!path) return null;
+  let doc;
+  try {
+    doc = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
+  let changed = false;
+  for (const member of Array.isArray(doc?.members) ? doc.members : []) {
+    if (!member || typeof member.png !== "string") continue;
+    const url = previews[`${m[1]}/${member.png}`];
+    if (typeof url === "string" && url.startsWith("/asset-texture/")) {
+      member.png = url;
+      changed = true;
+    }
+  }
+  return changed ? JSON.stringify(doc) : null;
 }
 
 const server = createServer(async (req, res) => {
@@ -564,6 +628,57 @@ const server = createServer(async (req, res) => {
       return send(res, 404, "not found");
     }
 
+    // Weapon texture overrides (asset editor): GET the saved document, POST the whole
+    // document to /asset-textures/save, and upload/serve the replacement images.
+    if (pathname === "/asset-textures" && req.method === "GET") {
+      return send(res, 200, JSON.stringify(readAssetTexStore()), { "Content-Type": "application/json" });
+    }
+    if (pathname === "/asset-textures/save" && req.method === "POST") {
+      let data;
+      try {
+        const body = Buffer.from(await readBody(req, 10 * 1024 * 1024), "latin1").toString("utf8");
+        data = JSON.parse(body);
+      } catch {
+        return send(res, 400, "bad json");
+      }
+      const overrides = data && typeof data === "object" && data.overrides && typeof data.overrides === "object" ? data.overrides : null;
+      if (!overrides) return send(res, 400, "bad overrides");
+      writeAssetTexStore(overrides);
+      return send(res, 200, "ok");
+    }
+    if (pathname.startsWith("/asset-texture/")) {
+      const file = basename(decodeURIComponent(pathname.slice("/asset-texture/".length)));
+      const ext = extname(file).toLowerCase();
+      if (file.startsWith("upload.") && req.method === "POST") {
+        if (!IMAGE_TYPES[ext]) return send(res, 400, "bad image type");
+        let body;
+        try { body = await readBody(req, 8 * 1024 * 1024); } catch (err) {
+          if (!(err instanceof TooLarge)) throw err;
+          res.setHeader("Connection", "close");
+          return send(res, 413, "too large");
+        }
+        const data = Buffer.from(body, "latin1");
+        if (data.length < 4) return send(res, 400, "empty image");
+        const name = `${createHash("sha1").update(data).digest("hex").slice(0, 20)}${ext}`;
+        mkdirSync(ASSET_TEX_DIR, { recursive: true });
+        writeFileSync(join(ASSET_TEX_DIR, name), data);
+        return send(res, 200, JSON.stringify({ url: `/asset-texture/${name}` }), { "Content-Type": "application/json" });
+      }
+      if (req.method === "GET") {
+        if (!IMAGE_TYPES[ext]) return send(res, 404, "not found");
+        let data;
+        try { data = readFileSync(join(ASSET_TEX_DIR, file)); } catch { return send(res, 404, "not found"); }
+        res.writeHead(200, {
+          "Content-Type": IMAGE_TYPES[ext],
+          "Content-Length": data.length,
+          "Cache-Control": "public, max-age=31536000, immutable",
+          "Access-Control-Allow-Origin": "*",
+        });
+        return res.end(data);
+      }
+      return send(res, 405, "method not allowed");
+    }
+
     // Imported 3D models: POST a file to /prop-model/upload.glb (or .obj, .gltf), then GET its URL.
     if (pathname.startsWith("/prop-model/")) {
       const file = basename(decodeURIComponent(pathname.slice("/prop-model/".length)));
@@ -719,7 +834,15 @@ const server = createServer(async (req, res) => {
       return send(res, 404, "not found");
     }
 
-    return APP_DIR ? serveApp(req, res, pathname) : serveStatic(req, res, pathname);
+    if (APP_DIR) {
+      // Saved workshop preview images replace the icon members' png paths.
+      if ((req.method === "GET" || req.method === "HEAD") && pathname.startsWith("/assets/") && pathname.endsWith("/index.json")) {
+        const patched = assetIndexWithPreviews(pathname);
+        if (patched) return send(res, 200, patched, { "Content-Type": "application/json", "Cache-Control": "no-cache" });
+      }
+      return serveApp(req, res, pathname);
+    }
+    return serveStatic(req, res, pathname);
   } catch (err) {
     log("http error", err);
     send(res, 500, "error");

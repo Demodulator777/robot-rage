@@ -10,6 +10,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { rgb, sym, vector, type LColor } from '../../lingo';
 import type { Group3D, Shockwave3dMember, Shader, ModelResource } from '../../director/s3d';
 import proxyJson from './proxy-models.json';
+import { applyWeaponOverrides, loadWeaponOverrides } from '../../weapon-textures';
 
 export type ProxyMount = 'f' | 'b' | 't' | 'preview';
 
@@ -89,7 +90,7 @@ function loadProxyTemplate(key: string): Promise<THREE.Group | null> {
   if (cached) return cached;
   const promise = new Promise<THREE.Group | null>((resolve) => {
     gltfLoader.load(
-      `/weapon-models/${key}.glb`,
+      `/weapon-models/${key}.glb?t=${Date.now()}`,
       (gltf) => {
         const remove: THREE.Object3D[] = [];
         gltf.scene.traverse((o) => {
@@ -97,55 +98,14 @@ function loadProxyTemplate(key: string): Promise<THREE.Group | null> {
           if (obj.isLight || obj.isCamera) remove.push(o);
         });
         for (const o of remove) o.removeFromParent();
-        // Fit a custom model to the size of the part it replaces, so a model
-        // exported from Blender (game units) or imported from another tool
-        // (metres) both show up at the right size instead of a tiny speck.
-        try {
-          const def = DOC.parts[key];
-          let proxyMax = 0;
-          if (def) {
-            const mn = [Infinity, Infinity, Infinity];
-            const mx = [-Infinity, -Infinity, -Infinity];
-            for (const sh of def.shapes) {
-              let dims: number[] = [1, 1, 1];
-              if (sh.kind === 'box') dims = sh.size;
-              else if (sh.kind === 'cylinder') dims = [sh.top * 2, sh.height, sh.bottom * 2];
-              else if (sh.kind === 'sphere') dims = [sh.radius * 2, sh.radius * 2, sh.radius * 2];
-              for (let i = 0; i < 3; i++) {
-                mn[i] = Math.min(mn[i], sh.pos[i] - dims[i] / 2);
-                mx[i] = Math.max(mx[i], sh.pos[i] + dims[i] / 2);
-              }
-            }
-            proxyMax = Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]);
-          }
-          // Use only the main meshes (ignore tiny tips scaled up many times,
-          // such as Ion Lance barrel tips) so the scale estimate is sane.
-          const mainMeshes: THREE.Object3D[] = [];
-          gltf.scene.traverse((o) => {
-            const m = o as THREE.Mesh;
-            if (!m.isMesh) return;
-            const s = new THREE.Vector3();
-            m.getWorldScale(s);
-            if (Math.max(s.x, s.y, s.z) < 10) mainMeshes.push(m);
-          });
-          const targets = mainMeshes.length ? mainMeshes : [];
-          if (!targets.length) gltf.scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) targets.push(o); });
-          const box = new THREE.Box3();
-          for (const t of targets) box.expandByObject(t);
-          const size = box.getSize(new THREE.Vector3());
-          const center = box.getCenter(new THREE.Vector3());
-          const effectiveMax = Math.max(size.x, size.y, size.z);
-          if (proxyMax > 0 && effectiveMax > 0) {
-            const factor = proxyMax / effectiveMax;
-            if (factor > 5 || factor < 0.2) {
-              gltf.scene.scale.multiplyScalar(factor);
-              gltf.scene.position.sub(center.clone().multiplyScalar(factor));
-            }
-          }
-        } catch {
-          // Leave the model as loaded if fitting fails.
-        }
-        resolve(gltf.scene);
+        // Keep the model's own size and position. Auto-fitting was resizing
+        // imported models in a way the user did not want.
+        void loadWeaponOverrides()
+          .then((overrides) => {
+            try { applyWeaponOverrides(gltf.scene, key, overrides); } catch { /* keep the model as loaded */ }
+            resolve(gltf.scene);
+          })
+          .catch(() => resolve(gltf.scene));
       },
       undefined,
       () => resolve(null),
@@ -237,6 +197,13 @@ export function BuildWeaponProxy(
     }
   };
 
+  // The GLB scene clone is the model root: the fire point settings are in its space.
+  const addTemplate = (template: THREE.Group) => {
+    const clone = template.clone(true);
+    clone.userData.rrWeaponRoot = true;
+    g.obj.add(clone);
+  };
+
   const syncTemplate = proxyResolved.has(key) ? proxyResolved.get(key) : undefined;
   if (syncTemplate !== undefined) {
     if (g.deleted || !dstMember.groups.includes(g)) return;
@@ -245,7 +212,7 @@ export function BuildWeaponProxy(
       return;
     }
     ensureProxyLights(dstMember);
-    g.obj.add(syncTemplate.clone(true));
+    addTemplate(syncTemplate);
     return;
   }
   void loadProxyTemplate(key)
@@ -256,7 +223,7 @@ export function BuildWeaponProxy(
         return;
       }
       ensureProxyLights(dstMember);
-      g.obj.add(template.clone(true));
+      addTemplate(template);
     })
     .catch(buildFallback);
 }

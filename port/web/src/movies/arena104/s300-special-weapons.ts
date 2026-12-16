@@ -12,6 +12,7 @@ import { Group3D, Model, ModelResource, type Shader } from '../../director/s3d';
 import * as THREE from 'three';
 import { LList, LPropList, lingoEquals, lingoString, num, rgb, sym, vector, type LSymbol, type LValue, type LVector } from '../../lingo';
 import { playsound } from '../robotwars/s030-soundscript';
+import { savedFirePoint } from '../../weapon-textures';
 import { robotSuffix, sp, world } from './weapon-util';
 
 const ROBOTS = [10, 20, 30, 90];
@@ -27,6 +28,22 @@ const posOf = (s: number): LVector | undefined => {
   return g ? g.worldPosition : undefined;
 };
 const robotList = (self: number) => ROBOTS.filter((s) => s !== self && posOf(s) !== undefined && !dead(s));
+
+/** The weapon model's saved fire point in world space, or undefined when it has none. */
+function weaponFirePoint(key: string, suffix: string): LVector | undefined {
+  const fp = savedFirePoint(key);
+  if (!fp) return undefined;
+  const g = world().group('proxy' + key + suffix);
+  if (!g) return undefined;
+  let root: THREE.Object3D | undefined;
+  g.obj.traverse((o: any) => {
+    if (!root && o.userData && o.userData.rrWeaponRoot) root = o as THREE.Object3D;
+  });
+  if (!root) return undefined;
+  root.updateWorldMatrix(true, false);
+  const v = new THREE.Vector3(fp.x, fp.y, fp.z).applyMatrix4(root.matrixWorld);
+  return vector(v.x, v.y, v.z);
+}
 
 /** Own damageStatus's pansar. */
 const pansarOf = (s: number): number => {
@@ -240,9 +257,12 @@ export class VapenV40 {
     return best;
   }
 
-  /** The harpoon emitter at the tip of the tower proxy, or the chassis as a fallback. */
+  /** The model's fire point, the harpoon emitter model, or the chassis as a fallback. */
   tip(s: number, fallback: LVector): LVector {
-    const proxy = world().model('proxyarclancetip' + robotSuffix(s));
+    const suffix = robotSuffix(s);
+    const fp = weaponFirePoint('arclance', suffix);
+    if (fp) return fp;
+    const proxy = world().model('proxyarclancetip' + suffix);
     return proxy ? proxy.worldPosition : fallback;
   }
 
@@ -634,6 +654,8 @@ export class VapenV42 {
   /** World positions of every barrel tip in the proxy model (3 for the edited GLB). */
   private tipMuzzles(fx: number, fy: number): LVector[] {
     const suffix = robotSuffix(this.robotSp);
+    const fp = weaponFirePoint('ionlance', suffix);
+    if (fp) return [fp];
     const out: LVector[] = [];
     const g = world().group('proxyionlance' + suffix);
     if (g) {
@@ -1175,12 +1197,13 @@ export class VapenV46 {
     this.travelled = 0;
     this.targetSp = undefined;
     // The robot group sits at floor height; travel at body height, not at y = 40
-    // far above the arena floor.
-    this.slugY = p.y + 60;
+    // far above the arena floor. The model's fire point, when set, starts the slug.
+    const fp = weaponFirePoint('empslug', robotSuffix(this.robotSp));
+    this.slugY = fp ? fp.y : p.y + 60;
     const sh = glowShader('empslug' + this.sp, [230, 190, 40], 100);
     if (!sh) return;
     this.slug = boxModel('empslug' + this.sp, [16, 16, 26], sh);
-    this.slug.worldPosition = vector(p.x + fx * 130, this.slugY, p.z + fy * 130);
+    this.slug.worldPosition = fp ? vector(fp.x, fp.y, fp.z) : vector(p.x + fx * 130, this.slugY, p.z + fy * 130);
     this.slug.transform.rotation = vector(0, Math.atan2(fx, fy) / DEG, 0);
     this.state = sym('fly');
     playsound('placenail', 255);

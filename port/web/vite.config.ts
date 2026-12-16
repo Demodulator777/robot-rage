@@ -1,11 +1,40 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { dirname, join, normalize } from 'node:path';
+import { dirname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', 'assets');
+// Saved asset-editor overrides: the same default data folder as server/index.mjs.
+const DATA_DIR = resolve(process.env.DATA_DIR || join(here, '..', '..', 'data'));
+
+/**
+ * Swap saved workshop preview images (asset editor) into a movie's index.json.
+ * urlPath is the path under /assets, e.g. "/robotwars/index.json".
+ */
+function withAssetPreviews(urlPath: string, data: Buffer): Buffer | null {
+  const m = /^\/([^/]+)\/index\.json$/.exec(urlPath);
+  if (!m) return null;
+  try {
+    const store = JSON.parse(readFileSync(join(DATA_DIR, 'asset-textures.json'), 'utf8'));
+    const previews = store?.__previews;
+    if (!previews || typeof previews !== 'object' || Array.isArray(previews)) return null;
+    const doc = JSON.parse(data.toString('utf8'));
+    let changed = false;
+    for (const member of Array.isArray(doc?.members) ? doc.members : []) {
+      if (!member || typeof member.png !== 'string') continue;
+      const url = previews[`${m[1]}/${member.png}`];
+      if (typeof url === 'string' && url.startsWith('/asset-texture/')) {
+        member.png = url;
+        changed = true;
+      }
+    }
+    return changed ? Buffer.from(JSON.stringify(doc), 'utf8') : null;
+  } catch {
+    return null;
+  }
+}
 // The game server the port talks to (login, robots, lobby, matches). A test server by
 // default; never the shared one on 8090 while developing.
 const server = process.env.RR_SERVER ?? 'http://127.0.0.1:8091';
@@ -36,6 +65,8 @@ export default defineConfig({
       '/maps': { target: server, changeOrigin: false },
       '/props': { target: server, changeOrigin: false },
       '/prop-model': { target: server, changeOrigin: false },
+      '/asset-textures': { target: server, changeOrigin: false },
+      '/asset-texture': { target: server, changeOrigin: false },
       '/admin': { target: server, changeOrigin: false },
     },
   },
@@ -65,10 +96,12 @@ export default defineConfig({
       name: 'game-assets',
       configureServer(server) {
         server.middlewares.use('/assets', async (req, res, next) => {
-          const path = normalize(join(root, decodeURIComponent((req.url ?? '/').split('?')[0])));
+          const urlPath = decodeURIComponent((req.url ?? '/').split('?')[0]);
+          const path = normalize(join(root, urlPath));
           if (!path.startsWith(root)) return next();
           try {
-            const data = await readFile(path);
+            let data: Buffer = await readFile(path);
+            if (urlPath.endsWith('/index.json')) data = withAssetPreviews(urlPath, data) ?? data;
             const type = path.endsWith('.json') ? 'application/json' : path.endsWith('.png') ? 'image/png' : 'application/octet-stream';
             res.setHeader('Content-Type', type);
             res.end(data);

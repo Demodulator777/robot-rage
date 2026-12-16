@@ -1035,6 +1035,10 @@ export async function openMapEditor() {
           const a = el('a', { href: '/index', textContent: 'Home' });
           return a;
         })(),
+        (() => {
+          const a = el('a', { href: '/index?assets', textContent: 'Assets' });
+          return a;
+        })(),
       ),
       el('h1', { textContent: 'Map builder' }),
       el('p', { className: 'sub', textContent: 'Pieces are placed in the arena\u2019s own map pixels. Save keeps the map in this browser.' }),
