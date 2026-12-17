@@ -552,8 +552,12 @@ export async function openAssetEditor() {
         o.color = '#ffffff';
         o.repeatX ??= 1;
         o.repeatY ??= 1;
+        o.offsetX ??= 0;
+        o.offsetY ??= 0;
         repeatXInput.value = String(o.repeatX);
         repeatYInput.value = String(o.repeatY);
+        offsetXInput.value = String(o.offsetX);
+        offsetYInput.value = String(o.offsetY);
         applyOverrideToMaterials(name, o);
         colorInput.value = o.color;
         swatch.style.background = o.color;
@@ -569,7 +573,11 @@ export async function openAssetEditor() {
     repeatXInput.value = String(ov?.repeatX ?? 1);
     const repeatYInput = el('input', { type: 'number', min: '0.1', max: '64', step: '0.25' });
     repeatYInput.value = String(ov?.repeatY ?? 1);
-    const updateRepeat = () => {
+    const offsetXInput = el('input', { type: 'number', min: '-1', max: '1', step: '0.05' });
+    offsetXInput.value = String(ov?.offsetX ?? 0);
+    const offsetYInput = el('input', { type: 'number', min: '-1', max: '1', step: '0.05' });
+    offsetYInput.value = String(ov?.offsetY ?? 0);
+    const updateTexture = () => {
       const o = overridesFor(currentKey)[name];
       if (!o?.texture) {
         status.textContent = 'Replace the texture first, then set its tiles.';
@@ -577,18 +585,25 @@ export async function openAssetEditor() {
       }
       const rx = Math.max(0.1, Math.min(64, Number(repeatXInput.value) || 1));
       const ry = Math.max(0.1, Math.min(64, Number(repeatYInput.value) || 1));
+      const ox = Math.max(-1, Math.min(1, Number(offsetXInput.value) || 0));
+      const oy = Math.max(-1, Math.min(1, Number(offsetYInput.value) || 0));
       o.repeatX = rx;
       o.repeatY = ry;
+      o.offsetX = ox;
+      o.offsetY = oy;
       for (const mat of mats) {
         if (!mat.map) continue;
         mat.map.wrapS = mat.map.wrapT = THREE.RepeatWrapping;
         mat.map.repeat.set(rx, ry);
+        mat.map.offset.set(ox, oy);
         mat.map.needsUpdate = true;
       }
-      status.textContent = `Set ${name} texture to ${rx} x ${ry} tiles (not saved yet).`;
+      status.textContent = `Set ${name} texture transform (not saved yet).`;
     };
-    repeatXInput.addEventListener('input', updateRepeat);
-    repeatYInput.addEventListener('input', updateRepeat);
+    repeatXInput.addEventListener('input', updateTexture);
+    repeatYInput.addEventListener('input', updateTexture);
+    offsetXInput.addEventListener('input', updateTexture);
+    offsetYInput.addEventListener('input', updateTexture);
 
     const clearBtn = el('button', { textContent: 'Clear' });
     clearBtn.addEventListener('click', () => {
@@ -622,6 +637,7 @@ export async function openAssetEditor() {
       el('div', { className: 'ae-mat-head' }, swatch, el('span', { className: 'ae-mat-name', textContent: name })),
       el('div', { className: 'ae-mat-row' }, el('label', {}, 'Colour', colorInput), pickBtn),
       el('div', { className: 'ae-mat-row' }, el('label', {}, 'Tiles X', repeatXInput), el('label', {}, 'Tiles Y', repeatYInput)),
+      el('div', { className: 'ae-mat-row' }, el('label', {}, 'Offset X', offsetXInput), el('label', {}, 'Offset Y', offsetYInput)),
       el('div', { className: 'ae-mat-row' }, clearBtn),
       texWrap,
       fileInput,

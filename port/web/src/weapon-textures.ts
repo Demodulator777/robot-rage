@@ -11,6 +11,10 @@ export interface MaterialOverride {
   repeatX?: number;
   /** How many times the texture repeats down (default 1). */
   repeatY?: number;
+  /** How far the texture is shifted left/right (default 0). */
+  offsetX?: number;
+  /** How far the texture is shifted up/down (default 0). */
+  offsetY?: number;
   // Model placement and lighting, stored under the reserved "__model" key.
   posX?: number;
   posY?: number;
@@ -65,6 +69,8 @@ export function setWeaponOverridesCache(overrides: WeaponTextureOverrides) {
 
 const clampRepeat = (n: number | undefined) =>
   typeof n === 'number' && Number.isFinite(n) ? Math.max(0.1, Math.min(64, n)) : 1;
+const clampOffset = (n: number | undefined) =>
+  typeof n === 'number' && Number.isFinite(n) ? Math.max(-1, Math.min(1, n)) : 0;
 
 const clampNum = (n: number | undefined, min: number, max: number, fallback: number) =>
   typeof n === 'number' && Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
@@ -72,12 +78,13 @@ const clampNum = (n: number | undefined, min: number, max: number, fallback: num
 const textureLoader = new THREE.TextureLoader();
 
 /** Build the override texture: compares as colour, repeats, and has mipmaps. */
-export function makeOverrideTexture(url: string, repeatX?: number, repeatY?: number): THREE.Texture {
+export function makeOverrideTexture(url: string, repeatX?: number, repeatY?: number, offsetX?: number, offsetY?: number): THREE.Texture {
   const tex = textureLoader.load(url);
   tex.flipY = false;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(clampRepeat(repeatX), clampRepeat(repeatY));
+  tex.offset.set(clampOffset(offsetX), clampOffset(offsetY));
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.anisotropy = 8;
@@ -136,7 +143,7 @@ export function ensureMeshUv(mesh: THREE.Mesh) {
 /** Apply one material override to a standard material. Returns true if a texture was set. */
 export function applyMaterialOverride(mat: THREE.MeshStandardMaterial, ov: MaterialOverride): boolean {
   if (ov.texture) {
-    mat.map = makeOverrideTexture(ov.texture, ov.repeatX, ov.repeatY);
+    mat.map = makeOverrideTexture(ov.texture, ov.repeatX, ov.repeatY, ov.offsetX, ov.offsetY);
     // The model's own colour would tint the texture into a flat colour, so use white
     // unless the editor picked a tint. Emissive glow would also wash out the details.
     mat.color.set(ov.color || '#ffffff');
