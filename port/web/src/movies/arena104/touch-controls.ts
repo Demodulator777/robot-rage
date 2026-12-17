@@ -80,6 +80,10 @@ class TouchControls {
   private readonly cam = document.createElement('div');
   private readonly spyCam = document.createElement('div');
   private readonly rearCam = document.createElement('div');
+  private readonly spyPlus = document.createElement('div');
+  private readonly spyMinus = document.createElement('div');
+  private readonly spyClear = document.createElement('div');
+  private readonly rearStatic = document.createElement('div');
   /** The keys these controls hold down. */
   private readonly held = new Set<string>();
   /** The weapons a finger left on their button has locked on. */
@@ -128,6 +132,17 @@ class TouchControls {
     this.rearCam.textContent = 'B';
     this.hold(this.rearCam, () => {}, () => this.toggleRear());
     this.root.append(this.rearCam);
+    for (const [el, label, fn] of [
+      [this.spyPlus, '+', () => this.pressKey('KeyN')],
+      [this.spyMinus, '-', () => this.pressKey('KeyM')],
+      [this.spyClear, '0', () => this.pressKey('Digit0')],
+      [this.rearStatic, '0', () => this.pressKey('Digit0')],
+    ] as [HTMLDivElement, string, () => void][]) {
+      el.className = 'cam';
+      el.textContent = label;
+      this.hold(el, () => {}, fn);
+      this.root.append(el);
+    }
     this.bindStick();
     document.body.append(this.root);
     addEventListener('blur', () => this.releaseAll());
@@ -345,6 +360,12 @@ class TouchControls {
     this.p.virtualKey('KeyB', false);
   }
 
+  /** Press and release a key. */
+  private pressKey(code: string) {
+    this.p.virtualKey(code, true);
+    this.p.virtualKey(code, false);
+  }
+
   /** Whether the player's robot has the Spy Cam part mounted. */
   private hasSpyCam(): boolean {
     for (const n of [10, 20]) {
@@ -374,7 +395,13 @@ class TouchControls {
       }
     }
     // Show the spy camera toggle only when the robot carries the Spy Cam part.
-    this.spyCam.style.display = this.hasSpyCam() ? '' : 'none';
+    const spy = this.hasSpyCam();
+    this.spyCam.style.display = spy ? '' : 'none';
+    this.spyPlus.style.display = spy ? '' : 'none';
+    this.spyMinus.style.display = spy ? '' : 'none';
+    this.spyClear.style.display = spy ? '' : 'none';
+    // Rear static mode is always available with the rear camera.
+    this.rearStatic.style.display = '';
     const labels = [1, 2, 3].map((n) => weaponOf(this.p, n));
     if (labels.join('\n') !== this.labels) {
       this.labels = labels.join('\n');
@@ -431,6 +458,13 @@ class TouchControls {
     box(this.cam, right - c, camTop, c);
     box(this.spyCam, right - c * 2.3, camTop, c);
     box(this.rearCam, right - c * 3.6, camTop, c);
+    // Spy zoom controls sit under the spy toggle.
+    const zTop = camTop + c + m;
+    box(this.spyPlus, right - c * 1.1, zTop, c);
+    box(this.spyMinus, right - c * 2.3, zTop, c);
+    box(this.spyClear, right - c * 3.5, zTop, c);
+    // Rear static mode sits under the rear toggle.
+    box(this.rearStatic, right - c * 3.6, zTop, c);
   }
 }
 
