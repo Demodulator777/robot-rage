@@ -115,8 +115,26 @@ export class CameraScript {
       sendAllSprites('gofront');
     } else {
       if (this.state === s('top')) {
-        this.camera.overlay(theOVerlay('spycam')!).blend = 0;
+        // A clear-view (0) press is handled on its own below: keep the overlay
+        // as it is while switching to another view.
+        if (!eq(nv, '0')) this.camera.overlay(theOVerlay('spycam')!).blend = 0;
       }
+    }
+    // In spy cam view, 0 toggles between the clear view and the initial spy view;
+    // it does not leave spy cam.
+    if (this.state === s('top') && eq(nv, '0')) {
+      const overlay = this.camera.overlay(theOVerlay('spycam')!);
+      if (G.pNowCam === '0' || overlay.blend === 0) {
+        overlay.blend = 100;
+        this.pHigh = 60;
+        this.pmove = 0;
+        this.camera.fieldOfView = 60;
+        G.pNowCam = 'v';
+      } else {
+        overlay.blend = 0;
+        G.pNowCam = '0';
+      }
+      return;
     }
     if (this.state === s('mini')) {
       if (eq(nv, 'minioff')) {
