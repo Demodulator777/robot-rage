@@ -521,6 +521,11 @@ export function updateRobotTexture(m: Shockwave3dMember, robot: Node3D, name: st
     im = member(name).image as DImage;
   }
   ttexture = m.newTexture(name, sym('fromImageObject'), im);
+  // The paint map is updated on every hit: generating mipmaps for it on the GPU
+  // stalled the frame. Use a plain linear filter instead.
+  ttexture.three.generateMipmaps = false;
+  ttexture.three.minFilter = THREE.LinearFilter;
+  ttexture.three.needsUpdate = true;
   modelpart.shaderList[1].texture = ttexture;
   modelpart.shaderList[1].textureMode = sym('none');
 }
