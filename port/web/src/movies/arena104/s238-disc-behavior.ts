@@ -261,7 +261,7 @@ export class DiscBehavior {
   DoSpark() {
     const pr = this.pr;
     this.m4.worldPosition = this.g.worldPosition;
-    pr.emitter.numParticles = 50;
+    pr.emitter.numParticles = 20;
     pr.lifeTime = 1000;
     pr.colorRange.start = rgb(170, 212, 153);
     pr.colorRange.end = rgb(0, 0, 0);
