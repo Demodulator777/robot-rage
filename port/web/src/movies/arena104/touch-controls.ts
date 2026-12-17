@@ -132,9 +132,17 @@ class TouchControls {
     this.rearCam.textContent = 'B';
     this.hold(this.rearCam, () => {}, () => this.toggleRear());
     this.root.append(this.rearCam);
+    // Zoom buttons hold their key while the finger stays, so zoom keeps going.
+    for (const [el, label, code] of [
+      [this.spyPlus, '+', 'KeyN'],
+      [this.spyMinus, '-', 'KeyM'],
+    ] as [HTMLDivElement, string, string][]) {
+      el.className = 'cam';
+      el.textContent = label;
+      this.hold(el, () => { this.cancelRelease(code); this.set(code, true); }, () => this.release(code, TAP_MS));
+      this.root.append(el);
+    }
     for (const [el, label, fn] of [
-      [this.spyPlus, '+', () => this.pressKey('KeyN')],
-      [this.spyMinus, '-', () => this.pressKey('KeyM')],
       [this.spyClear, '0', () => this.pressKey('Digit0')],
       [this.rearStatic, '0', () => this.pressKey('Digit0')],
     ] as [HTMLDivElement, string, () => void][]) {
