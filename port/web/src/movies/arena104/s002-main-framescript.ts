@@ -1195,8 +1195,11 @@ export function arenaSpritePool(): number[] {
   const out: number[] = [];
   for (let i = 100; i <= 130; i++) out.push(i);
   if (!arenaFixes.spritePool) return out;
-  for (let i = 131; i <= 208; i++) out.push(i);
-  for (let i = 221; i <= 400; i++) out.push(i);
+  // Keep the pool large enough for two players' floor traps (50 nails) plus a
+  // modest number of effects, but small enough to avoid the lag the full
+  // 100-208 + 221-400 range caused. Channels 209-220 stay reserved for the score.
+  for (let i = 131; i <= 170; i++) out.push(i);
+  for (let i = 221; i <= 240; i++) out.push(i);
   return out;
 }
 
