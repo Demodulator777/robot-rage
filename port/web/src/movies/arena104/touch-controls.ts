@@ -360,10 +360,10 @@ class TouchControls {
     this.p.virtualKey('KeyB', false);
   }
 
-  /** Press and release a key. */
+  /** Press a key briefly so the game reads it, then release it. */
   private pressKey(code: string) {
     this.p.virtualKey(code, true);
-    this.p.virtualKey(code, false);
+    window.setTimeout(() => this.p.virtualKey(code, false), TAP_MS);
   }
 
   /** Whether a robot part id is mounted on either robot. */
@@ -415,14 +415,16 @@ class TouchControls {
     // Show the spy camera toggle only when the robot carries the Spy Cam part.
     const spy = this.hasSpyCam();
     const rear = this.hasRearCam();
-    const camNow = String(this.p.globals.pNowCam ?? '');
+    const cam = this.p.globals.gCamera as { state?: { name?: string } } | undefined;
+    const camState = String(cam?.state?.name ?? '');
     this.spyCam.style.display = spy ? '' : 'none';
     this.rearCam.style.display = rear ? '' : 'none';
     // Extra camera controls only show while that camera view is active.
-    this.spyPlus.style.display = spy && camNow === 'v' ? '' : 'none';
-    this.spyMinus.style.display = spy && camNow === 'v' ? '' : 'none';
-    this.spyClear.style.display = spy && camNow === 'v' ? '' : 'none';
-    this.rearStatic.style.display = rear && camNow === 'b' ? '' : 'none';
+    // They stay visible after the clear/static (0) button is used.
+    this.spyPlus.style.display = spy && camState === 'top' ? '' : 'none';
+    this.spyMinus.style.display = spy && camState === 'top' ? '' : 'none';
+    this.spyClear.style.display = spy && camState === 'top' ? '' : 'none';
+    this.rearStatic.style.display = rear && camState === 'back' ? '' : 'none';
     const labels = [1, 2, 3].map((n) => weaponOf(this.p, n));
     if (labels.join('\n') !== this.labels) {
       this.labels = labels.join('\n');
