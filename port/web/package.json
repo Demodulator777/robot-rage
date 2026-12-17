@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "prebuild": "node ../../scripts/weapon-models.mjs export",
     "build": "tsc --noEmit && vite build",
     "check": "tsc --noEmit"
   },

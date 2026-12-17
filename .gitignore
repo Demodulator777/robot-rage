@@ -17,3 +17,6 @@ port/web/dist/
 deploy/tunnel.env
 # docker compose settings (TRUST_PROXY, BIND, ...).
 .env
+
+# Custom/edited weapon models are uploaded on the server and must not be overwritten by git.
+port/web/public/weapon-models/*.glb
