@@ -695,15 +695,20 @@ function buildImageLayers(group: THREE.Group, map: GameMap) {
     const rows = Math.max(1, Math.round(layer.tileRows ?? area.height / Math.max(1, layer.height)));
     const geometry = imageGeometry(map, { ...layer, ...area });
     if (tiled) tileImageUvs(geometry, cols, rows);
+    const isFloor = layer.mode === 'floor';
     const material = new THREE.MeshBasicMaterial({
       map: tiled ? tiledImageTexture(layer.src) : imageTexture(layer.src),
       transparent: true,
       opacity,
       side: THREE.DoubleSide,
       depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      // Floor textures must not pull themselves over the arena's models and
+      // projectiles (beams, nails, shields): polygonOffset would draw the
+      // transparent floor on top of them. Upright layers keep the offset so
+      // they stay readable on the floor.
+      polygonOffset: !isFloor,
+      polygonOffsetFactor: isFloor ? 0 : -1,
+      polygonOffsetUnits: isFloor ? 0 : -1,
     });
     const mesh = new THREE.Mesh(geometry, material);
     const x = stageX(area.h);
