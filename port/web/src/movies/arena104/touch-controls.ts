@@ -462,9 +462,12 @@ class TouchControls {
     const W = innerWidth;
     const H = innerHeight;
     const safe = safeInsets(); // a phone's camera cutout, kept clear
+    const portrait = H > W;
     const S = Math.round(Math.max(140, Math.min(210, Math.min(W, H) * 0.42))); // the stick
-    const B = Math.round(S * 0.52); // a fire button
-    const m = Math.round(S * 0.08); // the margin
+    // In portrait the screen is narrow: keep the ZXC cluster compact so it does not
+    // overlap the stick on the left. Landscape keeps the original size.
+    const B = Math.round(S * (portrait ? 0.38 : 0.52)); // a fire button
+    const m = Math.round(S * (portrait ? 0.05 : 0.08)); // the margin
     const stageBottom = p.top + STAGE_H * p.scale;
     const panelTop = p.top + PANEL_TOP * p.scale;
     // Where the stick and the fire buttons (2.15 buttons high) sit: just under the stage
