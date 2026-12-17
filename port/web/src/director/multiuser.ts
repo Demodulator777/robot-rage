@@ -676,6 +676,10 @@ class Writer {
   u32(n: number) {
     this.bytes.push((n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255);
   }
+  /** Append byte by byte: push(...b) overflows the call stack for large strings. */
+  private pushBytes(b: ArrayLike<number>) {
+    for (let i = 0; i < b.length; i++) this.bytes.push(b[i]);
+  }
   /** Strings are Windows-1252 bytes, padded to an even length. */
   string(s: string) {
     const b = [...s].map((c) => {
@@ -683,7 +687,7 @@ class Writer {
       return x >= 0 ? x : 63;
     });
     this.u32(b.length);
-    this.bytes.push(...b);
+    this.pushBytes(b);
     if (b.length % 2) this.bytes.push(0);
   }
   f64(x: number) {
@@ -727,7 +731,7 @@ class Writer {
     } else if (v instanceof Uint8Array) {
       this.u16(T_MEDIA);
       this.u32(v.length);
-      this.bytes.push(...v);
+      this.pushBytes(v);
       if (v.length % 2) this.bytes.push(0);
     } else {
       // Colors, vectors, objects: the game never sends them.

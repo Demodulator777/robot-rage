@@ -19,9 +19,12 @@ import {
   loadWeaponOverrides,
   MODEL_SETTINGS_KEY,
   PREVIEWS_KEY,
+  SIDE_KEYS,
   setWeaponOverridesCache,
+  splitGeometrySides,
   type MaterialOverride,
   type PreviewOverrides,
+  type SideKey,
   type WeaponTextureOverrides,
 } from './weapon-textures';
 
@@ -98,6 +101,13 @@ const CSS = `
 #asseteditor .ae-firepoint-panel .ae-hint { margin: 0; color: #7c8794; font-size: 11px; }
 #asseteditor .ae-mat-tex { margin-top: 6px; display: flex; align-items: center; gap: 8px; color: #7c8794; font-size: 11px; }
 #asseteditor .ae-mat-tex img { width: 60px; height: 44px; object-fit: cover; border-radius: 3px; background: #0b0d10; border: 1px solid #262c34; }
+#asseteditor .ae-sides { margin-top: 8px; padding-top: 6px; border-top: 1px solid #262c34; }
+#asseteditor .ae-side-title { font-size: 11px; color: #93a1b0; margin-bottom: 4px; }
+#asseteditor .ae-side-row { display: flex; align-items: center; gap: 6px; margin-top: 5px; }
+#asseteditor .ae-side-name { width: 46px; flex: none; font-size: 11px; color: #93a1b0; }
+#asseteditor .ae-side-row input[type=number] { width: 48px; }
+#asseteditor .ae-side-row button { flex: 1; text-align: center; font-size: 11px; padding: 4px 6px; }
+#asseteditor .ae-side-row button:disabled { opacity: 0.45; cursor: default; }
 #asseteditor .ae-row { display: flex; gap: 6px; margin-top: 12px; }
 #asseteditor .ae-row button { flex: 1; text-align: center; }
 #asseteditor .ae-row .ae-primary { background: linear-gradient(180deg, #2c3a48, #243040); border-color: #7fa6c9; }
@@ -309,6 +319,7 @@ export async function openAssetEditor() {
   let model: THREE.Object3D | null = null;
   const original = new Map<string, { map: THREE.Texture | null; color: string; emissive: string }>();
   const grouped = new Map<string, THREE.MeshStandardMaterial[]>();
+  const sideGrouped = new Map<string, Map<SideKey, THREE.MeshStandardMaterial[]>>();
 
   // The colour picker for each material row, so a live edit updates it too.
   const colorInputs = new Map<string, HTMLInputElement>();
@@ -340,6 +351,7 @@ export async function openAssetEditor() {
     }
     original.clear();
     grouped.clear();
+    sideGrouped.clear();
     colorInputs.clear();
     materialsList.replaceChildren();
   }
@@ -365,20 +377,19 @@ export async function openAssetEditor() {
   }
 
   function applyOverrideToMaterials(name: string, ov: MaterialOverride | undefined) {
-    const mats = grouped.get(name) ?? [];
     const settings = overrides[currentKey]?.[MODEL_SETTINGS_KEY];
     const brightness = clamp(settings?.brightness ?? 1, 0.1, 5);
     const glow = clamp(settings?.glow ?? 1, 0, 5);
-    for (const mat of mats) {
+    const applyOne = (mat: THREE.MeshStandardMaterial, matOv: MaterialOverride | undefined) => {
       const orig = original.get(name);
-      if (!ov || (!ov.color && !ov.texture)) {
+      if (!matOv || (!matOv.color && !matOv.texture)) {
         mat.map = orig?.map ?? null;
         mat.color.set(orig?.color ?? '#ffffff').multiplyScalar(brightness);
         mat.emissive.set(orig?.emissive ?? '#000000').multiplyScalar(glow);
         mat.needsUpdate = true;
-        continue;
+        return;
       }
-      if (ov.texture) {
+      if (matOv.texture) {
         // Give meshes without UVs a box projection, so the texture shows its details.
         model?.traverse((o) => {
           const mesh = o as THREE.Mesh;
@@ -386,17 +397,29 @@ export async function openAssetEditor() {
           const mm = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
           if (mm.some((m) => (m as THREE.Material) === mat)) ensureMeshUv(mesh);
         });
-        applyMaterialOverride(mat, ov);
+        applyMaterialOverride(mat, matOv);
         mat.color.multiplyScalar(brightness);
         mat.emissive.multiplyScalar(glow);
         mat.needsUpdate = true;
       } else {
         mat.map = orig?.map ?? null;
         mat.emissive.set(orig?.emissive ?? '#000000').multiplyScalar(glow);
-        mat.color.set(ov.color || orig?.color || '#ffffff').multiplyScalar(brightness);
+        mat.color.set(matOv.color || orig?.color || '#ffffff').multiplyScalar(brightness);
         mat.needsUpdate = true;
       }
+    };
+    const sideMap = sideGrouped.get(name);
+    if (sideMap) {
+      const baseOv = ov ?? {};
+      for (const sideKey of SIDE_KEYS) {
+        const mats = sideMap.get(sideKey) ?? [];
+        const so = baseOv.sides?.[sideKey];
+        const merged = so && Object.keys(so).length ? { ...baseOv, ...so, sides: undefined } : baseOv;
+        for (const mat of mats) applyOne(mat, merged);
+      }
+      return;
     }
+    for (const mat of grouped.get(name) ?? []) applyOne(mat, ov);
   }
 
   type PlacementField = 'posX' | 'posY' | 'posZ' | 'rotX' | 'rotY' | 'rotZ' | 'scale' | 'brightness' | 'glow' | 'fireX' | 'fireY' | 'fireZ';
@@ -577,9 +600,13 @@ export async function openAssetEditor() {
     offsetXInput.value = String(ov?.offsetX ?? 0);
     const offsetYInput = el('input', { type: 'number', min: '-1', max: '1', step: '0.05' });
     offsetYInput.value = String(ov?.offsetY ?? 0);
+    const rotationInput = el('input', { type: 'number', min: '-360', max: '360', step: '5' });
+    rotationInput.value = String(ov?.rotation ?? 0);
+    const sideRotInputs = new Map<SideKey, HTMLInputElement>();
     const updateTexture = () => {
       const o = overridesFor(currentKey)[name];
-      if (!o?.texture) {
+      const sideKeys = SIDE_KEYS.filter((k) => !!o?.sides?.[k]?.texture);
+      if (!o?.texture && !sideKeys.length) {
         status.textContent = 'Replace the texture first, then set its tiles.';
         return;
       }
@@ -587,16 +614,41 @@ export async function openAssetEditor() {
       const ry = Math.max(0.1, Math.min(64, Number(repeatYInput.value) || 1));
       const ox = Math.max(-1, Math.min(1, Number(offsetXInput.value) || 0));
       const oy = Math.max(-1, Math.min(1, Number(offsetYInput.value) || 0));
+      const rot = Math.max(-360, Math.min(360, Number(rotationInput.value) || 0));
       o.repeatX = rx;
       o.repeatY = ry;
       o.offsetX = ox;
       o.offsetY = oy;
-      for (const mat of mats) {
-        if (!mat.map) continue;
-        mat.map.wrapS = mat.map.wrapT = THREE.RepeatWrapping;
-        mat.map.repeat.set(rx, ry);
-        mat.map.offset.set(ox, oy);
-        mat.map.needsUpdate = true;
+      o.rotation = rot;
+      const sideMap = sideGrouped.get(name);
+      if (sideMap) {
+        for (const sideKey of SIDE_KEYS) {
+          const so = o.sides?.[sideKey];
+          const srx = Math.max(0.1, Math.min(64, so?.repeatX ?? rx));
+          const sry = Math.max(0.1, Math.min(64, so?.repeatY ?? ry));
+          const sox = Math.max(-1, Math.min(1, so?.offsetX ?? ox));
+          const soy = Math.max(-1, Math.min(1, so?.offsetY ?? oy));
+          const srot = Math.max(-360, Math.min(360, so?.rotation ?? rot));
+          for (const mat of sideMap.get(sideKey) ?? []) {
+            if (!mat.map) continue;
+            mat.map.wrapS = mat.map.wrapT = THREE.RepeatWrapping;
+            mat.map.center.set(0.5, 0.5);
+            mat.map.repeat.set(srx, sry);
+            mat.map.offset.set(sox, soy);
+            mat.map.rotation = (srot * Math.PI) / 180;
+            mat.map.needsUpdate = true;
+          }
+        }
+      } else {
+        for (const mat of mats) {
+          if (!mat.map) continue;
+          mat.map.wrapS = mat.map.wrapT = THREE.RepeatWrapping;
+          mat.map.center.set(0.5, 0.5);
+          mat.map.repeat.set(rx, ry);
+          mat.map.offset.set(ox, oy);
+          mat.map.rotation = (rot * Math.PI) / 180;
+          mat.map.needsUpdate = true;
+        }
       }
       status.textContent = `Set ${name} texture transform (not saved yet).`;
     };
@@ -604,17 +656,102 @@ export async function openAssetEditor() {
     repeatYInput.addEventListener('input', updateTexture);
     offsetXInput.addEventListener('input', updateTexture);
     offsetYInput.addEventListener('input', updateTexture);
+    rotationInput.addEventListener('input', () => {
+      updateTexture();
+      const o = overridesFor(currentKey)[name];
+      for (const [k, input] of sideRotInputs) {
+        if (o?.sides?.[k]?.rotation === undefined) input.value = String(o?.rotation ?? 0);
+      }
+    });
+
+    const sideTitle = {
+      front: 'Front', back: 'Back', left: 'Left', right: 'Right', top: 'Top', bottom: 'Bottom',
+    } as Record<SideKey, string>;
+    const sidesBox = el('div', { className: 'ae-sides' }, el('div', { className: 'ae-side-title', textContent: 'Side images' }));
+    for (const sideKey of SIDE_KEYS) {
+      const so = ov?.sides?.[sideKey];
+      const sideRot = el('input', { type: 'number', min: '-360', max: '360', step: '5' });
+      sideRot.value = String(so?.rotation ?? ov?.rotation ?? 0);
+      sideRotInputs.set(sideKey, sideRot);
+      sideRot.addEventListener('input', () => {
+        const o = overridesFor(currentKey)[name] ??= {};
+        const sides = (o.sides ??= {});
+        const sideOv = (sides[sideKey] ??= {});
+        sideOv.rotation = Math.max(-360, Math.min(360, Number(sideRot.value) || 0));
+        updateTexture();
+        status.textContent = `Set ${name} ${sideKey} rotation (not saved yet).`;
+      });
+      const sideFile = el('input', { type: 'file', accept: 'image/*' });
+      sideFile.style.display = 'none';
+      const sidePick = el('button', { textContent: so?.texture ? 'Replace…' : 'Image…' });
+      sidePick.addEventListener('click', () => sideFile.click());
+      const sideClear = el('button', { textContent: 'Clear' });
+      sideClear.disabled = !so || Object.keys(so).length === 0;
+      sideFile.addEventListener('change', async () => {
+        const file = sideFile.files?.[0];
+        sideFile.value = '';
+        if (!file) return;
+        const ext = (file.name.split('.').pop() || '').toLowerCase();
+        if (!IMAGE_EXT.has(ext)) {
+          status.textContent = 'Unsupported image type. Use png, jpg, webp, gif or bmp.';
+          return;
+        }
+        status.textContent = `Uploading ${sideKey} texture…`;
+        try {
+          const res = await fetch(`/asset-texture/upload.${ext}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream', 'X-Admin-Token': adminToken() ?? '' },
+            body: file,
+          });
+          if (!res.ok) throw new Error(String(res.status));
+          const data = await res.json();
+          const url = typeof data?.url === 'string' ? data.url : '';
+          if (!url) throw new Error('no url');
+          const o = overridesFor(currentKey)[name] ??= {};
+          const sides = (o.sides ??= {});
+          const sideOv = (sides[sideKey] ??= {});
+          sideOv.texture = url;
+          sidePick.textContent = 'Replace…';
+          sideClear.disabled = false;
+          applyOverrideToMaterials(name, o);
+          status.textContent = `Set ${name} ${sideKey} image (not saved yet).`;
+          void refreshThumb(texWrap, name);
+        } catch {
+          status.textContent = `Could not upload the ${sideKey} image.`;
+        }
+      });
+      sideClear.addEventListener('click', () => {
+        const o = overridesFor(currentKey)[name];
+        if (!o?.sides?.[sideKey]) return;
+        delete o.sides[sideKey];
+        if (Object.keys(o.sides).length === 0) delete o.sides;
+        sidePick.textContent = 'Image…';
+        sideClear.disabled = true;
+        sideRot.value = String(o.rotation ?? 0);
+        applyOverrideToMaterials(name, o);
+        status.textContent = `Cleared ${name} ${sideKey} image (not saved yet).`;
+        void refreshThumb(texWrap, name);
+      });
+      sidesBox.append(
+        el(
+          'div',
+          { className: 'ae-side-row' },
+          el('span', { className: 'ae-side-name', textContent: sideTitle[sideKey] }),
+          sideRot,
+          sidePick,
+          sideClear,
+          sideFile,
+        ),
+      );
+    }
 
     const clearBtn = el('button', { textContent: 'Clear' });
     clearBtn.addEventListener('click', () => {
       const o = overridesFor(currentKey);
       delete o[name];
       applyOverrideToMaterials(name, undefined);
-      const orig = original.get(name);
-      colorInput.value = orig?.color ?? '#ffffff';
-      swatch.style.background = colorInput.value;
+      buildMaterialsUi();
       status.textContent = `Cleared ${name} overrides (not saved yet).`;
-      void refreshThumb(texWrap, name);
     });
 
     const texWrap = el('div', { className: 'ae-mat-tex' });
@@ -638,6 +775,8 @@ export async function openAssetEditor() {
       el('div', { className: 'ae-mat-row' }, el('label', {}, 'Colour', colorInput), pickBtn),
       el('div', { className: 'ae-mat-row' }, el('label', {}, 'Tiles X', repeatXInput), el('label', {}, 'Tiles Y', repeatYInput)),
       el('div', { className: 'ae-mat-row' }, el('label', {}, 'Offset X', offsetXInput), el('label', {}, 'Offset Y', offsetYInput)),
+      el('div', { className: 'ae-mat-row' }, el('label', {}, 'Rotation°', rotationInput)),
+      sidesBox,
       el('div', { className: 'ae-mat-row' }, clearBtn),
       texWrap,
       fileInput,
@@ -730,24 +869,61 @@ export async function openAssetEditor() {
       (gltf) => {
         if (currentKey !== key) return;
         model = gltf.scene;
+        const rememberOriginal = (name: string, mat: THREE.MeshStandardMaterial) => {
+          if (original.has(name)) return;
+          original.set(name, {
+            map: mat.map ?? null,
+            color: '#' + mat.color.getHexString(),
+            emissive: '#' + (mat.emissive?.getHexString() ?? '000000'),
+          });
+        };
+        const addGrouped = (name: string, mat: THREE.MeshStandardMaterial) => {
+          let list = grouped.get(name);
+          if (!list) {
+            list = [];
+            grouped.set(name, list);
+          }
+          if (!list.includes(mat)) list.push(mat);
+        };
         model.traverse((o) => {
           const mesh = o as THREE.Mesh;
           if (!mesh.isMesh) return;
+          if (!Array.isArray(mesh.material)) {
+            const base = mesh.material as THREE.MeshStandardMaterial | undefined;
+            if (base) {
+              const name = base.name || 'material';
+              rememberOriginal(name, base);
+              if (splitGeometrySides(mesh.geometry as THREE.BufferGeometry)) {
+                let sideMap = sideGrouped.get(name);
+                if (!sideMap) {
+                  sideMap = new Map();
+                  sideGrouped.set(name, sideMap);
+                }
+                const clones = SIDE_KEYS.map((sideKey) => {
+                  const clone = base.clone();
+                  clone.name = name;
+                  addGrouped(name, clone);
+                  let arr = sideMap!.get(sideKey);
+                  if (!arr) {
+                    arr = [];
+                    sideMap!.set(sideKey, arr);
+                  }
+                  arr.push(clone);
+                  return clone;
+                });
+                mesh.material = clones;
+                return;
+              }
+              addGrouped(name, base);
+              return;
+            }
+          }
           const mats = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as THREE.MeshStandardMaterial[];
           for (const mat of mats) {
             if (!mat) continue;
             const name = mat.name || 'material';
-            let list = grouped.get(name);
-            if (!list) {
-              list = [];
-              grouped.set(name, list);
-              original.set(name, {
-                map: mat.map ?? null,
-                color: '#' + mat.color.getHexString(),
-                emissive: '#' + (mat.emissive?.getHexString() ?? '000000'),
-              });
-            }
-            if (!list.includes(mat)) list.push(mat);
+            rememberOriginal(name, mat);
+            addGrouped(name, mat);
           }
         });
         scene.add(model);

@@ -15,6 +15,10 @@ export interface MaterialOverride {
   offsetX?: number;
   /** How far the texture is shifted up/down (default 0). */
   offsetY?: number;
+  /** Counter-clockwise texture rotation in degrees (default 0). */
+  rotation?: number;
+  /** Separate texture overrides for each side of the mesh. */
+  sides?: Partial<Record<SideKey, SideOverride>>;
   // Model placement and lighting, stored under the reserved "__model" key.
   posX?: number;
   posY?: number;
@@ -34,6 +38,21 @@ export interface MaterialOverride {
 
 /** The reserved material key that holds a model's placement and lighting. */
 export const MODEL_SETTINGS_KEY = '__model';
+
+/** The six mesh sides, in the order of the material array used for side splits. */
+export const SIDE_KEYS = ['front', 'back', 'left', 'right', 'top', 'bottom'] as const;
+export type SideKey = (typeof SIDE_KEYS)[number];
+
+/** A material override for one side: same fields as a normal texture override. */
+export interface SideOverride {
+  color?: string;
+  texture?: string;
+  repeatX?: number;
+  repeatY?: number;
+  offsetX?: number;
+  offsetY?: number;
+  rotation?: number;
+}
 
 /** Top-level key in the asset store that holds workshop preview images. */
 export const PREVIEWS_KEY = '__previews';
@@ -77,14 +96,16 @@ const clampNum = (n: number | undefined, min: number, max: number, fallback: num
 
 const textureLoader = new THREE.TextureLoader();
 
-/** Build the override texture: compares as colour, repeats, and has mipmaps. */
-export function makeOverrideTexture(url: string, repeatX?: number, repeatY?: number, offsetX?: number, offsetY?: number): THREE.Texture {
+/** Build the override texture: compares as colour, repeats, rotates, and has mipmaps. */
+export function makeOverrideTexture(url: string, repeatX?: number, repeatY?: number, offsetX?: number, offsetY?: number, rotation?: number): THREE.Texture {
   const tex = textureLoader.load(url);
   tex.flipY = false;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.center.set(0.5, 0.5);
   tex.repeat.set(clampRepeat(repeatX), clampRepeat(repeatY));
   tex.offset.set(clampOffset(offsetX), clampOffset(offsetY));
+  tex.rotation = (clampNum(rotation, -360, 360, 0) * Math.PI) / 180;
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.anisotropy = 8;
@@ -143,7 +164,7 @@ export function ensureMeshUv(mesh: THREE.Mesh) {
 /** Apply one material override to a standard material. Returns true if a texture was set. */
 export function applyMaterialOverride(mat: THREE.MeshStandardMaterial, ov: MaterialOverride): boolean {
   if (ov.texture) {
-    mat.map = makeOverrideTexture(ov.texture, ov.repeatX, ov.repeatY, ov.offsetX, ov.offsetY);
+    mat.map = makeOverrideTexture(ov.texture, ov.repeatX, ov.repeatY, ov.offsetX, ov.offsetY, ov.rotation);
     // The model's own colour would tint the texture into a flat colour, so use white
     // unless the editor picked a tint. Emissive glow would also wash out the details.
     mat.color.set(ov.color || '#ffffff');
@@ -171,6 +192,66 @@ interface BaseTransform {
 }
 
 /** Move, rotate and scale a loaded model around its own starting transform. */
+function sideIndexOf(nx: number, ny: number, nz: number): number {
+  const ax = Math.abs(nx);
+  const ay = Math.abs(ny);
+  const az = Math.abs(nz);
+  if (ax >= ay && ax >= az) return nx >= 0 ? 3 : 2; // right : left
+  if (ay >= az) return ny >= 0 ? 4 : 5; // top : bottom
+  return nz >= 0 ? 0 : 1; // front : back
+}
+
+/**
+ * Split a mesh's triangles into six groups by their dominant normal direction,
+ * so each side can use its own material and texture.
+ */
+export function splitGeometrySides(geometry: THREE.BufferGeometry): boolean {
+  const pos = geometry.getAttribute('position');
+  if (!pos) return false;
+  if (!geometry.getAttribute('normal')) geometry.computeVertexNormals();
+  const nor = geometry.getAttribute('normal');
+  if (!nor) return false;
+  const index = geometry.getIndex();
+  const triCount = Math.floor((index ? index.count : pos.count) / 3);
+  if (triCount <= 0) return false;
+  const sides = new Uint8Array(triCount);
+  const at = (k: number) => (index ? index.getX(k) : k);
+  for (let t = 0; t < triCount; t++) {
+    const a = at(t * 3);
+    const b = at(t * 3 + 1);
+    const c = at(t * 3 + 2);
+    const nx = nor.getX(a) + nor.getX(b) + nor.getX(c);
+    const ny = nor.getY(a) + nor.getY(b) + nor.getY(c);
+    const nz = nor.getZ(a) + nor.getZ(b) + nor.getZ(c);
+    sides[t] = sideIndexOf(nx, ny, nz);
+  }
+  geometry.clearGroups();
+  let start = 0;
+  let current = sides[0];
+  for (let t = 1; t <= triCount; t++) {
+    if (t === triCount || sides[t] !== current) {
+      geometry.addGroup(start * 3, (t - start) * 3, current);
+      if (t < triCount) {
+        start = t;
+        current = sides[t];
+      }
+    }
+  }
+  return true;
+}
+
+function hasSideOverrides(ov: MaterialOverride): boolean {
+  return !!ov.sides && SIDE_KEYS.some((k) => {
+    const s = ov.sides?.[k];
+    return !!s && Object.keys(s).length > 0;
+  });
+}
+
+function needsSideUv(ov: MaterialOverride): boolean {
+  if (ov.texture) return true;
+  return SIDE_KEYS.some((k) => !!ov.sides?.[k]?.texture);
+}
+
 export function applyModelPlacement(root: THREE.Object3D, settings: MaterialOverride | undefined) {
   const base = (root.userData.rrBaseTransform ??= {
     px: root.position.x,
@@ -241,6 +322,7 @@ export function applyWeaponOverrides(root: THREE.Object3D, key: string, override
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
+    const single = !Array.isArray(mesh.material);
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     let uvReady = false;
     for (let i = 0; i < mats.length; i++) {
@@ -249,9 +331,21 @@ export function applyWeaponOverrides(root: THREE.Object3D, key: string, override
       if (mat.name === MODEL_SETTINGS_KEY) continue;
       const ov = list[mat.name];
       if (!ov) continue;
-      if (ov.texture && !uvReady) {
+      if (needsSideUv(ov) && !uvReady) {
         ensureMeshUv(mesh);
         uvReady = true;
+      }
+      if (single && hasSideOverrides(ov) && mesh.geometry && splitGeometrySides(mesh.geometry as THREE.BufferGeometry)) {
+        const base = mat.clone();
+        applyMaterialOverride(base, ov);
+        mesh.material = SIDE_KEYS.map((key) => {
+          const so = ov.sides?.[key];
+          if (!so || Object.keys(so).length === 0) return base;
+          const sideMat = base.clone();
+          applyMaterialOverride(sideMat, { ...ov, ...so, sides: undefined });
+          return sideMat;
+        });
+        break;
       }
       applyMaterialOverride(mat, ov);
     }
