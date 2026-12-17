@@ -6,6 +6,8 @@ import { G, dot, go, member, puppetSprite, sendAllSprites, sendSprite, the } fro
 import { member3d } from '../../director/s3d';
 import { sym } from '../../lingo';
 import { eq } from './util';
+import { arenaSpritePool } from './s002-main-framescript';
+import { arenaFixes } from './enhancements';
 
 // global gUserData, gopponentdata, gPartDescription, gGamePlace, gMatchResult, gMatchscore, gOpponent, world
 
@@ -36,8 +38,12 @@ export class InitRobotInfo {
       }
     }
     sendAllSprites(sym('doneSprite'));
-    for (let i = 100; i <= 140; i++) {
-      puppetSprite(i, 0);
+    if (arenaFixes.spritePool) {
+      for (const i of arenaSpritePool()) puppetSprite(i, 0);
+    } else {
+      for (let i = 100; i <= 140; i++) {
+        puppetSprite(i, 0);
+      }
     }
   }
 }

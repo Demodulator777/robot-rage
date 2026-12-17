@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { adminToken } from './mapdata';
 import {
   applyMaterialOverride,
   applyModelPlacement,
@@ -166,7 +167,7 @@ async function uploadPreviewImage(path: string, file: File): Promise<string> {
     });
     const res = await fetch('/asset-texture/upload.png', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream' },
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Admin-Token': adminToken() ?? '' },
       body: blob,
     });
     if (!res.ok) throw new Error(String(res.status));
@@ -538,7 +539,7 @@ export async function openAssetEditor() {
       try {
         const res = await fetch(`/asset-texture/upload.${ext}`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/octet-stream' },
+          headers: { 'Content-Type': 'application/octet-stream', 'X-Admin-Token': adminToken() ?? '' },
           body: file,
         });
         if (!res.ok) throw new Error(String(res.status));
@@ -769,7 +770,7 @@ export async function openAssetEditor() {
     try {
       const res = await fetch('/asset-textures/save', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Token': adminToken() ?? '' },
         body: JSON.stringify({ overrides: { ...overrides, [PREVIEWS_KEY]: previews } }),
       });
       if (!res.ok) throw new Error(String(res.status));

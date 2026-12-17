@@ -634,6 +634,9 @@ const server = createServer(async (req, res) => {
       return send(res, 200, JSON.stringify(readAssetTexStore()), { "Content-Type": "application/json" });
     }
     if (pathname === "/asset-textures/save" && req.method === "POST") {
+      if (!ADMIN_TOKEN) return send(res, 503, "admin token not configured");
+      const token = req.headers["x-admin-token"] || url.searchParams.get("token") || "";
+      if (!adminOkToken(token)) return send(res, 401, "unauthorized");
       let data;
       try {
         const body = Buffer.from(await readBody(req, 10 * 1024 * 1024), "latin1").toString("utf8");
@@ -650,6 +653,9 @@ const server = createServer(async (req, res) => {
       const file = basename(decodeURIComponent(pathname.slice("/asset-texture/".length)));
       const ext = extname(file).toLowerCase();
       if (file.startsWith("upload.") && req.method === "POST") {
+        if (!ADMIN_TOKEN) return send(res, 503, "admin token not configured");
+        const token = req.headers["x-admin-token"] || url.searchParams.get("token") || "";
+        if (!adminOkToken(token)) return send(res, 401, "unauthorized");
         if (!IMAGE_TYPES[ext]) return send(res, 400, "bad image type");
         let body;
         try { body = await readBody(req, 8 * 1024 * 1024); } catch (err) {

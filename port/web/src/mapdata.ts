@@ -308,7 +308,7 @@ export async function ensureAdminToken(): Promise<string | null> {
   if (token) {
     try { sessionStorage.removeItem(ADMIN_TOKEN_KEY); } catch { /* ignore */ }
   }
-  token = window.prompt('Admin token required for the map editor:');
+  token = window.prompt('Admin token required:');
   if (!token) return null;
   token = token.trim();
   if (!token) return null;

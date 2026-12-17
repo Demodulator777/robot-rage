@@ -61,6 +61,11 @@
 // - The opponent's Armour Regenerator: turning off, it wrote OFF over the local user's own
 //   ammo counter in that slot, and it stopped at the local user's armour instead of its
 //   owner's (?quirks=regen restores the original).
+// - The effect sprite pool: shots, mines, nails, oil, glue and sparkles all borrow one of
+//   only 31 sprite channels (100-130), and floor traps keep theirs all round. Two players
+//   dropping all 25 nails each fill the pool: after 31 nails no weapon effect appears and
+//   the other 19 nails can't be dropped. The pool now has more channels (?quirks=sprites
+//   restores the original 31).
 
 import { BitmapMember, STAGE_H, STAGE_W, bootHooks, member, mutedSounds, sound, type Player, type Sprite } from '../../director';
 import { install3d, Shockwave3dMember, type ViewRect } from '../../director/s3d';
@@ -87,6 +92,7 @@ export const arenaFixes = {
   awayLoss: !quirks.includes('away'),
   batteryTie: !quirks.includes('batt'),
   regenOwner: !quirks.includes('regen'),
+  spritePool: !quirks.includes('sprites'),
 };
 if (!arenaFixes.ambient) mutedSounds.add('ambient sound');
 onSettingChange('smooth', (v) => (arenaView.smooth = v));

@@ -134,9 +134,7 @@ export class MainFramescript {
     this.wait = 0;
     this.freeSpriteList = new LList();
     this.removeSpriteList = new LList();
-    for (let i = 100; i <= 130; i++) {
-      this.freeSpriteList.add(i);
-    }
+    for (const i of arenaSpritePool()) this.freeSpriteList.add(i);
     this.state = s('init');
     this.pFrameCounter = 0;
     this.pstartTime = the.milliSeconds;
@@ -1188,6 +1186,20 @@ export function checkTempo(me: TempoState) {
   }
 }
 
+/**
+ * The channels createSprite and createSparkle lend out. The original has 100-130 (31);
+ * with arenaFixes.spritePool there are more, so two players' floor traps (already 50 nails)
+ * do not fill the pool and stop every other effect. Channels 209-220 are the score's.
+ */
+export function arenaSpritePool(): number[] {
+  const out: number[] = [];
+  for (let i = 100; i <= 130; i++) out.push(i);
+  if (!arenaFixes.spritePool) return out;
+  for (let i = 131; i <= 208; i++) out.push(i);
+  for (let i = 221; i <= 400; i++) out.push(i);
+  return out;
+}
+
 interface SpritePool {
   freeSpriteList: LList;
   removeSpriteList: LList;
@@ -1197,7 +1209,7 @@ export function removeSprite(me: SpritePool, n0: number) {
   me.removeSpriteList.add(n0);
 }
 
-/** A free sprite (100-130) for a shot or mine: its member, matte ink, and its "<name> behavior". */
+/** A free sprite (100-130, or arenaSpritePool with the fix) for a shot or mine: its member, matte ink, and its "<name> behavior". */
 export function createSprite(me: SpritePool, name: string, V: LValue, a1?: LValue, a2?: LValue, a3?: LValue) {
   if (me.freeSpriteList.count === 0) {
     return;

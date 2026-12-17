@@ -114,8 +114,13 @@ function loadMaps(n: 1 | 2, text: string) {
 async function main() {
   await propsReady;
   // ?assets (or ?editor&assets) is the asset editor: edit the weapon models' colours
-  // and textures. No game, no login needed.
+  // and textures. It needs an admin token.
   if (query.has('assets')) {
+    const token = await ensureAdminToken();
+    if (!token) {
+      document.body.textContent = 'Admin login required to use the asset editor.';
+      return;
+    }
     await openAssetEditor();
     return;
   }
