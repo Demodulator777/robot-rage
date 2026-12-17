@@ -126,9 +126,6 @@ export class CameraScript {
       const overlay = this.camera.overlay(theOVerlay('spycam')!);
       if (G.pNowCam === '0' || overlay.blend === 0) {
         overlay.blend = 100;
-        this.pHigh = 60;
-        this.pmove = 0;
-        this.camera.fieldOfView = 60;
         G.pNowCam = 'v';
       } else {
         overlay.blend = 0;
