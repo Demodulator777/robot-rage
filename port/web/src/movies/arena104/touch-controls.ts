@@ -78,6 +78,8 @@ class TouchControls {
   private readonly knob = document.createElement('div');
   private readonly fires: HTMLDivElement[] = [];
   private readonly cam = document.createElement('div');
+  private readonly spyCam = document.createElement('div');
+  private readonly rearCam = document.createElement('div');
   /** The keys these controls hold down. */
   private readonly held = new Set<string>();
   /** The weapons a finger left on their button has locked on. */
@@ -118,6 +120,14 @@ class TouchControls {
     this.cam.innerHTML = '<svg viewBox="0 0 24 24" width="55%" height="55%"><path fill="currentColor" d="M9 4 7.2 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4H9zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg>';
     this.hold(this.cam, () => {}, () => this.nextCamera());
     this.root.append(this.cam);
+    this.spyCam.className = 'cam';
+    this.spyCam.textContent = 'V';
+    this.hold(this.spyCam, () => {}, () => this.toggleSpy());
+    this.root.append(this.spyCam);
+    this.rearCam.className = 'cam';
+    this.rearCam.textContent = 'B';
+    this.hold(this.rearCam, () => {}, () => this.toggleRear());
+    this.root.append(this.rearCam);
     this.bindStick();
     document.body.append(this.root);
     addEventListener('blur', () => this.releaseAll());
@@ -323,6 +333,28 @@ class TouchControls {
     this.p.virtualKey(key, false);
   }
 
+  /** Toggle the spy camera view (V). */
+  private toggleSpy() {
+    this.p.virtualKey('KeyV', true);
+    this.p.virtualKey('KeyV', false);
+  }
+
+  /** Toggle the rear view camera (B). */
+  private toggleRear() {
+    this.p.virtualKey('KeyB', true);
+    this.p.virtualKey('KeyB', false);
+  }
+
+  /** Whether the player's robot has the Spy Cam part mounted. */
+  private hasSpyCam(): boolean {
+    for (const n of [10, 20]) {
+      const s = this.p.sprite(n);
+      const rd = s ? s.getProp('robotRD') : undefined;
+      if (rd && String(rd).includes('v37')) return true;
+    }
+    return false;
+  }
+
   private update() {
     const show = playing(this.p);
     if (show !== this.shown) {
@@ -341,6 +373,8 @@ class TouchControls {
         press.el.classList.add('locked');
       }
     }
+    // Show the spy camera toggle only when the robot carries the Spy Cam part.
+    this.spyCam.style.display = this.hasSpyCam() ? '' : 'none';
     const labels = [1, 2, 3].map((n) => weaponOf(this.p, n));
     if (labels.join('\n') !== this.labels) {
       this.labels = labels.join('\n');
@@ -385,15 +419,18 @@ class TouchControls {
     const box = (el: HTMLElement, x: number, y: number, d: number) =>
       Object.assign(el.style, { left: `${x}px`, top: `${y}px`, width: `${d}px`, height: `${d}px`, fontSize: `${Math.round(d * 0.26)}px` });
     box(this.stick, m + safe.left, stickBottom - S, S);
-    // Z in the corner, X to its left, C above it: an arc round the right thumb.
+    // Z, X and C in one line along the bottom right.
     const right = W - m - safe.right;
     box(this.fires[0], right - B, fireBottom - B, B);
-    box(this.fires[1], right - B * 2.1, fireBottom - B * 0.8, B);
-    box(this.fires[2], right - B * 1.05, fireBottom - fireH, B);
-    // The camera at the right, away from the thumbs: in the black bar over the stage when
-    // there is one (held upright), just above the stage, else in the 3D view's top right corner.
+    box(this.fires[1], right - B * 2.1, fireBottom - B, B);
+    box(this.fires[2], right - B * 3.2, fireBottom - B, B);
+    // The cameras at the right, above the stage: the main camera, then the spy (V) and
+    // rear (B) view toggles when the robot has them.
     const c = Math.round(B * 0.7);
-    box(this.cam, right - c, p.top >= c + 2 * m + safe.top ? p.top - m - c : Math.max(safe.top, p.top) + m, c);
+    const camTop = p.top >= c + 2 * m + safe.top ? p.top - m - c : Math.max(safe.top, p.top) + m;
+    box(this.cam, right - c, camTop, c);
+    box(this.spyCam, right - c * 2.3, camTop, c);
+    box(this.rearCam, right - c * 3.6, camTop, c);
   }
 }
 
