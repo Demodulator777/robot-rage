@@ -724,9 +724,11 @@ function buildImageLayers(group: THREE.Group, map: GameMap) {
       mesh.rotation.y = rotation;
     }
     mesh.name = `image-layer-${index + 1}`;
-    // Floor textures sit under the paint, decals and hazard bars, and must not draw
-    // over particles such as the flame thrower's flames; draw them before particles (10).
-    mesh.renderOrder = (layer.mode === 'floor' ? 5 : 20) + index;
+    // Floor textures must be drawn before the arena's models and projectiles (beams,
+    // nails, shields), which have the default render order 0, so they do not paint
+    // over them. Upright layers stay on top (20+). Decals and hazard bars (0) still
+    // draw over the floor.
+    mesh.renderOrder = (layer.mode === 'floor' ? -10 : 20) + index;
     group.add(mesh);
   });
 }
