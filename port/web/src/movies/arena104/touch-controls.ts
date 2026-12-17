@@ -366,14 +366,32 @@ class TouchControls {
     this.p.virtualKey(code, false);
   }
 
-  /** Whether the player's robot has the Spy Cam part mounted. */
-  private hasSpyCam(): boolean {
+  /** Whether a robot part id is mounted on either robot. */
+  private hasPart(part: string): boolean {
     for (const n of [10, 20]) {
       const s = this.p.sprite(n);
       const rd = s ? s.getProp('robotRD') : undefined;
-      if (rd && String(rd).includes('v37')) return true;
+      if (!rd) continue;
+      const vapen = (rd as { getaProp?: (k: unknown) => unknown }).getaProp?.(sym('vapen'));
+      if (vapen && typeof (vapen as { count?: number }).count === 'number') {
+        for (let i = 1; i <= (vapen as { count: number }).count; i++) {
+          const v = (vapen as { getAt: (i: number) => unknown }).getAt(i);
+          if (String(v).includes(part)) return true;
+        }
+      }
+      if (String(rd).includes(part)) return true;
     }
     return false;
+  }
+
+  /** Whether the player's robot has the Spy Cam part mounted. */
+  private hasSpyCam(): boolean {
+    return this.hasPart('v37');
+  }
+
+  /** Whether the player's robot has the Rear View Camera part mounted. */
+  private hasRearCam(): boolean {
+    return this.hasPart('v23');
   }
 
   private update() {
@@ -396,12 +414,15 @@ class TouchControls {
     }
     // Show the spy camera toggle only when the robot carries the Spy Cam part.
     const spy = this.hasSpyCam();
+    const rear = this.hasRearCam();
+    const camNow = String(this.p.globals.pNowCam ?? '');
     this.spyCam.style.display = spy ? '' : 'none';
-    this.spyPlus.style.display = spy ? '' : 'none';
-    this.spyMinus.style.display = spy ? '' : 'none';
-    this.spyClear.style.display = spy ? '' : 'none';
-    // Rear static mode is always available with the rear camera.
-    this.rearStatic.style.display = '';
+    this.rearCam.style.display = rear ? '' : 'none';
+    // Extra camera controls only show while that camera view is active.
+    this.spyPlus.style.display = spy && camNow === 'v' ? '' : 'none';
+    this.spyMinus.style.display = spy && camNow === 'v' ? '' : 'none';
+    this.spyClear.style.display = spy && camNow === 'v' ? '' : 'none';
+    this.rearStatic.style.display = rear && camNow === 'b' ? '' : 'none';
     const labels = [1, 2, 3].map((n) => weaponOf(this.p, n));
     if (labels.join('\n') !== this.labels) {
       this.labels = labels.join('\n');
@@ -448,9 +469,9 @@ class TouchControls {
     box(this.stick, m + safe.left, stickBottom - S, S);
     // Z, X and C in one line along the bottom right.
     const right = W - m - safe.right;
-    box(this.fires[0], right - B, fireBottom - B, B);
+    box(this.fires[0], right - B * 3.2, fireBottom - B, B);
     box(this.fires[1], right - B * 2.1, fireBottom - B, B);
-    box(this.fires[2], right - B * 3.2, fireBottom - B, B);
+    box(this.fires[2], right - B, fireBottom - B, B);
     // The cameras at the right, above the stage: the main camera, then the spy (V) and
     // rear (B) view toggles when the robot has them.
     const c = Math.round(B * 0.7);
