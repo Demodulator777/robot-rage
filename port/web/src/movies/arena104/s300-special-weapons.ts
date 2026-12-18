@@ -8,7 +8,7 @@
 
 import { member, sendSprite, the } from '../../director';
 import { DImage } from '../../director/image';
-import { Group3D, Model, ModelResource, type Shader } from '../../director/s3d';
+import { Group3D, Model, ModelResource, Node3D, type Shader } from '../../director/s3d';
 import * as THREE from 'three';
 import { LList, LPropList, lingoEquals, lingoString, num, rgb, sym, vector, type LSymbol, type LValue, type LVector } from '../../lingo';
 import { playsound } from '../robotwars/s030-soundscript';
@@ -793,16 +793,23 @@ export class VapenV42 {
       this.beamParts.push(impact);
     }
     this.pBeamEnd = now() + ION_LANCE_BEAM_MS;
-    this.spawnBeamParticles(muzzles, beamLen, fx, fy);
+    this.spawnBeamParticles(muzzles, beamLen, fx, fy, follow);
     playsound('laserhit', 255);
   }
 
   /**
    * Ion motes along the whole beam: one burst emitter every stretch of beam. The
    * particles are born with the beam, drift outward and fade, and live for 2 s after
-   * the beam itself disappears.
+   * the beam itself disappears. They ride the chassis like the beam, so turning or
+   * moving the robot carries them along.
    */
-  private spawnBeamParticles(muzzles: LVector[], beamLen: number, fx: number, fy: number) {
+  private spawnBeamParticles(
+    muzzles: LVector[],
+    beamLen: number,
+    fx: number,
+    fy: number,
+    follow?: Node3D,
+  ) {
     const texName = 'ionlanceglow' + this.sp;
     let tex = world().texture(texName);
     if (!tex) tex = world().newTexture(texName, sym('fromImageObject'), sparkGlow());
@@ -848,6 +855,7 @@ export class VapenV42 {
         res.gravity = vector(0, -18, 0);
         const m = world().newModel(`ionlanceparticle${this.sp}_${seq}_${b}_${i}`, res);
         m.worldPosition = at;
+        if (follow) follow.addChild(m);
         models.push(m);
         resNames.push(resName);
       }
@@ -1141,18 +1149,21 @@ export class VapenV44 {
     this.center = vector(p.x, 0, p.z);
     this.parts = [];
     this.fall = [];
-    const count = 18;
+    const count = 60;
+    const top = 285;
     for (let i = 0; i < count; i++) {
-      const size = i % 3 === 0 ? 9 : i % 3 === 1 ? 6 : 4;
+      const size = i % 3 === 0 ? 11 : i % 3 === 1 ? 8 : 5;
       const m = boxModel('nanopart' + this.sp + '_' + i, [size, size, size], sh);
-      const a = (i / count) * Math.PI * 2;
-      const r = 35 + (i % 4) * 28;
+      // Golden-angle disk and height spread fills the whole cloud, from the floor
+      // up past the robot, over a radius that matches the 300-unit heal zone.
+      const a = i * 2.399963;
+      const r = 20 + Math.sqrt((i + 0.5) / count) * 250;
       this.parts.push(m);
       this.fall.push({
         x: Math.cos(a) * r,
         z: Math.sin(a) * r,
-        y: 40 + ((i * 47) % 210),
-        v: 95 + (i % 5) * 28,
+        y: 4 + ((i * 0.618034) % 1) * (top - 4),
+        v: 110 + (i % 6) * 32,
         ph: i * 1.7,
         size,
       });
@@ -1185,11 +1196,11 @@ export class VapenV44 {
     for (let i = 0; i < this.parts.length; i++) {
       const d = this.fall[i];
       d.y -= d.v * dt;
-      if (d.y < 8) {
-        // Back to the top of the cloud, at a new spot in the column.
-        d.y = 210 + Math.random() * 45;
+      if (d.y < 2) {
+        // Back to the top of the cloud, at a new spot across the whole disk.
+        d.y = 245 + Math.random() * 40;
         const a = Math.random() * Math.PI * 2;
-        const r = 30 + Math.random() * 95;
+        const r = 20 + Math.sqrt(Math.random()) * 250;
         d.x = Math.cos(a) * r;
         d.z = Math.sin(a) * r;
       }
