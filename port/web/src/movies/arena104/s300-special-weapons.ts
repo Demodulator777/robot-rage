@@ -115,6 +115,18 @@ function glowShader(name: string, c: [number, number, number], blend = 100): Sha
   return sh;
 }
 
+/** Draw the model after the arena floor so transparent floor textures don't hide it.
+ * Particles use renderOrder 10, floor uses ~-10; 20 puts the beam on top while keeping depthTest=true
+ * so robot bodies still occlude the beam. */
+function renderAfterFloor(m: Model) {
+  m.sync();
+  m.obj.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.renderOrder = 20;
+  });
+}
+
 /** The translucent cyan material shared by every model of a Ghost decoy. */
 function holoShader(name: string): Shader {
   const w = world();
@@ -795,6 +807,7 @@ export class VapenV42 {
         m.worldPosition = mid;
         m.transform.rotation = vector(0, yaw, 0);
         if (follow) follow.addChild(m);
+        renderAfterFloor(m);
         this.beamParts.push(m);
       }
       if (sheath) {
@@ -802,10 +815,12 @@ export class VapenV42 {
         m.worldPosition = mid;
         m.transform.rotation = vector(0, yaw, 0);
         if (follow) follow.addChild(m);
+        renderAfterFloor(m);
         this.beamParts.push(m);
         const flash = sphereModel('ionlancemuzzle' + this.sp + '_' + muzzles.indexOf(mz), 15, sheath);
         flash.worldPosition = mz;
         if (follow) follow.addChild(flash);
+        renderAfterFloor(flash);
         this.beamParts.push(flash);
       }
     }
