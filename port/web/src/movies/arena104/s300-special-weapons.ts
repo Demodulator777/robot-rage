@@ -776,11 +776,15 @@ export class VapenV42 {
   }
 }
 
-const SHIELD_DURATION = 5000;
-const SHIELD_RADIUS = 440;
+const SHIELD_DURATION = 20000;
+// Starts 50% bigger than before so the shield still covers the robot at the
+// smallest wave (70% of this radius).
+const SHIELD_RADIUS = 660;
 const SHIELD_CENTER_Y = 150;
 const SHIELD_BLAST = 1050;
-const SHIELD_DAMAGE = 75;
+const SHIELD_DAMAGE = 45;
+const SHIELD_WAVE_MS = 5000;
+const SHIELD_SHRINK = 0.1;
 
 type ShieldPoint = [number, number, number];
 
@@ -978,8 +982,11 @@ export class VapenV43 {
       return;
     }
     const t = (now() - this.pStart) / 1000;
+    const wave = Math.min(3, Math.floor((now() - this.pStart) / SHIELD_WAVE_MS));
+    const scale = 1 - SHIELD_SHRINK * wave;
     this.shield.worldPosition = vector(p.x, p.y + SHIELD_CENTER_Y, p.z);
     this.shield.transform.rotation = vector(0, t * 22, 0);
+    this.shield.transform.scale = vector(scale, scale, scale);
     const sh = world().shader('fracturewardhex' + this.sp);
     if (sh) sh.blend = 72 + 18 * Math.abs(Math.sin(t * 5.5));
     const fsh = world().shader('fracturewardfield' + this.sp);

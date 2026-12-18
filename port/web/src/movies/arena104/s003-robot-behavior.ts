@@ -89,6 +89,9 @@ export class RobotBehavior extends Behavior {
   bounceCooldown: number = 0;
   /** Phase Step's brief invulnerability (milliseconds). */
   invulnUntil: number = 0;
+  /** Fracture Ward's active window (milliseconds). */
+  wardStart: number = 0;
+  wardUntil: number = 0;
   /** Starting armour: repair() stops here. */
   maxPansar: number = 100;
   hoppmove: number = undefined as unknown as number;
@@ -293,9 +296,10 @@ export class RobotBehavior extends Behavior {
     }
   }
 
-  /** Fracture Ward: take no damage for Amount ms. */
+  /** Fracture Ward: take 0%, 25%, 50%, then 75% damage over Amount ms. */
   ward(Amount: LValue) {
-    this.invulnUntil = Math.max(this.invulnUntil, the.milliSeconds + n(Amount));
+    this.wardStart = the.milliSeconds;
+    this.wardUntil = the.milliSeconds + n(Amount);
   }
 
   /** Phase Step: shift the robot forward, then ignore damage for 0.3 s. */
@@ -360,6 +364,12 @@ export class RobotBehavior extends Behavior {
 
   damage(Amount: LValue, how?: LValue, pt?: LValue) {
     if (the.milliSeconds < this.invulnUntil) return;
+    if (the.milliSeconds < this.wardUntil) {
+      const wave = Math.floor((the.milliSeconds - this.wardStart) / 5000);
+      if (wave <= 0) return;
+      const factor = wave === 1 ? 0.25 : wave === 2 ? 0.5 : 0.75;
+      Amount = mul(Amount, factor);
+    }
     sendAllSprites('lightup', this.robotNumber);
     const ds = this.damageStatus!;
     // The custom map's house robot (houserobot.ts) and a local lobby bot: unlike a
