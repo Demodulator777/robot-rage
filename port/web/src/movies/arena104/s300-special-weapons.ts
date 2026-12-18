@@ -17,6 +17,10 @@ import { robotSuffix, sp, world } from './weapon-util';
 
 const ROBOTS = [10, 20, 30, 90];
 const DEG = Math.PI / 180;
+/** Ion Lance beam and its lingering particles: the particles last 2 s after the beam is gone. */
+const ION_LANCE_BEAM_MS = 160;
+const ION_LANCE_PARTICLE_MS = ION_LANCE_BEAM_MS + 2000;
+let ionParticleSeq = 0;
 
 const now = () => the.milliSeconds;
 const dead = (s: number) => {
@@ -649,6 +653,7 @@ export class VapenV42 {
   pNext = 0;
   beamParts: Model[] = [];
   pBeamEnd = 0;
+  particleBatches: { models: Model[]; resNames: string[]; pEnd: number }[] = [];
 
   constructor(sp0: number, rn: number, rsp: number, n: number) {
     this.sp = sp0;
@@ -787,14 +792,88 @@ export class VapenV42 {
       if (follow) follow.addChild(impact);
       this.beamParts.push(impact);
     }
-    this.pBeamEnd = now() + 160;
+    this.pBeamEnd = now() + ION_LANCE_BEAM_MS;
+    this.spawnBeamParticles(muzzles, beamLen, fx, fy);
     playsound('laserhit', 255);
   }
 
+  /**
+   * Ion motes along the whole beam: one burst emitter every stretch of beam. The
+   * particles are born with the beam, drift outward and fade, and live for 2 s after
+   * the beam itself disappears.
+   */
+  private spawnBeamParticles(muzzles: LVector[], beamLen: number, fx: number, fy: number) {
+    const texName = 'ionlanceglow' + this.sp;
+    let tex = world().texture(texName);
+    if (!tex) tex = world().newTexture(texName, sym('fromImageObject'), sparkGlow());
+    if (!tex) return;
+    const seq = ++ionParticleSeq;
+    const perBeam = Math.max(4, Math.min(20, Math.ceil(beamLen / 90)));
+    const px = -fy;
+    const pz = fx;
+    const models: Model[] = [];
+    const resNames: string[] = [];
+    for (let b = 0; b < muzzles.length; b++) {
+      const mz = muzzles[b];
+      for (let i = 0; i < perBeam; i++) {
+        const t = (i + 0.5) / perBeam;
+        const side = (Math.random() - 0.5) * 10;
+        const at = vector(
+          mz.x + fx * beamLen * t + px * side,
+          mz.y + (Math.random() - 0.5) * 8,
+          mz.z + fy * beamLen * t + pz * side,
+        );
+        const resName = `resionlanceparticle${this.sp}_${seq}_${b}_${i}`;
+        const res = world().newModelResource(resName, sym('particle'));
+        res.texture = tex;
+        res.lifeTime = ION_LANCE_PARTICLE_MS;
+        res.tweenMode = sym('age');
+        res.colorRange.start = rgb(235, 255, 255);
+        res.colorRange.end = rgb(50, 195, 255);
+        res.sizeRange.start = 18;
+        res.sizeRange.end = 1.5;
+        res.blendRange.start = 90;
+        res.blendRange.end = 0;
+        res.emitter.mode = sym('burst');
+        res.emitter.loop = false;
+        res.emitter.direction = vector(0, 1, 0);
+        res.emitter.angle = 180;
+        res.emitter.distribution = sym('gaussian');
+        res.emitter.path = new LList([]);
+        res.emitter.pathStrength = 0;
+        res.emitter.minSpeed = 18;
+        res.emitter.maxSpeed = 90;
+        res.emitter.numParticles = 5;
+        res.drag = 6;
+        res.gravity = vector(0, -18, 0);
+        const m = world().newModel(`ionlanceparticle${this.sp}_${seq}_${b}_${i}`, res);
+        m.worldPosition = at;
+        models.push(m);
+        resNames.push(resName);
+      }
+    }
+    if (models.length) {
+      this.particleBatches.push({
+        models,
+        resNames,
+        pEnd: now() + ION_LANCE_PARTICLE_MS + 60,
+      });
+    }
+  }
+
   prepareFrame() {
-    if (this.beamParts.length > 0 && now() > this.pBeamEnd) {
+    const t = now();
+    if (this.beamParts.length > 0 && t > this.pBeamEnd) {
       for (const m of this.beamParts) if (world().model(m.name)) world().deleteModel(m);
       this.beamParts = [];
+    }
+    if (this.particleBatches.length > 0) {
+      this.particleBatches = this.particleBatches.filter((batch) => {
+        if (t <= batch.pEnd) return true;
+        for (const m of batch.models) if (world().model(m.name)) world().deleteModel(m);
+        for (const name of batch.resNames) if (world().modelResource(name)) world().deleteModelResource(name);
+        return false;
+      });
     }
   }
 }
