@@ -12,7 +12,7 @@ import { Group3D, Model, ModelResource, type Shader } from '../../director/s3d';
 import * as THREE from 'three';
 import { LList, LPropList, lingoEquals, lingoString, num, rgb, sym, vector, type LSymbol, type LValue, type LVector } from '../../lingo';
 import { playsound } from '../robotwars/s030-soundscript';
-import { savedFirePoint } from '../../weapon-textures';
+import { detectFirePoints, savedFirePoints } from '../../weapon-textures';
 import { robotSuffix, sp, world } from './weapon-util';
 
 const ROBOTS = [10, 20, 30, 90];
@@ -29,10 +29,10 @@ const posOf = (s: number): LVector | undefined => {
 };
 const robotList = (self: number) => ROBOTS.filter((s) => s !== self && posOf(s) !== undefined && !dead(s));
 
-/** The weapon model's saved fire point in world space, or undefined when it has none. */
-function weaponFirePoint(key: string, suffix: string): LVector | undefined {
-  const fp = savedFirePoint(key);
-  if (!fp) return undefined;
+/** The weapon model's saved fire points in world space, or undefined when it has none. */
+function weaponFirePoints(key: string, suffix: string): LVector[] | undefined {
+  const fps = savedFirePoints(key);
+  if (!fps?.length) return undefined;
   const g = world().group('proxy' + key + suffix);
   if (!g) return undefined;
   let root: THREE.Object3D | undefined;
@@ -40,9 +40,17 @@ function weaponFirePoint(key: string, suffix: string): LVector | undefined {
     if (!root && o.userData && o.userData.rrWeaponRoot) root = o as THREE.Object3D;
   });
   if (!root) return undefined;
-  root.updateWorldMatrix(true, false);
-  const v = new THREE.Vector3(fp.x, fp.y, fp.z).applyMatrix4(root.matrixWorld);
-  return vector(v.x, v.y, v.z);
+  const rootObj = root;
+  rootObj.updateWorldMatrix(true, false);
+  return fps.map((fp) => {
+    const v = new THREE.Vector3(fp.x, fp.y, fp.z).applyMatrix4(rootObj.matrixWorld);
+    return vector(v.x, v.y, v.z);
+  });
+}
+
+/** The weapon model's saved fire point in world space, or undefined when it has none. */
+function weaponFirePoint(key: string, suffix: string): LVector | undefined {
+  return weaponFirePoints(key, suffix)?.[0];
 }
 
 /** Own damageStatus's pansar. */
@@ -654,22 +662,37 @@ export class VapenV42 {
   /** World positions of every barrel tip in the proxy model (3 for the edited GLB). */
   private tipMuzzles(fx: number, fy: number): LVector[] {
     const suffix = robotSuffix(this.robotSp);
-    const fp = weaponFirePoint('ionlance', suffix);
-    if (fp) return [fp];
+    const saved = weaponFirePoints('ionlance', suffix);
+    if (saved?.length) return saved;
     const out: LVector[] = [];
     const g = world().group('proxyionlance' + suffix);
     if (g) {
-      g.obj.updateMatrixWorld(true);
+      let root: THREE.Object3D | undefined;
       g.obj.traverse((o: any) => {
-        if (o instanceof THREE.Mesh && typeof o.name === 'string') {
-          const n = o.name.toLowerCase();
-          if (n.startsWith('tip') && !n.includes('cone')) {
-            const v = new THREE.Vector3();
-            o.getWorldPosition(v);
-            out.push(vector(v.x + fx * 6, v.y, v.z + fy * 6));
-          }
-        }
+        if (!root && o.userData && o.userData.rrWeaponRoot) root = o as THREE.Object3D;
       });
+      if (root) {
+        // The current model has no "tip" meshes, so detect the front of each barrel.
+        const tips = detectFirePoints(root);
+        root.updateWorldMatrix(true, false);
+        for (const tip of tips) {
+          const v = new THREE.Vector3(tip.x, tip.y, tip.z).applyMatrix4(root.matrixWorld);
+          out.push(vector(v.x, v.y, v.z));
+        }
+      }
+      if (out.length === 0) {
+        g.obj.updateMatrixWorld(true);
+        g.obj.traverse((o: any) => {
+          if (o instanceof THREE.Mesh && typeof o.name === 'string') {
+            const n = o.name.toLowerCase();
+            if (n.startsWith('tip') && !n.includes('cone')) {
+              const v = new THREE.Vector3();
+              o.getWorldPosition(v);
+              out.push(vector(v.x + fx * 6, v.y, v.z + fy * 6));
+            }
+          }
+        });
+      }
     }
     if (out.length === 0) {
       const tip = world().model('proxyionlancetip' + suffix) as Model | undefined;

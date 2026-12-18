@@ -4,6 +4,12 @@
 
 import * as THREE from 'three';
 
+export interface FirePoint {
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface MaterialOverride {
   color?: string;
   texture?: string;
@@ -29,8 +35,9 @@ export interface MaterialOverride {
   scale?: number;
   brightness?: number;
   glow?: number;
-  /** Fire point: where the weapon shoots from, in the model's own coordinates. */
+  /** Fire points: where the weapon shoots from, in the model's own coordinates. */
   firePoint?: boolean;
+  firePoints?: FirePoint[];
   fireX?: number;
   fireY?: number;
   fireZ?: number;
@@ -300,19 +307,122 @@ export function applyModelLighting(root: THREE.Object3D, settings: MaterialOverr
   });
 }
 
+const clampFirePoint = (p: { x?: number; y?: number; z?: number }): FirePoint => ({
+  x: clampNum(p.x, -100000, 100000, 0),
+  y: clampNum(p.y, -100000, 100000, 0),
+  z: clampNum(p.z, -100000, 100000, 0),
+});
+
+/** All fire points in a model's settings (model coordinates), or undefined when they are off. */
+export function firePointsOf(settings: MaterialOverride | undefined): FirePoint[] | undefined {
+  if (!settings || settings.firePoint === false) return undefined;
+  if (Array.isArray(settings.firePoints)) {
+    const list = settings.firePoints.filter((p) => p && typeof p === 'object').map(clampFirePoint);
+    if (list.length) return list;
+  }
+  if (settings.firePoint) return [clampFirePoint({ x: settings.fireX, y: settings.fireY, z: settings.fireZ })];
+  return undefined;
+}
+
 /** The fire point in a model's settings (model coordinates), or undefined when it is off. */
-export function firePointOf(settings: MaterialOverride | undefined): { x: number; y: number; z: number } | undefined {
-  if (!settings?.firePoint) return undefined;
-  return {
-    x: clampNum(settings.fireX, -100000, 100000, 0),
-    y: clampNum(settings.fireY, -100000, 100000, 0),
-    z: clampNum(settings.fireZ, -100000, 100000, 0),
-  };
+export function firePointOf(settings: MaterialOverride | undefined): FirePoint | undefined {
+  return firePointsOf(settings)?.[0];
+}
+
+/** All saved fire points of a model (model coordinates), or undefined when it has none. */
+export function savedFirePoints(key: string): FirePoint[] | undefined {
+  return firePointsOf(cachedOverrides?.[key]?.[MODEL_SETTINGS_KEY]);
 }
 
 /** The saved fire point of a model (model coordinates), or undefined when it has none. */
-export function savedFirePoint(key: string): { x: number; y: number; z: number } | undefined {
-  return firePointOf(cachedOverrides?.[key]?.[MODEL_SETTINGS_KEY]);
+export function savedFirePoint(key: string): FirePoint | undefined {
+  return savedFirePoints(key)?.[0];
+}
+
+/**
+ * Find the barrel tips in a model's own coordinates. Prefers meshes named "tip..."
+ * and otherwise uses the front end of each long barrel mesh, so a model whose tip
+ * part was removed still gets one fire point per barrel.
+ */
+export function detectFirePoints(root: THREE.Object3D): FirePoint[] {
+  root.updateWorldMatrix(true, true);
+  const rootInv = root.matrixWorld.clone().invert();
+  const round = (n: number) => Math.round(n * 1000) / 1000;
+  const toRoot = (world: THREE.Vector3) => world.applyMatrix4(rootInv);
+
+  const named: FirePoint[] = [];
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const n = (o.name || '').toLowerCase();
+    if (n.startsWith('tip') && !n.includes('cone')) {
+      const p = toRoot(new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld));
+      named.push({ x: round(p.x), y: round(p.y), z: round(p.z) });
+    }
+  });
+  if (named.length) {
+    named.sort((a, b) => a.x - b.x || a.z - b.z);
+    return named;
+  }
+
+  interface MeshInfo {
+    mesh: THREE.Mesh;
+    min: THREE.Vector3;
+    max: THREE.Vector3;
+  }
+  const infos: MeshInfo[] = [];
+  const allMin = new THREE.Vector3(Infinity, Infinity, Infinity);
+  const allMax = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+  const v = new THREE.Vector3();
+  const transformOf = (mesh: THREE.Object3D) => new THREE.Matrix4().multiplyMatrices(rootInv, mesh.matrixWorld);
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    const pos = mesh.geometry.getAttribute('position');
+    if (!pos || pos.count === 0) return;
+    const m = transformOf(mesh);
+    const min = new THREE.Vector3(Infinity, Infinity, Infinity);
+    const max = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(m);
+      min.min(v);
+      max.max(v);
+    }
+    allMin.min(min);
+    allMax.max(max);
+    infos.push({ mesh, min, max });
+  });
+  const spanZ = allMax.z - allMin.z;
+  if (!(spanZ > 0)) return [];
+  const minLength = spanZ * 0.25;
+  const frontWindow = spanZ * 0.15;
+  // The barrels are the long meshes whose front ends reach near the front of the model.
+  const candidates = infos.filter(
+    (info) => info.max.z - info.min.z >= minLength && info.max.z >= allMax.z - frontWindow,
+  );
+  const out: FirePoint[] = [];
+  for (const info of candidates) {
+    const pos = info.mesh.geometry.getAttribute('position');
+    const m = transformOf(info.mesh);
+    const tol = Math.max(0.05, (info.max.z - info.min.z) * 0.01);
+    const cutoff = info.max.z - tol;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(m);
+      if (v.z < cutoff) continue;
+      if (v.x < minX) minX = v.x;
+      if (v.x > maxX) maxX = v.x;
+      if (v.y < minY) minY = v.y;
+      if (v.y > maxY) maxY = v.y;
+    }
+    if (!Number.isFinite(minX)) continue;
+    out.push({ x: round((minX + maxX) / 2), y: round((minY + maxY) / 2), z: round(info.max.z) });
+  }
+  out.sort((a, b) => a.x - b.x || a.z - b.z);
+  return out;
 }
 
 /** Apply one model's saved overrides to its loaded GLB scene (before cloning). */

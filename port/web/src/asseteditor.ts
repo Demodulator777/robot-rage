@@ -14,14 +14,16 @@ import { adminToken } from './mapdata';
 import {
   applyMaterialOverride,
   applyModelPlacement,
+  detectFirePoints,
   ensureMeshUv,
-  firePointOf,
+  firePointsOf,
   loadWeaponOverrides,
   MODEL_SETTINGS_KEY,
   PREVIEWS_KEY,
   SIDE_KEYS,
   setWeaponOverridesCache,
   splitGeometrySides,
+  type FirePoint,
   type MaterialOverride,
   type PreviewOverrides,
   type SideKey,
@@ -306,14 +308,23 @@ export async function openAssetEditor() {
   scene.add(dir);
   const grid = new THREE.GridHelper(200, 20, 0x333333, 0x222222);
   scene.add(grid);
-  // The fire point marker (a small ball at the set point, drawn through the model).
-  const fireMarker = new THREE.Mesh(
-    new THREE.SphereGeometry(1, 12, 8),
-    new THREE.MeshBasicMaterial({ color: 0xff3b6b, depthTest: false, transparent: true, opacity: 0.95 }),
-  );
-  fireMarker.renderOrder = 999;
-  fireMarker.visible = false;
-  scene.add(fireMarker);
+  // Fire point markers (small balls at the set points, drawn through the model).
+  const fireMarkers: THREE.Mesh[] = [];
+  const fireMarkerGeometry = new THREE.SphereGeometry(1, 12, 8);
+  const fireMarkerMaterial = new THREE.MeshBasicMaterial({ color: 0xff3b6b, depthTest: false, transparent: true, opacity: 0.95 });
+  let fireMarkerScale = 1;
+  function ensureFireMarkers(count: number) {
+    while (fireMarkers.length < count) {
+      const marker = new THREE.Mesh(fireMarkerGeometry, fireMarkerMaterial);
+      marker.renderOrder = 999;
+      marker.visible = false;
+      scene.add(marker);
+      fireMarkers.push(marker);
+    }
+  }
+  function hideFireMarkers() {
+    for (const marker of fireMarkers) marker.visible = false;
+  }
 
   let currentKey = '';
   let model: THREE.Object3D | null = null;
@@ -336,7 +347,7 @@ export async function openAssetEditor() {
   resize();
 
   function disposeModel() {
-    fireMarker.visible = false;
+    hideFireMarkers();
     if (model) {
       model.traverse((o) => {
         const mesh = o as THREE.Mesh;
@@ -368,7 +379,8 @@ export async function openAssetEditor() {
     controls.target.copy(center);
     controls.update();
     grid.scale.setScalar(Math.max(0.25, maxDim / 100));
-    fireMarker.scale.setScalar(Math.max(0.5, maxDim * 0.02));
+    fireMarkerScale = Math.max(0.5, maxDim * 0.02);
+    for (const marker of fireMarkers) marker.scale.setScalar(fireMarkerScale);
   }
 
   function overridesFor(key: string): Record<string, MaterialOverride> {
@@ -422,27 +434,161 @@ export async function openAssetEditor() {
     for (const mat of grouped.get(name) ?? []) applyOne(mat, ov);
   }
 
-  type PlacementField = 'posX' | 'posY' | 'posZ' | 'rotX' | 'rotY' | 'rotZ' | 'scale' | 'brightness' | 'glow' | 'fireX' | 'fireY' | 'fireZ';
+  type PlacementField = 'posX' | 'posY' | 'posZ' | 'rotX' | 'rotY' | 'rotZ' | 'scale' | 'brightness' | 'glow';
   const placementInputs = new Map<PlacementField, HTMLInputElement>();
   let fireOnInput: HTMLInputElement | null = null;
+  let firePoints: FirePoint[] = [];
 
-  function updateFireMarker() {
+  function updateFireMarkers() {
     const settings = overrides[currentKey]?.[MODEL_SETTINGS_KEY];
-    const fp = model && FIRE_POINT_MODELS.has(currentKey) ? firePointOf(settings) : undefined;
-    if (!model || !fp) {
-      fireMarker.visible = false;
+    const pts = model && FIRE_POINT_MODELS.has(currentKey) ? firePointsOf(settings) : undefined;
+    const list = pts ?? [];
+    ensureFireMarkers(list.length);
+    for (let i = 0; i < fireMarkers.length; i++) {
+      const marker = fireMarkers[i];
+      const fp = list[i];
+      if (!model || !fp) {
+        marker.visible = false;
+        continue;
+      }
+      model.updateMatrixWorld(true);
+      marker.position.set(fp.x, fp.y, fp.z).applyMatrix4(model.matrixWorld);
+      marker.scale.setScalar(fireMarkerScale);
+      marker.visible = true;
+    }
+  }
+
+  function syncFireSettings() {
+    const s = (overridesFor(currentKey)[MODEL_SETTINGS_KEY] ??= {});
+    s.firePoints = firePoints.map((p) => ({ x: p.x, y: p.y, z: p.z }));
+    s.firePoint = !!fireOnInput?.checked && firePoints.length > 0;
+    const first = firePoints[0];
+    if (first) {
+      s.fireX = first.x;
+      s.fireY = first.y;
+      s.fireZ = first.z;
+    }
+  }
+
+  function buildFirePointUi() {
+    firePointList.replaceChildren();
+    fireOnInput = null;
+    firePoints = [];
+    const key = currentKey;
+    if (!FIRE_POINT_MODELS.has(key)) {
+      firePointList.hidden = true;
       return;
     }
-    model.updateMatrixWorld(true);
-    fireMarker.position.set(fp.x, fp.y, fp.z).applyMatrix4(model.matrixWorld);
-    fireMarker.visible = true;
+    firePointList.hidden = false;
+    const settings = overrides[key]?.[MODEL_SETTINGS_KEY];
+    let pts = firePointsOf(settings);
+    // Keep disabled points visible in the editor so they can be turned back on.
+    if (!pts && settings?.firePoint === false && Array.isArray(settings.firePoints)) {
+      pts = settings.firePoints.filter((p) => p && typeof p === 'object').map((p) => ({ x: p.x, y: p.y, z: p.z }));
+    }
+    let auto = false;
+    const unconfigured = !!settings && settings.firePoint === undefined && !Array.isArray(settings.firePoints);
+    if (!pts && key === 'ionlance' && model && (!settings || unconfigured)) {
+      const detected = detectFirePoints(model);
+      if (detected.length) {
+        pts = detected;
+        auto = true;
+      }
+    }
+    if (pts?.length) firePoints = pts.map((p) => ({ ...p }));
+    if (auto) {
+      const s = (overridesFor(key)[MODEL_SETTINGS_KEY] ??= {});
+      s.firePoints = firePoints.map((p) => ({ ...p }));
+      s.firePoint = true;
+      const first = firePoints[0];
+      if (first) {
+        s.fireX = first.x;
+        s.fireY = first.y;
+        s.fireZ = first.z;
+      }
+    }
+    const row = (...kids: Node[]) => el('div', { className: 'ae-mat-row' }, ...kids);
+    fireOnInput = el('input', { type: 'checkbox' });
+    fireOnInput.checked = firePointsOf(overridesFor(key)[MODEL_SETTINGS_KEY]) !== undefined;
+    fireOnInput.addEventListener('change', () => {
+      if (fireOnInput?.checked && firePoints.length === 0) firePoints.push({ x: 0, y: 0, z: 0 });
+      syncFireSettings();
+      updateFireMarkers();
+      status.textContent = fireOnInput?.checked ? 'Fire points on (not saved yet).' : 'Fire points off (not saved yet).';
+    });
+    firePointList.append(
+      el('h2', { textContent: 'Fire points' }),
+      el('p', {
+        className: 'ae-hint',
+        textContent: "Where the weapon shoots from, in the model's own coordinates. Each red ball shows a point.",
+      }),
+      row(el('label', {}, fireOnInput, 'Use fire points')),
+    );
+    firePoints.forEach((point, index) => {
+      const num = (axis: 'x' | 'y' | 'z', label: string) => {
+        const input = el('input', { type: 'number', step: '1', value: String(point[axis]) });
+        input.addEventListener('input', () => {
+          const n = Number(input.value);
+          if (!Number.isFinite(n)) return;
+          firePoints[index][axis] = n;
+          if (fireOnInput) fireOnInput.checked = true;
+          syncFireSettings();
+          updateFireMarkers();
+          status.textContent = `Changed fire point ${index + 1} ${label} (not saved yet).`;
+        });
+        return el('label', {}, label, input);
+      };
+      const removeBtn = el('button', { textContent: 'Remove' });
+      removeBtn.addEventListener('click', () => {
+        firePoints.splice(index, 1);
+        if (firePoints.length === 0 && fireOnInput) fireOnInput.checked = false;
+        syncFireSettings();
+        buildFirePointUi();
+        updateFireMarkers();
+        status.textContent = 'Removed fire point (not saved yet).';
+      });
+      firePointList.append(
+        row(
+          el('span', { className: 'ae-mat-name', textContent: `Point ${index + 1}` }),
+          num('x', 'X'),
+          num('y', 'Y'),
+          num('z', 'Z'),
+          removeBtn,
+        ),
+      );
+    });
+    const addBtn = el('button', { textContent: 'Add fire point' });
+    addBtn.addEventListener('click', () => {
+      firePoints.push({ x: 0, y: 0, z: 0 });
+      if (fireOnInput) fireOnInput.checked = true;
+      syncFireSettings();
+      buildFirePointUi();
+      updateFireMarkers();
+      status.textContent = 'Added fire point (not saved yet).';
+    });
+    const detectBtn = el('button', { textContent: 'Detect barrel tips' });
+    detectBtn.addEventListener('click', () => {
+      if (!model) return;
+      const detected = detectFirePoints(model);
+      if (!detected.length) {
+        status.textContent = 'No barrel tips found in this model.';
+        return;
+      }
+      firePoints = detected;
+      if (fireOnInput) fireOnInput.checked = true;
+      syncFireSettings();
+      buildFirePointUi();
+      updateFireMarkers();
+      status.textContent = `Detected ${detected.length} fire point${detected.length === 1 ? '' : 's'} (not saved yet).`;
+    });
+    firePointList.append(row(addBtn, detectBtn));
   }
 
   function applyPlacementAndLighting() {
     if (!model) return;
     const settings = overrides[currentKey]?.[MODEL_SETTINGS_KEY];
     applyModelPlacement(model, settings);
-    updateFireMarker();
+    updateFireMarkers();
     for (const name of grouped.keys()) {
       applyOverrideToMaterials(name, overrides[currentKey]?.[name]);
     }
@@ -460,17 +606,12 @@ export async function openAssetEditor() {
       scale: s.scale ?? 1,
       brightness: s.brightness ?? 1,
       glow: s.glow ?? 1,
-      fireX: s.fireX ?? 0,
-      fireY: s.fireY ?? 0,
-      fireZ: s.fireZ ?? 0,
     };
     for (const [field, input] of placementInputs) input.value = String(values[field]);
-    if (fireOnInput) fireOnInput.checked = !!s.firePoint;
   }
 
   function buildPlacementUi() {
     placementList.replaceChildren();
-    firePointList.replaceChildren();
     placementInputs.clear();
     const num = (field: PlacementField, label: string, step: string, min?: string, max?: string) => {
       const input = el('input', { type: 'number', step, value: '0' });
@@ -483,10 +624,6 @@ export async function openAssetEditor() {
         const o = overridesFor(currentKey);
         const s = (o[MODEL_SETTINGS_KEY] ??= {});
         (s as Record<string, number | undefined>)[field] = n;
-        if (field === 'fireX' || field === 'fireY' || field === 'fireZ') {
-          s.firePoint = true;
-          if (fireOnInput) fireOnInput.checked = true;
-        }
         applyPlacementAndLighting();
         status.textContent = `Changed ${label} (not saved yet).`;
       });
@@ -498,31 +635,16 @@ export async function openAssetEditor() {
       row(num('rotX', 'Rot X', '5'), num('rotY', 'Rot Y', '5'), num('rotZ', 'Rot Z', '5')),
       row(num('scale', 'Scale', '0.05', '0.05', '20'), num('brightness', 'Brightness', '0.05', '0.1', '5'), num('glow', 'Lighting', '0.05', '0', '5')),
     );
-    const resetBtn = el('button', { textContent: 'Reset placement, lighting and fire point' });
+    const resetBtn = el('button', { textContent: 'Reset placement, lighting and fire points' });
     resetBtn.addEventListener('click', () => {
       const o = overridesFor(currentKey);
       delete o[MODEL_SETTINGS_KEY];
       fillPlacementInputs();
+      buildFirePointUi();
       applyPlacementAndLighting();
-      status.textContent = 'Reset placement, lighting and fire point (not saved yet).';
+      status.textContent = 'Reset placement, lighting and fire points (not saved yet).';
     });
     placementList.append(el('div', { className: 'ae-mat-row' }, resetBtn));
-
-    // Fire point: where the weapon shoots from, in the model's own coordinates.
-    fireOnInput = el('input', { type: 'checkbox' });
-    fireOnInput.addEventListener('change', () => {
-      const settings = (overridesFor(currentKey)[MODEL_SETTINGS_KEY] ??= {});
-      settings.firePoint = !!fireOnInput?.checked;
-      applyPlacementAndLighting();
-      status.textContent = settings.firePoint ? 'Fire point on (not saved yet).' : 'Fire point off (not saved yet).';
-    });
-    const fireRow = row(num('fireX', 'X', '1'), num('fireY', 'Y', '1'), num('fireZ', 'Z', '1'));
-    firePointList.append(
-      el('h2', { textContent: 'Fire point' }),
-      el('p', { className: 'ae-hint', textContent: 'Where the weapon shoots from, in the model\'s own coordinates. The red ball shows the point.' }),
-      row(el('label', {}, fireOnInput, 'Use fire point')),
-      fireRow,
-    );
     fillPlacementInputs();
   }
 
@@ -934,8 +1056,8 @@ export async function openAssetEditor() {
         applyModelPlacement(model, overrides[key]?.[MODEL_SETTINGS_KEY]);
         frameModel(model);
         fillPlacementInputs();
-        firePointList.hidden = !FIRE_POINT_MODELS.has(key);
-        updateFireMarker();
+        buildFirePointUi();
+        updateFireMarkers();
         buildMaterialsUi();
         status.textContent = '';
       },
