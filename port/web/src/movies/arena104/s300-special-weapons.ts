@@ -20,7 +20,14 @@ const DEG = Math.PI / 180;
 /** Ion Lance beam and its lingering particles: the particles last 2 s after the beam is gone. */
 const ION_LANCE_BEAM_MS = 160;
 const ION_LANCE_PARTICLE_MS = ION_LANCE_BEAM_MS + 2000;
+/** While the beam is on, drop a new trail wave when the beam has swung or moved. */
+const ION_LANCE_TRAIL_INTERVAL_MS = 32;
+const ION_LANCE_TRAIL_SHIFT = 10;
+const ION_LANCE_TRAIL_MAX_WAVES = 5;
 let ionParticleSeq = 0;
+/** Nano-Regen Cloud size: a tall, wide nanobot rain reaching down to the floor. */
+const NANO_CLOUD_TOP = 850;
+const NANO_CLOUD_RADIUS = 760;
 
 const now = () => the.milliSeconds;
 const dead = (s: number) => {
@@ -642,6 +649,22 @@ export class VapenV41 {
   }
 }
 
+type IonBeamShot = {
+  follow?: Node3D;
+  /** Beam start and direction in the chassis-follow node's space, so turning sweeps it. */
+  muzzlesLocal: THREE.Vector3[];
+  dirLocal: THREE.Vector3;
+  initialMuzzles: LVector[];
+  initialFx: number;
+  initialFy: number;
+  beamLen: number;
+  waves: number;
+  lastWave: number;
+  lastMuzzles: LVector[];
+  lastFx: number;
+  lastFy: number;
+};
+
 /** 3. Ion Lance: a hitscan piercer that hits a second robot for half damage. */
 export class VapenV42 {
   robotNumber: number;
@@ -653,6 +676,7 @@ export class VapenV42 {
   pNext = 0;
   beamParts: Model[] = [];
   pBeamEnd = 0;
+  beamShot?: IonBeamShot;
   particleBatches: { models: Model[]; resNames: string[]; pEnd: number }[] = [];
 
   constructor(sp0: number, rn: number, rsp: number, n: number) {
@@ -792,30 +816,72 @@ export class VapenV42 {
       if (follow) follow.addChild(impact);
       this.beamParts.push(impact);
     }
-    this.pBeamEnd = now() + ION_LANCE_BEAM_MS;
-    this.spawnBeamParticles(muzzles, beamLen, fx, fy, follow);
+    const started = now();
+    this.pBeamEnd = started + ION_LANCE_BEAM_MS;
+    this.spawnBeamParticles(muzzles, beamLen, fx, fy, ION_LANCE_PARTICLE_MS);
+    // Remember where the beam sits on the chassis, so while the beam is on we can
+    // follow a turn or move and drop trail waves along its swept path.
+    if (follow) follow.obj.updateWorldMatrix(true, false);
+    const inv = follow ? new THREE.Matrix4().copy(follow.obj.matrixWorld).invert() : undefined;
+    const muzzlesLocal = muzzles.map((mz) =>
+      inv ? new THREE.Vector3(mz.x, mz.y, mz.z).applyMatrix4(inv) : new THREE.Vector3(mz.x, mz.y, mz.z),
+    );
+    const dirLocal = inv
+      ? new THREE.Vector3(fx, 0, fy).transformDirection(inv)
+      : new THREE.Vector3(fx, 0, fy);
+    this.beamShot = {
+      follow,
+      muzzlesLocal,
+      dirLocal,
+      initialMuzzles: muzzles.map((mz) => vector(mz.x, mz.y, mz.z)),
+      initialFx: fx,
+      initialFy: fy,
+      beamLen,
+      waves: 1,
+      lastWave: started,
+      lastMuzzles: muzzles.map((mz) => vector(mz.x, mz.y, mz.z)),
+      lastFx: fx,
+      lastFy: fy,
+    };
     playsound('laserhit', 255);
   }
 
+  /** Where the beam is right now in the world as the chassis follows its turns. */
+  private currentBeam(shot: IonBeamShot): { muzzles: LVector[]; fx: number; fy: number } | undefined {
+    if (!shot.follow) {
+      return { muzzles: shot.initialMuzzles, fx: shot.initialFx, fy: shot.initialFy };
+    }
+    shot.follow.obj.updateWorldMatrix(true, false);
+    const m = shot.follow.obj.matrixWorld;
+    const muzzles = shot.muzzlesLocal.map((p) => {
+      const v = p.clone().applyMatrix4(m);
+      return vector(v.x, v.y, v.z);
+    });
+    const d = shot.dirLocal.clone().transformDirection(m);
+    const flat = Math.hypot(d.x, d.z);
+    if (!(flat > 1e-6)) return undefined;
+    return { muzzles, fx: d.x / flat, fy: d.z / flat };
+  }
+
   /**
-   * Ion motes along the whole beam: one burst emitter every stretch of beam. The
-   * particles are born with the beam, drift outward and fade, and live for 2 s after
-   * the beam itself disappears. They ride the chassis like the beam, so turning or
-   * moving the robot carries them along.
+   * Ion motes along the whole beam: one burst emitter every stretch of beam, fixed in
+   * the world where the beam was at that moment. Turning while the beam is on spawns
+   * extra waves sideways and leaves the older particles behind, and once the beam is
+   * off no more waves are born, so turning no longer drags the lingering cloud around.
    */
   private spawnBeamParticles(
     muzzles: LVector[],
     beamLen: number,
     fx: number,
     fy: number,
-    follow?: Node3D,
+    lifeMs: number,
   ) {
     const texName = 'ionlanceglow' + this.sp;
     let tex = world().texture(texName);
     if (!tex) tex = world().newTexture(texName, sym('fromImageObject'), sparkGlow());
     if (!tex) return;
     const seq = ++ionParticleSeq;
-    const perBeam = Math.max(4, Math.min(20, Math.ceil(beamLen / 90)));
+    const perBeam = Math.max(3, Math.min(12, Math.ceil(beamLen / 120)));
     const px = -fy;
     const pz = fx;
     const models: Model[] = [];
@@ -833,7 +899,7 @@ export class VapenV42 {
         const resName = `resionlanceparticle${this.sp}_${seq}_${b}_${i}`;
         const res = world().newModelResource(resName, sym('particle'));
         res.texture = tex;
-        res.lifeTime = ION_LANCE_PARTICLE_MS;
+        res.lifeTime = lifeMs;
         res.tweenMode = sym('age');
         res.colorRange.start = rgb(235, 255, 255);
         res.colorRange.end = rgb(50, 195, 255);
@@ -850,12 +916,11 @@ export class VapenV42 {
         res.emitter.pathStrength = 0;
         res.emitter.minSpeed = 18;
         res.emitter.maxSpeed = 90;
-        res.emitter.numParticles = 5;
+        res.emitter.numParticles = 4;
         res.drag = 6;
         res.gravity = vector(0, -18, 0);
         const m = world().newModel(`ionlanceparticle${this.sp}_${seq}_${b}_${i}`, res);
         m.worldPosition = at;
-        if (follow) follow.addChild(m);
         models.push(m);
         resNames.push(resName);
       }
@@ -864,7 +929,7 @@ export class VapenV42 {
       this.particleBatches.push({
         models,
         resNames,
-        pEnd: now() + ION_LANCE_PARTICLE_MS + 60,
+        pEnd: now() + lifeMs + 60,
       });
     }
   }
@@ -874,6 +939,38 @@ export class VapenV42 {
     if (this.beamParts.length > 0 && t > this.pBeamEnd) {
       for (const m of this.beamParts) if (world().model(m.name)) world().deleteModel(m);
       this.beamParts = [];
+    }
+    if (this.beamShot) {
+      if (t > this.pBeamEnd) {
+        this.beamShot = undefined;
+      } else {
+        const shot = this.beamShot;
+        if (shot.waves < ION_LANCE_TRAIL_MAX_WAVES && t - shot.lastWave >= ION_LANCE_TRAIL_INTERVAL_MS) {
+          const cur = this.currentBeam(shot);
+          if (cur) {
+            let shifted = cur.fx * shot.lastFx + cur.fy * shot.lastFy < 0.999;
+            if (!shifted) {
+              for (let i = 0; i < cur.muzzles.length; i++) {
+                const a = cur.muzzles[i];
+                const b = shot.lastMuzzles[i];
+                if (!b || Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > ION_LANCE_TRAIL_SHIFT) {
+                  shifted = true;
+                  break;
+                }
+              }
+            }
+            if (shifted) {
+              const life = Math.max(2000, this.pBeamEnd - t + 2000);
+              this.spawnBeamParticles(cur.muzzles, shot.beamLen, cur.fx, cur.fy, life);
+              shot.waves += 1;
+              shot.lastWave = t;
+              shot.lastMuzzles = cur.muzzles.map((a) => vector(a.x, a.y, a.z));
+              shot.lastFx = cur.fx;
+              shot.lastFy = cur.fy;
+            }
+          }
+        }
+      }
     }
     if (this.particleBatches.length > 0) {
       this.particleBatches = this.particleBatches.filter((batch) => {
@@ -1146,24 +1243,27 @@ export class VapenV44 {
     showAmmo(this.robotNumber, this.weaponNumber, this.amLeft);
     const sh = glowShader('nanocloud' + this.sp, [80, 255, 160], 70);
     if (!sh) return;
-    this.center = vector(p.x, 0, p.z);
+    // The robot group's y is the arena floor, not 0; anchor the cloud to it so the
+    // nanobots rain all the way down to the ground.
+    this.center = vector(p.x, p.y, p.z);
     this.parts = [];
     this.fall = [];
-    const count = 60;
-    const top = 285;
+    const count = 120;
+    const top = NANO_CLOUD_TOP;
+    const radius = NANO_CLOUD_RADIUS;
     for (let i = 0; i < count; i++) {
-      const size = i % 3 === 0 ? 11 : i % 3 === 1 ? 8 : 5;
+      const size = i % 3 === 0 ? 14 : i % 3 === 1 ? 10 : 6;
       const m = boxModel('nanopart' + this.sp + '_' + i, [size, size, size], sh);
-      // Golden-angle disk and height spread fills the whole cloud, from the floor
-      // up past the robot, over a radius that matches the 300-unit heal zone.
+      // Golden-angle disk and height spread fills a cloud three times the old size,
+      // from the floor up high above the robot.
       const a = i * 2.399963;
-      const r = 20 + Math.sqrt((i + 0.5) / count) * 250;
+      const r = 20 + Math.sqrt((i + 0.5) / count) * radius;
       this.parts.push(m);
       this.fall.push({
         x: Math.cos(a) * r,
         z: Math.sin(a) * r,
         y: 4 + ((i * 0.618034) % 1) * (top - 4),
-        v: 110 + (i % 6) * 32,
+        v: 130 + (i % 6) * 40,
         ph: i * 1.7,
         size,
       });
@@ -1198,16 +1298,16 @@ export class VapenV44 {
       d.y -= d.v * dt;
       if (d.y < 2) {
         // Back to the top of the cloud, at a new spot across the whole disk.
-        d.y = 245 + Math.random() * 40;
+        d.y = NANO_CLOUD_TOP - 45 + Math.random() * 40;
         const a = Math.random() * Math.PI * 2;
-        const r = 20 + Math.sqrt(Math.random()) * 250;
+        const r = 20 + Math.sqrt(Math.random()) * NANO_CLOUD_RADIUS;
         d.x = Math.cos(a) * r;
         d.z = Math.sin(a) * r;
       }
-      const sway = 7 + d.size;
+      const sway = 10 + d.size;
       this.parts[i].worldPosition = vector(
         c.x + d.x + Math.sin(t * 2.2 + d.ph) * sway,
-        d.y,
+        c.y + d.y,
         c.z + d.z + Math.cos(t * 1.9 + d.ph) * sway,
       );
     }
@@ -1215,7 +1315,7 @@ export class VapenV44 {
       this.pHeal = now() + 2000;
       for (const s of ROBOTS) {
         const q = posOf(s);
-        // Flat distance: the cloud hangs above the robot, so its height must not count.
+        // Flat distance: the cloud is tall, so its height must not count.
         if (q && !dead(s) && Math.hypot(q.x - c.x, q.z - c.z) < 300) {
           sendSprite(s, 'repair', 10);
           sendSprite(0, 'createSparkle', q);
