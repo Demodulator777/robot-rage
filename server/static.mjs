@@ -41,9 +41,10 @@ const CACHE_LIMIT = 128 * 1024 * 1024;
 const brotli = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
 const ENCODERS = {
-  // Highest quality: each file is compressed once, off the main thread.
-  br: (buf) => brotli(buf, { params: { [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_SIZE_HINT]: buf.length } }),
-  gzip: (buf) => gzipAsync(buf, { level: 9 }),
+  // A middle level: compressed once, then kept in memory. Highest quality made the
+  // first request after a restart wait seconds on the big JS and font files.
+  br: (buf) => brotli(buf, { params: { [constants.BROTLI_PARAM_QUALITY]: 6, [constants.BROTLI_PARAM_SIZE_HINT]: buf.length } }),
+  gzip: (buf) => gzipAsync(buf, { level: 6 }),
 };
 
 /** path -> { tag, br?, gzip? }: compressed copies (promises of a Buffer, or null when not smaller). */

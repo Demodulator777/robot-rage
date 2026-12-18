@@ -251,15 +251,12 @@ class SystemFace {
 const systemFaces = new Map<string, SystemFace>();
 const faceKey = (family: string, bold: boolean, italic: boolean) => `${family.toLowerCase()}|${bold ? 1 : 0}|${italic ? 1 : 0}`;
 
+// Only the system faces the game's text actually names. Loading every Windows
+// core face made the first page load fetch 14 MB of TTF files for fonts never drawn.
 const FACES: [string, string, boolean, boolean][] = [
-  ['Verdana', 'verdana', false, false], ['Verdana', 'verdanab', true, false], ['Verdana', 'verdanai', false, true], ['Verdana', 'verdanaz', true, true],
-  ['Arial', 'arial', false, false], ['Arial', 'arialbd', true, false], ['Arial', 'ariali', false, true], ['Arial', 'arialbi', true, true],
-  ['Arial Black', 'ariblk', false, false], ['Impact', 'impact', false, false],
-  ['Times New Roman', 'times', false, false], ['Times New Roman', 'timesbd', true, false], ['Times New Roman', 'timesi', false, true], ['Times New Roman', 'timesbi', true, true],
-  ['Courier New', 'cour', false, false], ['Courier New', 'courbd', true, false], ['Courier New', 'couri', false, true], ['Courier New', 'courbi', true, true],
-  ['Georgia', 'georgia', false, false], ['Georgia', 'georgiab', true, false], ['Georgia', 'georgiai', false, true], ['Georgia', 'georgiaz', true, true],
-  ['Trebuchet MS', 'trebuc', false, false], ['Trebuchet MS', 'trebucbd', true, false], ['Trebuchet MS', 'trebucit', false, true], ['Trebuchet MS', 'trebucbi', true, true],
-  ['Comic Sans MS', 'comic', false, false], ['Comic Sans MS', 'comicbd', true, false],
+  ['Verdana', 'verdana', false, false], ['Verdana', 'verdanab', true, false],
+  ['Arial', 'arial', false, false], ['Arial', 'arialbd', true, false],
+  ['Impact', 'impact', false, false],
 ];
 
 /**
@@ -271,19 +268,25 @@ export async function loadSystemFonts(assets: string) {
   const base = `${assets}/fonts/system`;
   await Promise.all(
     FACES.map(async ([family, file, bold, italic]) => {
-      try {
-        const f = new FontFace(family, `url(${base}/${file}.ttf)`, { weight: bold ? 'bold' : 'normal', style: italic ? 'italic' : 'normal' });
-        await f.load();
-        document.fonts.add(f);
-      } catch {
-        // Not extracted: the browser's substitute will do.
-      }
-      try {
-        const r = await fetch(`${base}/glyphs/${file}.json`);
-        if (r.ok) systemFaces.set(faceKey(family, bold, italic), new SystemFace(`${base}/glyphs`, (await r.json()) as SystemFaceDoc));
-      } catch {
-        // No glyph grids (port/extract.sh not re-run): the browser lays the text out.
-      }
+      await Promise.all([
+        (async () => {
+          try {
+            const f = new FontFace(family, `url(${base}/${file}.ttf)`, { weight: bold ? 'bold' : 'normal', style: italic ? 'italic' : 'normal' });
+            await f.load();
+            document.fonts.add(f);
+          } catch {
+            // Not extracted: the browser's substitute will do.
+          }
+        })(),
+        (async () => {
+          try {
+            const r = await fetch(`${base}/glyphs/${file}.json`);
+            if (r.ok) systemFaces.set(faceKey(family, bold, italic), new SystemFace(`${base}/glyphs`, (await r.json()) as SystemFaceDoc));
+          } catch {
+            // No glyph grids (port/extract.sh not re-run): the browser lays the text out.
+          }
+        })(),
+      ]);
     }),
   );
   // The game's usual text: its glyphs ready before the first frame.

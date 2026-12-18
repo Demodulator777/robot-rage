@@ -345,7 +345,7 @@ function loadFloaterTemplate(): Promise<THREE.Group | null> {
   if (cached) return cached;
   const promise = new Promise<THREE.Group | null>((resolve) => {
     floaterGltfLoader.load(
-      `/weapon-models/floater.glb?t=${Date.now()}`,
+      `/weapon-models/floater.glb`,
       (gltf) => {
         const remove: THREE.Object3D[] = [];
         gltf.scene.traverse((o) => {

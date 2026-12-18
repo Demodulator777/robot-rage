@@ -90,7 +90,7 @@ function loadProxyTemplate(key: string): Promise<THREE.Group | null> {
   if (cached) return cached;
   const promise = new Promise<THREE.Group | null>((resolve) => {
     gltfLoader.load(
-      `/weapon-models/${key}.glb?t=${Date.now()}`,
+      `/weapon-models/${key}.glb`,
       (gltf) => {
         const remove: THREE.Object3D[] = [];
         gltf.scene.traverse((o) => {
@@ -199,35 +199,34 @@ export function BuildWeaponProxy(
 
   // The GLB scene clone is the model root: the fire point settings are in its space.
   const addTemplate = (template: THREE.Group) => {
+    // Drop the fallback shapes shown while the GLB loaded.
+    for (let i = dstMember.model.count; i >= 1; i--) {
+      const child = dstMember.model(i);
+      if (child.parent === g) dstMember.deleteModel(child);
+    }
     const clone = template.clone(true);
     clone.userData.rrWeaponRoot = true;
     g.obj.add(clone);
   };
 
-  const syncTemplate = proxyResolved.has(key) ? proxyResolved.get(key) : undefined;
-  if (syncTemplate !== undefined) {
+  if (proxyResolved.has(key)) {
+    const template = proxyResolved.get(key);
     if (g.deleted || !dstMember.groups.includes(g)) return;
-    if (!syncTemplate) {
+    if (!template) {
       buildFallback();
       return;
     }
     ensureProxyLights(dstMember);
-    addTemplate(syncTemplate);
+    addTemplate(template);
     return;
   }
+  // Show the simple fallback model at once; swap in the GLB when it arrives.
+  buildFallback();
   void loadProxyTemplate(key)
     .then((template) => {
-      if (g.deleted || !dstMember.groups.includes(g)) return;
-      if (!template) {
-        buildFallback();
-        return;
-      }
+      if (!template || g.deleted || !dstMember.groups.includes(g)) return;
       ensureProxyLights(dstMember);
       addTemplate(template);
     })
-    .catch(buildFallback);
+    .catch(() => { /* the fallback is already shown */ });
 }
-
-// Warm the cache as soon as this module loads, so the GLBs are already in flight
-// when a robot is built instead of popping in later.
-for (const key of new Set(Object.values(PROXY_PARTS))) loadProxyTemplate(key);

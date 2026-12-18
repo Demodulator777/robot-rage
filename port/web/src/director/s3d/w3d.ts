@@ -93,7 +93,7 @@ export class W3dMember {
 
   private constructor(
     readonly doc: W3dDoc,
-    private readonly bin: ArrayBuffer,
+    private bin: ArrayBuffer,
     private readonly dir: string,
     private readonly rig: LightRig,
   ) {
@@ -112,9 +112,11 @@ export class W3dMember {
   static async loadUrl(url: string, rig: LightRig): Promise<W3dMember> {
     const dir = url.slice(0, url.lastIndexOf('/'));
     const doc: W3dDoc = await (await fetch(url)).json();
-    const bin = await (await fetch(`${dir}/${doc.bin}`)).arrayBuffer();
-    const m = new W3dMember(doc, bin, dir, rig);
-    await m.loadTextures();
+    // Fetch the binary and its textures together instead of one after the other.
+    const binP = fetch(`${dir}/${doc.bin}`).then((r) => r.arrayBuffer());
+    const m = new W3dMember(doc, new ArrayBuffer(0), dir, rig);
+    const [bin] = await Promise.all([binP, m.loadTextures()]);
+    m.bin = bin;
     return m;
   }
 
