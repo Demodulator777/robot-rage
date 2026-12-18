@@ -20,7 +20,7 @@ const WEAPONS = [
   { id: "v40", name: "Arc Tether", price: 450, weight: 2, place: "Tower", space: 2, desc: ["Charges: 3", "Drains up to 500 energy", "and restores 250 to you."] },
   { id: "v41", name: "Ghost Protocol Projector", price: 320, weight: 2, place: "Back", space: 2, desc: ["Deploys a holographic decoy", "that draws fire."] },
   { id: "v42", name: "Ion Lance", price: 420, weight: 3, place: "Front/Back", space: 3, desc: ["Charges: 20", "Piercing bolt: 12 damage,", "6 to a robot behind."] },
-  { id: "v43", name: "Fracture Ward", price: 350, weight: 3, place: "Back", space: 2, desc: ["1 charge", "Press fire: hex shield for 5 s.", "Blocks all damage, deals 75", "damage and knocks back."] },
+  { id: "v43", name: "Fracture Ward", price: 350, weight: 3, place: "Back", space: 2, desc: ["1 charge", "Press fire: hex shield for 20 s.", "Damage taken: 0%, 25%, 50%, 75%.", "Deals 45 damage and knocks back."] },
   { id: "v44", name: "Nano-Regen Cloud", price: 500, weight: 2, place: "Tower", space: 2, desc: ["Charges: 5", "Heals 10 armour every 2 s", "for 10 s in its cloud."] },
   { id: "v45", name: "Phase Step", price: 600, weight: 1, place: "Tower", space: 2, desc: ["Charges: 5", "Blinks 2 robot lengths", "forward, briefly invulnerable."] },
   { id: "v46", name: "Sticky EMP Slug", price: 280, weight: 2, place: "Front/Back", space: 2, desc: ["Charges: 3", "Sticks or lies as a trap.", "Scrambles controls and disables weapons for 3-5 s.", "Press fire again to detonate."] },
