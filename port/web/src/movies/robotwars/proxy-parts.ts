@@ -120,6 +120,12 @@ function loadProxyTemplate(key: string): Promise<THREE.Group | null> {
   return promise;
 }
 
+// Start loading every weapon GLB in the background. The workshop calls this when
+// it opens, so the models are already in the cache when a part is clicked.
+export function preloadProxyModels() {
+  for (const key of new Set(Object.values(PROXY_PARTS))) void loadProxyTemplate(key);
+}
+
 export function ensureProxyLights(member: Shockwave3dMember) {
   const world = member.world?.obj;
   if (!world || world.children.some((o) => o.userData.rrProxyLight)) return;

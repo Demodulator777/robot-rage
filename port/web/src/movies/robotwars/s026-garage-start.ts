@@ -5,12 +5,17 @@ import { Behavior, G, dot, go, sendAllSprites, the } from '../../director';
 import { EMPTY, char, lingoString, numToChar, putInto, sym, type LSymbol } from '../../lingo';
 import { PCtoMac } from './s003-mac-pc';
 import { eq } from './util';
+import { preloadProxyModels } from './proxy-parts';
+import { preloadFloaterModel } from './s006-3d-scripts';
 
 export class GarageStart extends Behavior {
   state: LSymbol | undefined;
   pTime = 0;
 
   beginSprite() {
+    // Load the special weapon GLBs while the garage opens, not on first use.
+    preloadProxyModels();
+    preloadFloaterModel();
     // the preferred3dRenderer = gRender: the port has one renderer.
     G.gGamePlace = sym('factory');
     this.state = sym('init');

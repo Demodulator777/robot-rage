@@ -711,5 +711,9 @@ export function GetMiddlePoint(m: Model): LVector {
   return m.boundingSphere.getAt(1) as LVector;
 }
 
+export function preloadFloaterModel() {
+  void loadFloaterTemplate();
+}
+
 // Warm the cache as soon as this module loads.
 void loadFloaterTemplate();
