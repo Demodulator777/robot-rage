@@ -69,7 +69,7 @@ type Tool =
   | 'erase';
 
 const TOOLS: [Tool, string, string][] = [
-  ['select', 'Select', 'Click a piece to check it; Ctrl+Z undoes.'],
+  ['select', 'Select', 'Click a piece to select it, then drag to move it; Ctrl+Z undoes.'],
   ['kerb', 'Kerb', 'Low wall: stops a robot, low enough to see over. Drag a rectangle.'],
   ['wall', 'Wall', 'Full wall. Drag a rectangle.'],
   ['spikes', 'Spike trap', 'Raises spikes under a robot that stays on it a second. Drag a rectangle.'],
@@ -259,6 +259,11 @@ export async function openMapEditor() {
   let propModel = PROP_CATALOG[0]?.name ?? PROP_MODELS[0] ?? '';
   let selectedProp = -1;
   let draggingProp: Prop | null = null;
+  // Selecting and moving arbitrary pieces (walls, kerbs, traps, ...).
+  let selectedPiece: { kind: string; index: number } | null = null;
+  let draggingPiece: { kind: string; index: number; startH: number; startV: number; orig: any } | null = null;
+  let dragMoved = false;
+  let dragPushed = false;
   let pan: { x: number; y: number; ox: number; oy: number } | null = null;
   let spaceDown = false;
   let paintColor = PALETTE[0];
@@ -1162,6 +1167,7 @@ export async function openMapEditor() {
     map.floorHoles ??= [];
     selectedImage = map.images.length ? 0 : -1;
     selectedProp = -1;
+    selectedPiece = null;
     nameInput.value = map.name;
     refresh();
     say('undone');
@@ -1209,6 +1215,7 @@ export async function openMapEditor() {
     map.floorHoles ??= [];
     selectedImage = map.images.length ? 0 : -1;
     selectedProp = -1;
+    selectedPiece = null;
     nameInput.value = map.name;
     refresh();
     say(`editing ${found.name}`);
@@ -1217,6 +1224,7 @@ export async function openMapEditor() {
   function setTool(t: Tool) {
     tool = t;
     dragFrom = dragTo = null;
+    if (t !== 'select') { selectedPiece = null; draggingPiece = null; }
     refresh();
   }
 
@@ -1866,8 +1874,16 @@ export async function openMapEditor() {
     }
 
     // Walls.
-    for (const wl of map.walls) {
-      fillRect(wl, wl.height <= KERB_HEIGHT ? '#8e97a6' : '#4aa09a', '#101418');
+    for (let wi = 0; wi < map.walls.length; wi++) {
+      const wl = map.walls[wi];
+      const selected = selectedPiece?.kind === 'wall' && selectedPiece.index === wi;
+      fillRect(wl, wl.height <= KERB_HEIGHT ? '#8e97a6' : '#4aa09a', selected ? '#ffd76a' : '#101418');
+      if (selected) {
+        const [x, y, rw, rh] = rect(wl);
+        ctx.strokeStyle = '#ffd76a';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x - 1, y - 1, rw + 2, rh + 2);
+      }
     }
 
     // Props: the arena's models this map places or hides, with their facing.
@@ -2136,9 +2152,21 @@ export async function openMapEditor() {
       return;
     }
     if (tool === 'select') {
-      const hit = propAt(p);
-      if (hit >= 0) {
-        selectedProp = hit;
+      const hit = hitPiece(p);
+      if (hit) {
+        selectedPiece = hit;
+        if (hit.kind === 'prop') {
+          selectedProp = hit.index;
+          draggingProp = map.props![hit.index];
+        } else {
+          selectedProp = -1;
+          draggingPiece = { kind: hit.kind, index: hit.index, startH: p.h, startV: p.v, orig: clonePiece(hit.kind, hit.index) };
+          dragMoved = false;
+        }
+        refresh();
+      } else {
+        selectedPiece = null;
+        selectedProp = -1;
         refresh();
       }
       return;
@@ -2167,10 +2195,22 @@ export async function openMapEditor() {
     const p = pointAt(ev);
     hover = p;
     if (draggingProp) {
+      if (!dragPushed) { pushHistory(); dragPushed = true; }
       // No clamp: a prop may sit outside the floor (scenery, a building beside the track).
       // Clamping to the original arena rect was what dragged an outside prop back in.
       draggingProp.h = snap(p.h);
       draggingProp.v = snap(p.v);
+      draw();
+      return;
+    }
+    if (draggingPiece) {
+      const dp = snap(p.h - draggingPiece.startH);
+      const dv = snap(p.v - draggingPiece.startV);
+      if (dp !== 0 || dv !== 0) {
+        dragMoved = true;
+        if (!dragPushed) { pushHistory(); dragPushed = true; }
+      }
+      movePiece(draggingPiece.kind, draggingPiece.index, dp, dv, draggingPiece.startH, draggingPiece.startV);
       draw();
       return;
     }
@@ -2185,7 +2225,17 @@ export async function openMapEditor() {
     }
     if (draggingProp) {
       draggingProp = null;
+      dragPushed = false;
       refresh();
+      return;
+    }
+    if (draggingPiece) {
+      const wasMoved = dragMoved;
+      draggingPiece = null;
+      dragPushed = false;
+      dragMoved = false;
+      if (wasMoved) refresh();
+      else draw();
       return;
     }
     if (!dragFrom) return;
@@ -2199,6 +2249,9 @@ export async function openMapEditor() {
   canvas.addEventListener('pointercancel', () => {
     dragFrom = dragTo = null;
     draggingProp = null;
+    draggingPiece = null;
+    dragPushed = false;
+    dragMoved = false;
     pan = null;
     draw();
   });
@@ -2230,6 +2283,83 @@ export async function openMapEditor() {
       }
     });
     return best;
+  }
+
+  /** Hit-test a movable piece (wall/kerb, trap, decal, floor hole, fence, pit, fire pit, prop). */
+  function hitPiece(p: Point): { kind: string; index: number } | null {
+    // Props first (their markers sit on top).
+    const propIdx = propAt(p);
+    if (propIdx >= 0) return { kind: 'prop', index: propIdx };
+    // Walls / kerbs (rects).
+    for (let i = (map.walls ?? []).length - 1; i >= 0; i--) {
+      if (inside(map.walls[i], p)) return { kind: 'wall', index: i };
+    }
+    // Spike traps.
+    for (let i = (map.traps ?? []).length - 1; i >= 0; i--) {
+      if (inside(map.traps[i], p)) return { kind: 'trap', index: i };
+    }
+    // Floor holes.
+    const holes = map.floorHoles ?? [];
+    for (let i = holes.length - 1; i >= 0; i--) {
+      if (inside(holes[i], p)) return { kind: 'hole', index: i };
+    }
+    // Decals (paint).
+    for (let i = (map.decals ?? []).length - 1; i >= 0; i--) {
+      if (inside(map.decals[i], p)) return { kind: 'decal', index: i };
+    }
+    // Fences (vertical line).
+    for (let i = (map.fences ?? []).length - 1; i >= 0; i--) {
+      const f = map.fences[i];
+      if (Math.abs(p.h - f.h) <= 8 && p.v >= f.top && p.v <= f.bottom) return { kind: 'fence', index: i };
+    }
+    // Floor pit.
+    if (map.pit && inside(expand(map.pit, 6), p)) return { kind: 'pit', index: 0 };
+    // Fire pit.
+    if (map.firePit && Math.hypot(map.firePit.h - p.h, map.firePit.v - p.v) <= map.firePit.radius) return { kind: 'firepit', index: 0 };
+    return null;
+  }
+
+  function clonePiece(kind: string, index: number): any {
+    if (kind === 'prop') return { ...map.props![index] };
+    if (kind === 'wall') return { ...map.walls[index] };
+    if (kind === 'trap') return { ...map.traps[index] };
+    if (kind === 'hole') return { ...(map.floorHoles ?? [])[index] };
+    if (kind === 'decal') return { ...map.decals[index] };
+    if (kind === 'fence') return { ...map.fences[index] };
+    if (kind === 'pit') return map.pit ? { ...map.pit } : null;
+    if (kind === 'firepit') return map.firePit ? { ...map.firePit } : null;
+    return null;
+  }
+
+  function movePiece(kind: string, index: number, dh: number, dv: number, _sh: number, _sv: number) {
+    const orig = draggingPiece?.orig;
+    if (!orig) return;
+    if (kind === 'prop') {
+      const prop = map.props![index];
+      prop.h = snap(orig.h + dh);
+      prop.v = snap(orig.v + dv);
+    } else if (kind === 'wall' || kind === 'trap' || kind === 'hole' || kind === 'decal') {
+      const arr = kind === 'wall' ? map.walls : kind === 'trap' ? map.traps : kind === 'hole' ? (map.floorHoles ?? []) : map.decals;
+      const r = arr[index];
+      r.left = snap(orig.left + dh);
+      r.top = snap(orig.top + dv);
+      r.right = snap(orig.right + dh);
+      r.bottom = snap(orig.bottom + dv);
+    } else if (kind === 'fence') {
+      const f = map.fences[index];
+      f.h = snap(orig.h + dh);
+      f.top = snap(orig.top + dv);
+      f.bottom = snap(orig.bottom + dv);
+    } else if (kind === 'pit') {
+      const r = map.pit!;
+      r.left = snap(orig.left + dh);
+      r.top = snap(orig.top + dv);
+      r.right = snap(orig.right + dh);
+      r.bottom = snap(orig.bottom + dv);
+    } else if (kind === 'firepit') {
+      map.firePit!.h = snap(orig.h + dh);
+      map.firePit!.v = snap(orig.v + dv);
+    }
   }
 
   /** Turn the selected prop about its vertical axis (Q/E, in either view). */
