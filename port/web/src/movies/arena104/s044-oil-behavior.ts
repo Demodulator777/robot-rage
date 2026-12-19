@@ -162,7 +162,17 @@ export class OilBehavior {
     this.state = sym('place');
   }
 
+  /** Draw the puddle before beams, particles and sparks, so oil never covers a shot. */
+  private drawFirst() {
+    if (!this.m) return;
+    this.m.obj.traverse((o) => {
+      const mesh = o as { isMesh?: boolean; renderOrder: number };
+      if (mesh.isMesh) mesh.renderOrder = -5;
+    });
+  }
+
   prepareFrame() {
+    if (this.state !== sym('Remove')) this.drawFirst();
     switch (this.state) {
       case sym('place'): {
         const t = the.milliSeconds - this.pstartTime;

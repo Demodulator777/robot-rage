@@ -102,15 +102,24 @@ export class LaserBehavior {
           const TRN = transform();
           TRN.rotate(5, 0, 0);
           TRN.rotation.y = 90 - sprite(this.robotSp).rotation;
-          const pos = world().model('laserray' + this.suffix).worldPosition;
-          world().model('laserray' + this.suffix).visibility = sym('both');
-          const list = world().modelsUnderRay(pos, TRN.zAxis, 10, sym('detailed'));
+          const ray = world().model('laserray' + this.suffix);
+          const pos = ray.worldPosition;
+          ray.visibility = sym('both');
+          // Draw the beam after oil slicks and other transparent effects, as the Ion Lance beam does.
+          ray.obj.traverse((o) => {
+            const mesh = o as { isMesh?: boolean; renderOrder: number };
+            if (mesh.isMesh) mesh.renderOrder = 20;
+          });
+          // Oil puddles are models the ray hits but the laser passes through. A limit of 10
+          // models can fill up with puddle pieces and hide the robot or wall behind them.
+          const list = world().modelsUnderRay(pos, TRN.zAxis, 64, sym('detailed'));
           for (let i = 1; i <= list.count; i++) {
             const hit = list.getAt(i) as LPropList;
             const model = hit.getaProp(sym('model')) as Model;
-            const parentName = model.parent!.name;
+            const parentName = model.parent ? model.parent.name : '';
             if (
               !contains(model.name, 'laserkanon' + this.suffix) &&
+              !contains(model.name, 'laserray') &&
               (contains(model.name, 'barrel') || contains(model.name, 'stad') || contains(model.name, 'plan') || contains(parentName, 'robot') || contains(parentName, '_sphere') || contains(parentName, 'emphit'))
             ) {
               put(model.name);
