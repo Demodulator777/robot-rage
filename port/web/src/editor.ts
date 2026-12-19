@@ -2583,9 +2583,9 @@ export async function openMapEditor() {
     if (sp.kind === 'fence') {
       pieceEditor.append(
         el('div', { className: 'grid2' },
-          numberField('H (map px)', obj.h, 10, (n) => (obj.h = snap(n))),
-          numberField('Top (map px)', obj.top, 10, (n) => (obj.top = snap(n))),
-          numberField('Bottom (map px)', obj.bottom, 10, (n) => (obj.bottom = snap(n))),
+          numberField('H (map px)', obj.h, 1, (n) => (obj.h = Math.round(n))),
+          numberField('Top (map px)', obj.top, 1, (n) => (obj.top = Math.round(n))),
+          numberField('Bottom (map px)', obj.bottom, 1, (n) => (obj.bottom = Math.round(n))),
         ),
         el('div', { className: 'bar' }, remove),
       );
@@ -2594,9 +2594,9 @@ export async function openMapEditor() {
     if (sp.kind === 'firepit') {
       pieceEditor.append(
         el('div', { className: 'grid2' },
-          numberField('H (map px)', obj.h, 10, (n) => (obj.h = snap(n))),
-          numberField('V (map px)', obj.v, 10, (n) => (obj.v = snap(n))),
-          numberField('Radius', obj.radius, 5, (n) => (obj.radius = Math.max(5, n))),
+          numberField('H (map px)', obj.h, 1, (n) => (obj.h = Math.round(n))),
+          numberField('V (map px)', obj.v, 1, (n) => (obj.v = Math.round(n))),
+          numberField('Radius', obj.radius, 1, (n) => (obj.radius = Math.max(1, Math.round(n)))),
         ),
         el('div', { className: 'bar' }, remove),
       );
@@ -2608,21 +2608,21 @@ export async function openMapEditor() {
     const hgt = r.bottom - r.top;
     pieceEditor.append(
       el('div', { className: 'grid2' },
-        numberField('Left (map px)', r.left, 10, (n) => {
+        numberField('Left (map px)', r.left, 1, (n) => {
           const width = r.right - r.left;
-          r.left = snap(n);
-          r.right = snap(r.left + width);
+          r.left = Math.round(n);
+          r.right = r.left + width;
         }),
-        numberField('Top (map px)', r.top, 10, (n) => {
+        numberField('Top (map px)', r.top, 1, (n) => {
           const height = r.bottom - r.top;
-          r.top = snap(n);
-          r.bottom = snap(r.top + height);
+          r.top = Math.round(n);
+          r.bottom = r.top + height;
         }),
-        numberField('Width (map px)', w, 10, (n) => {
-          r.right = snap(r.left + Math.max(10, n));
+        numberField('Width (map px)', w, 1, (n) => {
+          r.right = r.left + Math.max(1, Math.round(n));
         }),
-        numberField('Height (map px)', hgt, 10, (n) => {
-          r.bottom = snap(r.top + Math.max(10, n));
+        numberField('Height (map px)', hgt, 1, (n) => {
+          r.bottom = r.top + Math.max(1, Math.round(n));
         }),
       ),
       ...(sp.kind === 'wall'
