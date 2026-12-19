@@ -2526,6 +2526,7 @@ export function buildModelGroup(model: { url: string; format?: string; height?: 
         opacity: src?.opacity ?? 1,
       });
       o.material = material;
+      o.frustumCulled = false;
     });
     const box = new THREE.Box3().setFromObject(root);
     const size = new THREE.Vector3();
@@ -2543,9 +2544,9 @@ export function buildModelGroup(model: { url: string; format?: string; height?: 
     }
   };
   if (model.format === 'obj') {
-    new OBJLoader().load(model.url, (obj) => fit(obj), undefined, () => {});
+    new OBJLoader().load(model.url, (obj) => { try { fit(obj); } catch (e) { console.error('fit threw', model.url, e); } }, undefined, (e) => console.warn('model load error', model.url, e));
   } else {
-    new GLTFLoader().load(model.url, (gltf) => fit(gltf.scene), undefined, () => {});
+    new GLTFLoader().load(model.url, (gltf) => { try { fit(gltf.scene); } catch (e) { console.error('fit threw', model.url, e); } }, undefined, (e) => console.warn('model load error', model.url, e));
   }
   return g;
 }
