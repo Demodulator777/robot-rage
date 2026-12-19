@@ -6,6 +6,7 @@
 // arena's own layout, both built in below.
 //
 import { LPropList, LList, sym, num, lingoString } from './lingo';
+import { isCustomProp, customProps, registerCustomProp, type CustomPropDef } from './props3d';
 
 // Coordinates are the hidden collision maps' own pixels (locH/locV), the same units the
 // arena's sprites use: MONDO's left/top/right/bottom are map pixels, and the 3D world is
@@ -826,6 +827,17 @@ export function serializeMap(map: GameMap): LPropList {
     propList.append(pl2);
   }
   pl.addProp(sym('props'), propList);
+  // custom prop definitions referenced by this map, so the receiving side can build them
+  const customPropDefs: CustomPropDef[] = [];
+  const seenCustom = new Set<string>();
+  for (const p of map.props ?? []) {
+    const lower = String(p.model).toLowerCase();
+    if (!isCustomProp(p.model) || seenCustom.has(lower)) continue;
+    seenCustom.add(lower);
+    const def = customProps().find((d) => d.name.toLowerCase() === lower);
+    if (def) customPropDefs.push(def);
+  }
+  if (customPropDefs.length) pl.addProp(sym('customProps'), JSON.stringify(customPropDefs));
   // textures
   const swapList = new LList();
   for (const t of map.textures ?? []) {
@@ -956,6 +968,14 @@ export function deserializeMap(pl: LPropList): GameMap | undefined {
           visible: num(p.getaProp(sym('visible'))) !== 0,
         });
       }
+    }
+
+    const customPropsRaw = pl.getaProp(sym('customProps'));
+    if (customPropsRaw) {
+      try {
+        const arr = JSON.parse(lingoString(customPropsRaw));
+        if (Array.isArray(arr)) for (const d of arr) if (d && d.name) registerCustomProp(d as CustomPropDef);
+      } catch { /* ignore */ }
     }
 
     const swaps = pl.getaProp(sym('textures')) as LList | undefined;

@@ -30,7 +30,8 @@ import './movies';
 import { createPartDescription } from './movies/robotwars/s049-part-description';
 import { installCustomMap2D, useMap } from './custommap';
 import { deserializeMap, findMap, mapsReady, refreshMaps, serializeMap, ensureMapSession, ensureAdminToken, type GameMap } from './mapdata';
-import { propsReady, refreshProps as refreshPropsFromServer } from './propdata';
+import { propsReady, refreshProps as refreshPropsFromServer, getProp } from './propdata';
+import { isCustomProp, isGeneratedProp } from './props3d';
 import { openMapEditor } from './editor';
 import { openAssetEditor } from './asseteditor';
 import { createRobotSample2 } from './movies/robotwars/s013-robot-descriptions';
@@ -259,6 +260,10 @@ async function main() {
     const mapData = await watchMu.waitForMapData(2500);
     const watchedMap = mapData ? deserializeMap(mapData) : undefined;
     if (watchedMap) {
+      for (const p of watchedMap.props ?? []) {
+        if (isCustomProp(p.model) || isGeneratedProp(p.model)) continue;
+        try { await getProp(p.model); } catch { /* ignore */ }
+      }
       useMap(watchedMap);
       G.gCustomMap = watchedMap.name;
     }

@@ -18,6 +18,8 @@ import { gameFixes } from '../fixes';
 import { eq, setMU } from './util';
 import { deserializeMap, type GameMap } from '../../mapdata';
 import { useMap } from '../../custommap';
+import { isCustomProp, isGeneratedProp } from '../../props3d';
+import { getProp } from '../../propdata';
 import { lobbyBotCard, lobbyBotFromName } from '../../lobbybots';
 
 // global SMUSmuInstance, P2PmuInstanceListen, P2PmuInstanceConnect, gLobbydata, gOnline,
@@ -302,7 +304,15 @@ export function getrankingfromindex2(tIndex: LValue): LValue {
 }
 
 /** Handle P2P map data received from host: deserialize and install the map on both sides. */
-export function handleP2PMapData(_me: unknown, map: GameMap) {
+export async function handleP2PMapData(_me: unknown, map: GameMap) {
+  // Make sure any custom prop this map uses is registered on this client, fetching
+  // the definition from the server when it was not transferred with the map.
+  if (map.props) {
+    for (const p of map.props) {
+      if (isCustomProp(p.model) || isGeneratedProp(p.model)) continue;
+      try { await getProp(p.model); } catch { /* ignore */ }
+    }
+  }
   useMap(map);
   G.gCustomMap = map.name;
 }
