@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
-import type { MapBackground, MapBelow } from './mapdata';
+import type { BelowTextures, MapBackground, MapBelow } from './mapdata';
 
 /** A hole in a flat ground prop, as a polygon in the plate's own (u, v) space. */
 export interface GroundHole {
@@ -3044,6 +3044,8 @@ interface BelowTheme {
   low?: boolean;
   /** No building and no city: the platform hangs over open space. */
   float?: boolean;
+  /** What the ground far below is: a road grid, water or cracked lava (default road). */
+  ground?: 'road' | 'water' | 'lava';
 }
 
 const BELOW: Record<Exclude<MapBelow, 'none'>, BelowTheme> = {
@@ -3089,6 +3091,53 @@ const BELOW: Record<Exclude<MapBelow, 'none'>, BelowTheme> = {
     lights: [0x35e7ff, 0x9a6bff],
     float: true,
   },
+  dusk: {
+    label: 'Dusk skyline',
+    facade: 0x4a3550,
+    window: 0xffb070,
+    street: 0x241a2a,
+    block: 0x3a2a42,
+    lights: [0xffb070, 0xff5a7a, 0xffe0a0],
+  },
+  arctic: {
+    label: 'Arctic station',
+    facade: 0x4a6070,
+    window: 0xbff0ff,
+    street: 0x5a7a8c,
+    block: 0x8aa4b4,
+    lights: [0xbff0ff, 0xffffff],
+    low: true,
+    ground: 'water',
+  },
+  lava: {
+    label: 'Lava foundry',
+    facade: 0x3a2420,
+    window: 0xff7a2a,
+    street: 0x2a1210,
+    block: 0x33201c,
+    lights: [0xff7a2a, 0xffc040],
+    low: true,
+    ground: 'lava',
+  },
+  harbor: {
+    label: 'Harbor docks',
+    facade: 0x3a4a55,
+    window: 0xffe2a0,
+    street: 0x14243a,
+    block: 0x2c3e4a,
+    lights: [0xffe2a0, 0x66d9ff],
+    low: true,
+    ground: 'water',
+  },
+  bazaar: {
+    label: 'Night bazaar',
+    facade: 0x5a3a24,
+    window: 0xffc24a,
+    street: 0x241c18,
+    block: 0x44342a,
+    lights: [0xffc24a, 0xff6a3a, 0x6affc8],
+    low: true,
+  },
 };
 
 /** The looks the editor offers, in the order its menu shows them. */
@@ -3112,6 +3161,18 @@ const CITY_SIZE = CITY_STEP * 8;
 const CITY_CELLS = 4;
 
 const belowTextures = new Map<string, THREE.Texture>();
+const belowUrlTextures = new Map<string, THREE.Texture>();
+
+/** A map's own image for one of the walls, blocks or ground under the arena. */
+function belowImageTexture(src: string): THREE.Texture {
+  let tex = belowUrlTextures.get(src);
+  if (tex) return tex;
+  tex = new THREE.TextureLoader().load(src);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.NoColorSpace;
+  belowUrlTextures.set(src, tex);
+  return tex;
+}
 
 /** A tiled facade: a dark wall with a grid of windows, some of them lit. */
 function facadeTexture(id: string, theme: BelowTheme): THREE.Texture {
@@ -3169,12 +3230,14 @@ function tileFacade(box: THREE.BoxGeometry, width: number, height: number, depth
   uv.needsUpdate = true;
 }
 
-/** A windowed building block: one facade texture, tiled at a constant storey size. */
-function facadeBox(w: number, h: number, d: number, id: string, theme: BelowTheme): THREE.Mesh {
+/** A windowed building block: one facade texture, tiled at a constant storey size.
+ * `custom` is a map's own image for this wall or for the city blocks. */
+function facadeBox(w: number, h: number, d: number, id: string, theme: BelowTheme, custom?: string): THREE.Mesh {
   const geometry = new THREE.BoxGeometry(w, h, d);
   // One texture repeat is four windows wide and four storeys tall.
   tileFacade(geometry, w, h, d, 1600);
-  return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map: facadeTexture(id, theme), polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+  const map = custom ? belowImageTexture(custom) : facadeTexture(id, theme);
+  return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ map, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
 }
 
 /**
@@ -3192,21 +3255,45 @@ function streetTexture(id: string, theme: BelowTheme): THREE.Texture {
     const hex = (color: number) => `#${new THREE.Color(color).getHexString()}`;
     ctx.fillStyle = hex(theme.street);
     ctx.fillRect(0, 0, 128, 128);
-    ctx.fillStyle = hex(shade(theme.street, 1.45));
-    ctx.fillRect(48, 0, 32, 128);
-    ctx.fillRect(0, 48, 128, 32);
-    // Lane dashes down the middle of each road.
-    ctx.fillStyle = hex(theme.lights[0]);
-    for (let i = 0; i < 128; i += 32) {
-      ctx.fillRect(62, i + 6, 4, 16);
-      ctx.fillRect(i + 6, 62, 16, 4);
+    if (theme.ground === 'water') {
+      // Water: lighter ripples across the surface instead of roads.
+      ctx.fillStyle = hex(shade(theme.street, 1.6));
+      for (let i = 4; i < 128; i += 12) {
+        for (let j = (i % 24 === 4 ? 0 : 8); j < 128; j += 32) ctx.fillRect(j, i, 18, 3);
+      }
+    } else if (theme.ground === 'lava') {
+      // Lava: glowing cracks between dark rock plates.
+      ctx.strokeStyle = hex(theme.lights[0]);
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 128; i += 32) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i + 16, 64);
+        ctx.lineTo(i, 128);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, i);
+        ctx.lineTo(64, i + 16);
+        ctx.lineTo(128, i);
+        ctx.stroke();
+      }
+    } else {
+      ctx.fillStyle = hex(shade(theme.street, 1.45));
+      ctx.fillRect(48, 0, 32, 128);
+      ctx.fillRect(0, 48, 128, 32);
+      // Lane dashes down the middle of each road.
+      ctx.fillStyle = hex(theme.lights[0]);
+      for (let i = 0; i < 128; i += 32) {
+        ctx.fillRect(62, i + 6, 4, 16);
+        ctx.fillRect(i + 6, 62, 16, 4);
+      }
+      // Kerbs: a pale line along each road's edges.
+      ctx.fillStyle = hex(shade(theme.street, 2.4));
+      ctx.fillRect(46, 0, 2, 128);
+      ctx.fillRect(80, 0, 2, 128);
+      ctx.fillRect(0, 46, 128, 2);
+      ctx.fillRect(0, 80, 128, 2);
     }
-    // Kerbs: a pale line along each road's edges.
-    ctx.fillStyle = hex(shade(theme.street, 2.4));
-    ctx.fillRect(46, 0, 2, 128);
-    ctx.fillRect(80, 0, 2, 128);
-    ctx.fillRect(0, 46, 128, 2);
-    ctx.fillRect(0, 80, 128, 2);
   }
   tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
@@ -3228,6 +3315,7 @@ export function buildBelow(
   rect: BelowRect,
   roofY: number,
   holes?: BelowRect[],
+  textures?: BelowTextures,
 ): THREE.Group | null {
   if (id === 'none') return null;
   const theme = BELOW[id];
@@ -3252,15 +3340,15 @@ export function buildBelow(
   // floor's underside or the cornice above it (z-fighting under the log-depth buffer).
   const height = roofY - streetY - 6;
   const thick = 260;
-  const wall = (x: number, z: number, bw: number, bd: number) => {
-    const mesh = facadeBox(bw, height, bd, id, theme);
+  const wall = (x: number, z: number, bw: number, bd: number, custom?: string) => {
+    const mesh = facadeBox(bw, height, bd, id, theme, custom);
     mesh.position.set(x, streetY + height / 2, z);
     g.add(mesh);
   };
-  wall(cx, rect.top - thick / 2, w + thick * 2, thick);
-  wall(cx, rect.bottom + thick / 2, w + thick * 2, thick);
-  wall(rect.left - thick / 2, cz, thick, d);
-  wall(rect.right + thick / 2, cz, thick, d);
+  wall(cx, rect.top - thick / 2, w + thick * 2, thick, textures?.top);
+  wall(cx, rect.bottom + thick / 2, w + thick * 2, thick, textures?.bottom);
+  wall(rect.left - thick / 2, cz, thick, d, textures?.left);
+  wall(rect.right + thick / 2, cz, thick, d, textures?.right);
 
   // A dark cornice under the roof's edge, so the roof reads as sitting on the building. The
   // pit is cut through it, or its top face would be the "lid" seen down in the pit.
@@ -3284,9 +3372,16 @@ export function buildBelow(
   }
 
   // The street, with a larger dark skirt under it so the ground has no visible edge.
+  let streetMap = streetTexture(id, theme);
+  if (textures?.ground) {
+    // A clone, so the ground's repeat does not change a wall that wears the same image.
+    streetMap = belowImageTexture(textures.ground).clone();
+    streetMap.needsUpdate = true;
+    streetMap.repeat.set(CITY_SIZE / CITY_STEP, CITY_SIZE / CITY_STEP);
+  }
   const street = new THREE.Mesh(
     new THREE.PlaneGeometry(CITY_SIZE, CITY_SIZE),
-    new THREE.MeshBasicMaterial({ map: streetTexture(id, theme), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    new THREE.MeshBasicMaterial({ map: streetMap, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
   );
   street.rotation.x = -Math.PI / 2;
   // A couple of units below the blocks' bases, so the asphalt and the block bottoms do
@@ -3307,7 +3402,7 @@ export function buildBelow(
       const fw = 1500 + random() * 900;
       const fd = 1500 + random() * 900;
       const bh = theme.low ? 700 + random() * 1500 : 2200 + random() * 5600;
-      const block = facadeBox(fw, bh, fd, id, theme);
+      const block = facadeBox(fw, bh, fd, id, theme, textures?.blocks);
       block.position.set(bx, streetY + bh / 2, bz);
       g.add(block);
       // A lighter roof slab, a lit plant box, then an aerial or a chimney on some of them:

@@ -357,6 +357,7 @@ export function buildMapScene(map: GameMap): MapScene {
     },
     GROUND - 200,
     belowHoles,
+    map.belowTextures,
   );
   if (below) group.add(below);
 

@@ -131,10 +131,27 @@ export const MAP_BACKGROUNDS: readonly MapBackground[] = [
  * tops and the city below it, so a robot that drives off the edge falls past walls and
  * roofs instead of into empty black (props3d.ts).
  */
-export type MapBelow = 'none' | 'plain' | 'city' | 'neon' | 'industrial' | 'space';
+export type MapBelow = 'none' | 'plain' | 'city' | 'neon' | 'industrial' | 'space' | 'dusk' | 'arctic' | 'lava' | 'harbor' | 'bazaar';
 
 /** Every under-the-arena option a map may choose, for validation and the editor's menu. */
-export const MAP_BELOW: readonly MapBelow[] = ['none', 'plain', 'city', 'neon', 'industrial', 'space'];
+export const MAP_BELOW: readonly MapBelow[] = ['none', 'plain', 'city', 'neon', 'industrial', 'space', 'dusk', 'arctic', 'lava', 'harbor', 'bazaar'];
+
+/**
+ * Custom images for the building under the arena: the four walls around the floor, the
+ * surrounding city blocks and the ground far below. Each side is one of the building's
+ * walls, named by where it stands on the map (top, bottom, left, right).
+ */
+export interface BelowTextures {
+  top?: string;
+  bottom?: string;
+  left?: string;
+  right?: string;
+  blocks?: string;
+  ground?: string;
+}
+
+/** The under-the-arena texture slots, for validation and the editor's controls. */
+export const BELOW_TEXTURE_KEYS: readonly (keyof BelowTextures)[] = ['top', 'bottom', 'left', 'right', 'blocks', 'ground'];
 
 /** A replacement image for one of the arena's textures, by the texture's own name. */
 export interface TextureSwap {
@@ -175,6 +192,8 @@ export interface GameMap {
   background?: MapBackground;
   /** The building and city under the rooftop. Absent means the map's default. */
   below?: MapBelow;
+  /** Custom images for the building's walls, the city blocks and the ground below. */
+  belowTextures?: BelowTextures;
   /** The drivable area, when the arena has been extended: default FLOOR. */
   extents?: Rect;
   /** Whether an admin has promoted this shared map into the game's map rotation. */
@@ -556,6 +575,13 @@ function isMap(v: unknown): v is GameMap {
       (Array.isArray(m.textures) && m.textures.every((t) => t && typeof t.name === 'string' && typeof t.src === 'string'))) &&
     (m.background === undefined || MAP_BACKGROUNDS.includes(m.background)) &&
     (m.below === undefined || MAP_BELOW.includes(m.below)) &&
+    (m.belowTextures === undefined ||
+      (m.belowTextures !== null &&
+        typeof m.belowTextures === 'object' &&
+        BELOW_TEXTURE_KEYS.every((k) => {
+          const v = (m.belowTextures as Record<string, unknown>)[k];
+          return v === undefined || typeof v === 'string';
+        }))) &&
     (m.extents === undefined ||
       (typeof m.extents === 'object' &&
         [m.extents.left, m.extents.top, m.extents.right, m.extents.bottom].every((n) => typeof n === 'number'))) &&
@@ -849,6 +875,14 @@ export function serializeMap(map: GameMap): LPropList {
   pl.addProp(sym('textures'), swapList);
   if (map.background) pl.addProp(sym('background'), map.background);
   if (map.below) pl.addProp(sym('below'), map.below);
+  if (map.belowTextures) {
+    const bt = new LPropList();
+    for (const k of BELOW_TEXTURE_KEYS) {
+      const src = map.belowTextures[k];
+      if (src) bt.addProp(sym(k), src);
+    }
+    pl.addProp(sym('belowTextures'), bt);
+  }
   if (map.extents) {
     const el2 = new LPropList();
     el2.addProp(sym('left'), map.extents.left);
@@ -992,6 +1026,16 @@ export function deserializeMap(pl: LPropList): GameMap | undefined {
 
     const below = lingoString(pl.getaProp(sym('below')));
     if ((MAP_BELOW as readonly string[]).includes(below)) map.below = below as MapBelow;
+
+    const bt = pl.getaProp(sym('belowTextures')) as LPropList | undefined;
+    if (bt) {
+      const out: BelowTextures = {};
+      for (const k of BELOW_TEXTURE_KEYS) {
+        const src = lingoString(bt.getaProp(sym(k)));
+        if (src) out[k] = src;
+      }
+      if (Object.keys(out).length) map.belowTextures = out;
+    }
 
     const ex = pl.getaProp(sym('extents')) as LPropList | undefined;
     if (ex) {

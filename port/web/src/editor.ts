@@ -36,6 +36,8 @@ import {
   MAP_BACKGROUNDS,
   type MapBelow,
   MAP_BELOW,
+  type BelowTextures,
+  BELOW_TEXTURE_KEYS,
 } from './mapdata';
 import { createMapPreview, type MapPreview } from './editor3d';
 import { ARENA_MODELS, ARENA_TEXTURES } from './arenaworld';
@@ -988,6 +990,73 @@ export async function openMapEditor() {
     previewImage();
     say(`below the arena: ${BELOW_OPTIONS.find((b) => b.id === next)?.label ?? next}`);
   });
+  // Custom images under the arena: each of the building's four walls, the city blocks
+  // around it and the ground far below can take an image of its own.
+  const BELOW_TEXTURE_LABELS: Record<keyof BelowTextures, string> = {
+    top: 'Top wall (north)',
+    bottom: 'Bottom wall (south)',
+    left: 'Left wall (west)',
+    right: 'Right wall (east)',
+    blocks: 'City blocks',
+    ground: 'Ground / street',
+  };
+  const belowTexInputs = {} as Record<keyof BelowTextures, HTMLInputElement>;
+  const belowTexNotes = {} as Record<keyof BelowTextures, HTMLElement>;
+  let belowUploadKey: keyof BelowTextures | null = null;
+  const belowUpload = el('input', { type: 'file', accept: 'image/*' });
+  belowUpload.style.display = 'none';
+  function setBelowTexture(key: keyof BelowTextures, src: string | null) {
+    pushHistory();
+    const next: BelowTextures = { ...(map.belowTextures ?? {}) };
+    if (src) next[key] = src;
+    else delete next[key];
+    if (BELOW_TEXTURE_KEYS.some((k) => next[k])) map.belowTextures = next;
+    else delete map.belowTextures;
+    refresh();
+    say(`${BELOW_TEXTURE_LABELS[key]}: ${src ? 'custom image' : 'preset'}`);
+  }
+  belowUpload.addEventListener('change', () => {
+    const file = belowUpload.files?.[0];
+    belowUpload.value = '';
+    const key = belowUploadKey;
+    belowUploadKey = null;
+    if (!file || !key) return;
+    const target = map;
+    const reader = new FileReader();
+    reader.addEventListener('load', () => {
+      const src = String(reader.result ?? '');
+      if (!src) return say('could not read that image');
+      void prepareImage(src).then((prepared) => {
+        if (!prepared) return say('could not read that image');
+        if (map !== target) return;
+        setBelowTexture(key, prepared);
+      });
+    });
+    reader.addEventListener('error', () => say('could not read that image'));
+    reader.readAsDataURL(file);
+  });
+  const belowTextureRows = BELOW_TEXTURE_KEYS.map((key) => {
+    const url = el('input', { type: 'text', placeholder: 'https://\u2026 image URL', spellcheck: false });
+    belowTexInputs[key] = url;
+    const use = el('button', { textContent: 'Use' });
+    use.addEventListener('click', () => setBelowTexture(key, url.value.trim() || null));
+    const pick = el('button', { textContent: 'Upload\u2026' });
+    pick.addEventListener('click', () => {
+      belowUploadKey = key;
+      belowUpload.click();
+    });
+    const clear = el('button', { textContent: 'Preset' });
+    clear.addEventListener('click', () => setBelowTexture(key, null));
+    const note = el('p', { className: 'viewnote' });
+    belowTexNotes[key] = note;
+    return el(
+      'div',
+      { className: 'below-tex' },
+      el('label', { className: 'field' }, BELOW_TEXTURE_LABELS[key], url),
+      el('div', { className: 'bar' }, use, pick, clear),
+      note,
+    );
+  });
   const belowSection = el(
     'div',
     {},
@@ -998,6 +1067,13 @@ export async function openMapEditor() {
         'The roof is the top of a building: this draws its walls and the city below, so a robot driving off the edge falls past windows and rooftops instead of into black. It is saved with the map and shown in the game too.',
     }),
     el('label', { className: 'field' }, 'Below', belowSelect),
+    el('p', {
+      className: 'viewnote',
+      textContent:
+        'Custom textures: give any wall, the city blocks or the ground its own image. Each image repeats over the surface. Pick a preset for anything left on preset. The floating platform has no walls, so walls and ground do not show on it.',
+    }),
+    ...belowTextureRows,
+    belowUpload,
   );
   belowSection.style.display = 'none';
 
@@ -2738,6 +2814,11 @@ export async function openMapEditor() {
     backgroundSelect.value = map.background ?? 'none';
     belowSelect.value = belowDefault();
     belowSection.style.display = is2d ? 'none' : '';
+    for (const key of BELOW_TEXTURE_KEYS) {
+      const src = map.belowTextures?.[key] ?? '';
+      belowTexInputs[key].value = src;
+      belowTexNotes[key].textContent = src ? 'Custom image in use.' : 'Using the preset.';
+    }
     imageModeSelect.value = imageMode;
     if (!is2d && preview) {
       preview.setTool(tool === 'prop' ? 'prop' : null);
