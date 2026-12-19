@@ -340,6 +340,15 @@ export async function openMapEditor() {
   });
   const propsList = el('div', { className: 'maps' });
   const propEditor = el('div', { className: 'layer-controls' });
+  const pieceEditor = el('div', { className: 'layer-controls' });
+  const pieceSection = el(
+    'div',
+    {},
+    el('h2', { textContent: 'Selected piece' }),
+    el('p', { className: 'viewnote', textContent: 'Type exact map-pixel coordinates to move or resize the selected piece. Numbers are map pixels; width and height are the piece\u2019s size.' }),
+    pieceEditor,
+  );
+  pieceSection.style.display = 'none';
   // Placement is a mode of its own: it stays on while placing several props, and can be
   // switched off so a click on the map only selects, while a drag orbits.
   const placeButton = el('button', { textContent: 'Place on floor: on' });
@@ -1086,6 +1095,7 @@ export async function openMapEditor() {
       ),
       propsSection,
       propBuilderSection,
+      pieceSection,
       imageSection,
       backdropSection,
       belowSection,
@@ -2550,6 +2560,103 @@ export async function openMapEditor() {
   }
 
   /** The arena's textures, with their thumbnails and the models that use them. */
+  function refreshPiece() {
+    pieceEditor.replaceChildren();
+    const sp = selectedPiece;
+    if (!sp || sp.kind === 'prop' || view !== '2d') {
+      pieceSection.style.display = 'none';
+      return;
+    }
+    const obj = currentPieceObj();
+    if (!obj) { pieceSection.style.display = 'none'; return; }
+    pieceSection.style.display = '';
+
+    const remove = el('button', { textContent: 'Remove piece' });
+    remove.addEventListener('click', () => {
+      pushHistory();
+      removePiece(sp.kind, sp.index);
+      selectedPiece = null;
+      refresh();
+      say('removed piece');
+    });
+
+    if (sp.kind === 'fence') {
+      pieceEditor.append(
+        el('div', { className: 'grid2' },
+          numberField('H (map px)', obj.h, 10, (n) => (obj.h = snap(n))),
+          numberField('Top (map px)', obj.top, 10, (n) => (obj.top = snap(n))),
+          numberField('Bottom (map px)', obj.bottom, 10, (n) => (obj.bottom = snap(n))),
+        ),
+        el('div', { className: 'bar' }, remove),
+      );
+      return;
+    }
+    if (sp.kind === 'firepit') {
+      pieceEditor.append(
+        el('div', { className: 'grid2' },
+          numberField('H (map px)', obj.h, 10, (n) => (obj.h = snap(n))),
+          numberField('V (map px)', obj.v, 10, (n) => (obj.v = snap(n))),
+          numberField('Radius', obj.radius, 5, (n) => (obj.radius = Math.max(5, n))),
+        ),
+        el('div', { className: 'bar' }, remove),
+      );
+      return;
+    }
+    // Rect pieces: wall/kerb, trap, hole, decal, pit.
+    const r: any = obj;
+    const w = r.right - r.left;
+    const hgt = r.bottom - r.top;
+    pieceEditor.append(
+      el('div', { className: 'grid2' },
+        numberField('Left (map px)', r.left, 10, (n) => {
+          const width = r.right - r.left;
+          r.left = snap(n);
+          r.right = snap(r.left + width);
+        }),
+        numberField('Top (map px)', r.top, 10, (n) => {
+          const height = r.bottom - r.top;
+          r.top = snap(n);
+          r.bottom = snap(r.top + height);
+        }),
+        numberField('Width (map px)', w, 10, (n) => {
+          r.right = snap(r.left + Math.max(10, n));
+        }),
+        numberField('Height (map px)', hgt, 10, (n) => {
+          r.bottom = snap(r.top + Math.max(10, n));
+        }),
+      ),
+      ...(sp.kind === 'wall'
+        ? [numberField('Wall height', r.height ?? WALL_HEIGHT, 1, (n) => (r.height = n))]
+        : []),
+      el('div', { className: 'bar' }, remove),
+    );
+  }
+
+  function currentPieceObj(): any {
+    const sp = selectedPiece;
+    if (!sp) return null;
+    switch (sp.kind) {
+      case 'wall': return map.walls[sp.index];
+      case 'trap': return map.traps[sp.index];
+      case 'hole': return (map.floorHoles ?? [])[sp.index];
+      case 'decal': return map.decals[sp.index];
+      case 'pit': return map.pit;
+      case 'fence': return map.fences[sp.index];
+      case 'firepit': return map.firePit;
+      default: return null;
+    }
+  }
+
+  function removePiece(kind: string, index: number) {
+    if (kind === 'wall') map.walls.splice(index, 1);
+    else if (kind === 'trap') map.traps.splice(index, 1);
+    else if (kind === 'hole') (map.floorHoles ?? []).splice(index, 1);
+    else if (kind === 'decal') map.decals.splice(index, 1);
+    else if (kind === 'fence') map.fences.splice(index, 1);
+    else if (kind === 'pit') map.pit = null;
+    else if (kind === 'firepit') map.firePit = null;
+  }
+
   function refreshAssets() {
     const swaps = new Map((map.textures ?? []).map((t) => [t.name.toLowerCase(), t.src]));
     assetsList.replaceChildren();
@@ -2713,6 +2820,7 @@ export async function openMapEditor() {
     }
     refreshImages();
     refreshProps();
+    refreshPiece();
     refreshAssets();
     if (is2d) draw();
     else previewImage();
