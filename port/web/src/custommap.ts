@@ -22,7 +22,7 @@ import { sym, vector } from './lingo';
 import { DImage } from './director/image';
 import { newMember, type BitmapMember } from './director/members';
 import type { Model, Shockwave3dMember } from './director/s3d';
-import { MAP, defaultMap, findMap, mapExtents, FENCE_OFFSET, FENCE_WIDTH, type GameMap, type Rect } from './mapdata';
+import { MAP, defaultMap, findMap, mapExtents, FENCE_OFFSET, FENCE_WIDTH, type GameMap, type Rect, type Fence } from './mapdata';
 import { setFallBounds } from './robot';
 import { GROUND, buildMapScene, stageX, stageZ, type Trap } from './mapscene';
 import { ARENA_MODELS } from './arenaworld';
@@ -380,16 +380,136 @@ const FENCE_CAP = 6;
  * answer motion across them, so they cannot close the ends themselves). A short solid at
  * each end, in the wall maps (which stop every direction), closes it.
  */
+function fenceHalfWidth(f: Fence): number {
+  return ((f.width ?? FENCE_OFFSET * 2) + FENCE_WIDTH) / 2;
+}
+
 function fenceEnds(): Rect[] {
-  const half = FENCE_OFFSET + FENCE_WIDTH / 2;
-  return map.fences.flatMap((f) => [
-    { left: f.h - half, top: f.top - FENCE_CAP / 2, right: f.h + half, bottom: f.top + FENCE_CAP / 2 },
-    { left: f.h - half, top: f.bottom - FENCE_CAP / 2, right: f.h + half, bottom: f.bottom + FENCE_CAP / 2 },
-  ]);
+  return map.fences.flatMap((f) => {
+    if (f.rotation) return [];
+    const half = fenceHalfWidth(f);
+    return [
+      { left: f.h - half, top: f.top - FENCE_CAP / 2, right: f.h + half, bottom: f.top + FENCE_CAP / 2 },
+      { left: f.h - half, top: f.bottom - FENCE_CAP / 2, right: f.h + half, bottom: f.bottom + FENCE_CAP / 2 },
+    ];
+  });
+}
+
+/** Rotate a 2D vector by deg degrees. */
+function rotVec(x: number, y: number, deg: number): { x: number; y: number } {
+  const r = (deg * Math.PI) / 180;
+  const c = Math.cos(r);
+  const s = Math.sin(r);
+  return { x: x * c - y * s, y: x * s + y * c };
+}
+
+/** Fill a rotated rectangle (map coords) into an alpha bitmap. */
+function fillRotatedRect(img: DImage, cx: number, cy: number, w: number, h: number, deg: number, bounds: CollisionBounds) {
+  const r = (deg * Math.PI) / 180;
+  const c = Math.cos(r);
+  const s = Math.sin(r);
+  const hw = w / 2;
+  const hh = h / 2;
+  const corners = [
+    { x: -hw, y: -hh }, { x: hw, y: -hh }, { x: hw, y: hh }, { x: -hw, y: hh },
+  ].map((p) => ({
+    x: cx + p.x * c - p.y * s,
+    y: cy + p.x * s + p.y * c,
+  }));
+  const xs = corners.map((p) => p.x);
+  const ys = corners.map((p) => p.y);
+  const x0 = Math.max(0, Math.floor((Math.min(...xs) - bounds.left) * bounds.scale));
+  const x1 = Math.min(img.width, Math.ceil((Math.max(...xs) - bounds.left) * bounds.scale));
+  const y0 = Math.max(0, Math.floor((Math.min(...ys) - bounds.top) * bounds.scale));
+  const y1 = Math.min(img.height, Math.ceil((Math.max(...ys) - bounds.top) * bounds.scale));
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const mx = bounds.left + (x + 0.5) / bounds.scale;
+      const my = bounds.top + (y + 0.5) / bounds.scale;
+      const dx = mx - cx;
+      const dy = my - cy;
+      const lx = dx * c + dy * s;
+      const ly = -dx * s + dy * c;
+      if (Math.abs(lx) <= hw && Math.abs(ly) <= hh) {
+        const i = (y * img.width + x) * 4;
+        img.data[i] = img.data[i + 1] = img.data[i + 2] = img.data[i + 3] = 255;
+      }
+    }
+  }
+  img.touch();
+}
+
+/** Add the four face bands of a rotated rectangle to the bitmap for dir. */
+function addRotatedRectBands(img: DImage, dirIndex: number, cx: number, cy: number, w: number, h: number, deg: number, bounds: CollisionBounds) {
+  const r = (deg * Math.PI) / 180;
+  const c = Math.cos(r);
+  const s = Math.sin(r);
+  const hw = w / 2;
+  const hh = h / 2;
+  const corners = [
+    { x: -hw, y: -hh }, { x: hw, y: -hh }, { x: hw, y: hh }, { x: -hw, y: hh },
+  ].map((p) => ({ x: cx + p.x * c - p.y * s, y: cy + p.x * s + p.y * c }));
+  const origNormals = [
+    { x: 0, y: -1 }, { x: 1, y: 0 }, { x: 0, y: 1 }, { x: -1, y: 0 },
+  ];
+  for (let i = 0; i < 4; i++) {
+    const a = corners[i];
+    const b = corners[(i + 1) % 4];
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+    const n = rotVec(origNormals[i].x, origNormals[i].y, deg);
+    const idx = Math.abs(n.x) >= Math.abs(n.y) ? (n.x >= 0 ? 0 : 1) : (n.y >= 0 ? 2 : 3);
+    if (idx !== dirIndex) continue;
+    fillRotatedRect(img, mid.x, mid.y, FACE, len, angle, bounds);
+  }
 }
 
 function wallMask(dir: Face): DImage {
-  return mask([...map.walls, ...fenceEnds()].map((w) => faceBand(w, dir)));
+  const bounds = collisionBounds(mapExtents(map));
+  const img = new DImage(bounds.cols, bounds.rows, 32);
+  img.useAlpha = true;
+  img.data.fill(0);
+  const dirIndex = (['left', 'right', 'up', 'down'] as Face[]).indexOf(dir);
+
+  // Axis-aligned walls (and rotated ones via oriented bands).
+  for (const w of map.walls) {
+    const rot = w.rotation ?? 0;
+    if (Math.abs(rot) < 0.001) {
+      fillRects(img, [faceBand(w, dir)], bounds);
+    } else {
+      const cx = (w.left + w.right) / 2;
+      const cy = (w.top + w.bottom) / 2;
+      const bw = w.right - w.left;
+      const bh = w.bottom - w.top;
+      addRotatedRectBands(img, dirIndex, cx, cy, bw, bh, rot, bounds);
+    }
+  }
+
+  // Non-rotated fence end caps.
+  const caps = fenceEnds();
+  for (const c of caps) fillRects(img, [faceBand(c, dir)], bounds);
+
+  // Rotated fence end caps.
+  for (const f of map.fences) {
+    if (!f.rotation) continue;
+    const width = f.width ?? FENCE_OFFSET * 2;
+    const halfLen = (f.bottom - f.top) / 2;
+    const cy = (f.top + f.bottom) / 2;
+    for (const end of [-1, 1]) {
+      const localY = end * halfLen;
+      const rot = f.rotation;
+      const off = rotVec(0, localY, rot);
+      const capCx = f.h + off.x;
+      const capCy = cy + off.y;
+      addRotatedRectBands(img, dirIndex, capCx, capCy, width, FENCE_CAP, rot, bounds);
+    }
+  }
+
+  img.touch();
+  return img;
 }
 
 /** An alpha bitmap of one piece, the size of the piece, as sprites 5 and 6 need. */
@@ -472,12 +592,17 @@ export function installCustomMap2D() {
   // then off the other in the same frame, and grinds into the fence instead of leaving it.
   // The arena's own fence is built the same way (25 at h 1390, 26 at h 1382).
   const fenceLine = (side: -1 | 1) =>
-    map.fences.map((f) => ({
-      left: f.h + side * FENCE_OFFSET - FENCE_WIDTH / 2,
-      top: f.top,
-      right: f.h + side * FENCE_OFFSET + FENCE_WIDTH / 2,
-      bottom: f.bottom,
-    }));
+    map.fences.flatMap((f) => {
+      if (f.rotation) return [];
+      const half = (f.width ?? FENCE_OFFSET * 2) / 2;
+      const cx = f.h + side * half;
+      return [{
+        left: cx - FENCE_WIDTH / 2,
+        top: f.top,
+        right: cx + FENCE_WIDTH / 2,
+        bottom: f.bottom,
+      }];
+    });
   const fences = [bitmap('map-fence-east', mask(fenceLine(1))), bitmap('map-fence-west', mask(fenceLine(-1)))];
   [25, 26].forEach((n, i) => {
     const s = sprite(n);

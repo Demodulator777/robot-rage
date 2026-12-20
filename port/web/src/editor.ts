@@ -273,6 +273,46 @@ function rectOf(ext: Rect, a: Point, b: Point): Rect {
 
 const inside = (r: Rect, p: Point) => p.h >= r.left && p.h <= r.right && p.v >= r.top && p.v <= r.bottom;
 
+/** Hit test for a (possibly rotated) wall/kerb rect. */
+const insideRotated = (r: any, p: Point) => {
+  const rot = r.rotation ?? 0;
+  if (!rot) return inside(r, p);
+  const cx = (r.left + r.right) / 2;
+  const cy = (r.top + r.bottom) / 2;
+  const rad = (-rot * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = p.h - cx;
+  const dy = p.v - cy;
+  const lx = dx * cos - dy * sin;
+  const ly = dx * sin + dy * cos;
+  const hw = (r.right - r.left) / 2;
+  const hh = (r.bottom - r.top) / 2;
+  return Math.abs(lx) <= hw && Math.abs(ly) <= hh;
+};
+
+/** Hit test for a (possibly rotated) fence. */
+const fenceHit = (f: any, p: Point) => {
+  const rot = f.rotation ?? 0;
+  const width = f.width ?? FENCE_OFFSET * 2;
+  const halfLen = (f.bottom - f.top) / 2;
+  const cy = (f.top + f.bottom) / 2;
+  const rad = (rot * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  // transform point into fence-local coords
+  const dx = p.h - f.h;
+  const dy = p.v - cy;
+  const lx = dx * cos + dy * sin;
+  const ly = -dx * sin + dy * cos;
+  // two lines at +/- width/2 along x
+  for (const side of [-1, 1]) {
+    const cx = side * width / 2;
+          if (Math.abs(lx - cx) <= FENCE_WIDTH / 2 + 4 && Math.abs(ly) <= halfLen + 4) return true;
+  }
+  return false;
+};
+
 /** Whether two map rects overlap (touching edges do not count). */
 const overlaps = (a: Rect, b: Rect) =>
   a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
@@ -2108,36 +2148,58 @@ export async function openMapEditor() {
     for (let fi = 0; fi < (map.fences ?? []).length; fi++) {
       const f = map.fences[fi];
       const selected = selectedPiece?.kind === 'fence' && selectedPiece.index === fi;
+      const width = f.width ?? FENCE_OFFSET * 2;
+      const halfLen = (f.bottom - f.top) / 2;
+      const cy = (f.top + f.bottom) / 2;
+      const rot = (f.rotation ?? 0) * Math.PI / 180;
+      const cos = Math.cos(rot);
+      const sin = Math.sin(rot);
+      ctx.save();
+      ctx.translate(px(f.h), py(cy));
+      ctx.rotate(rot);
       for (const side of [-1, 1]) {
-        const cx = px(f.h + side * FENCE_OFFSET);
+        const off = side * width / 2;
         const halfW = (FENCE_WIDTH * scale) / 2;
         ctx.fillStyle = selected ? 'rgba(255, 215, 106, 0.22)' : 'rgba(139, 149, 163, 0.18)';
-        ctx.fillRect(cx - halfW, py(f.top), FENCE_WIDTH * scale, (f.bottom - f.top) * scale);
+        ctx.fillRect(off * scale - halfW, -halfLen * scale, FENCE_WIDTH * scale, (f.bottom - f.top) * scale);
         ctx.strokeStyle = selected ? 'rgba(255, 215, 106, 0.7)' : 'rgba(139, 149, 163, 0.55)';
         ctx.lineWidth = 1;
-        ctx.strokeRect(cx - halfW + 0.5, py(f.top) + 0.5, FENCE_WIDTH * scale - 1, (f.bottom - f.top) * scale - 1);
+        ctx.strokeRect(off * scale - halfW + 0.5, -halfLen * scale + 0.5, FENCE_WIDTH * scale - 1, (f.bottom - f.top) * scale - 1);
       }
       ctx.strokeStyle = selected ? '#ffd76a' : '#8b95a3';
       ctx.lineWidth = 3;
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
-      ctx.moveTo(px(f.h), py(f.top));
-      ctx.lineTo(px(f.h), py(f.bottom));
+      ctx.moveTo(0, -halfLen * scale);
+      ctx.lineTo(0, halfLen * scale);
       ctx.stroke();
       ctx.setLineDash([]);
+      ctx.restore();
     }
 
     // Walls.
     for (let wi = 0; wi < map.walls.length; wi++) {
       const wl = map.walls[wi];
       const selected = selectedPiece?.kind === 'wall' && selectedPiece.index === wi;
-      fillRect(wl, wl.height <= KERB_HEIGHT ? '#8e97a6' : '#4aa09a', selected ? '#ffd76a' : '#101418');
+      const rot = (wl.rotation ?? 0) * Math.PI / 180;
+      const color = wl.height <= KERB_HEIGHT ? '#8e97a6' : '#4aa09a';
+      ctx.save();
+      ctx.translate(px((wl.left + wl.right) / 2), py((wl.top + wl.bottom) / 2));
+      ctx.rotate(rot);
+      const rw = (wl.right - wl.left) * scale;
+      const rh = (wl.bottom - wl.top) * scale;
+      ctx.fillStyle = color;
+      ctx.fillRect(-rw / 2, -rh / 2, rw, rh);
       if (selected) {
-        const [x, y, rw, rh] = rect(wl);
         ctx.strokeStyle = '#ffd76a';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(x - 1, y - 1, rw + 2, rh + 2);
+        ctx.lineWidth = 1;
+        ctx.strokeRect(-rw / 2 - 0.5, -rh / 2 - 0.5, rw + 1, rh + 1);
+      } else {
+        ctx.strokeStyle = '#101418';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(-rw / 2 + 0.5, -rh / 2 + 0.5, rw - 1, rh - 1);
       }
+      ctx.restore();
     }
 
     // Props: the arena's models this map places or hides, with their facing.
@@ -2233,7 +2295,7 @@ export async function openMapEditor() {
       const bottom = clamp(snap(Math.max(from.v, to.v)), ext.top, ext.bottom);
       if (bottom - top < 20) return false;
       pushHistory();
-      map.fences.push({ h: hh, top, bottom });
+      map.fences.push({ h: hh, top, bottom, width: FENCE_OFFSET * 2, rotation: 0 });
       say(`fence at h ${hh}`);
       return true;
     }
@@ -2290,7 +2352,7 @@ export async function openMapEditor() {
     }
     pushHistory();
     if (tool === 'kerb' || tool === 'wall') {
-      map.walls.push({ ...r, height: tool === 'kerb' ? KERB_HEIGHT : WALL_HEIGHT });
+      map.walls.push({ ...r, height: tool === 'kerb' ? KERB_HEIGHT : WALL_HEIGHT, rotation: 0 });
       say(`${tool} ${r.left},${r.top} → ${r.right},${r.bottom}`);
     } else if (tool === 'spikes') {
       map.traps.push(r);
@@ -2551,9 +2613,9 @@ export async function openMapEditor() {
     // Props first (their markers sit on top).
     const propIdx = propAt(p);
     if (propIdx >= 0) return { kind: 'prop', index: propIdx };
-    // Walls / kerbs (rects).
+    // Walls / kerbs (possibly rotated rects).
     for (let i = (map.walls ?? []).length - 1; i >= 0; i--) {
-      if (inside(map.walls[i], p)) return { kind: 'wall', index: i };
+      if (insideRotated(map.walls[i], p)) return { kind: 'wall', index: i };
     }
     // Spike traps.
     for (let i = (map.traps ?? []).length - 1; i >= 0; i--) {
@@ -2568,10 +2630,9 @@ export async function openMapEditor() {
     for (let i = (map.decals ?? []).length - 1; i >= 0; i--) {
       if (inside(map.decals[i], p)) return { kind: 'decal', index: i };
     }
-    // Fences (vertical line).
+    // Fences (possibly rotated lines).
     for (let i = (map.fences ?? []).length - 1; i >= 0; i--) {
-      const f = map.fences[i];
-      if (Math.abs(p.h - f.h) <= FENCE_OFFSET + FENCE_WIDTH / 2 + 4 && p.v >= f.top && p.v <= f.bottom) return { kind: 'fence', index: i };
+      if (fenceHit(map.fences[i], p)) return { kind: 'fence', index: i };
     }
     // Floor pit.
     if (map.pit && inside(expand(map.pit, 6), p)) return { kind: 'pit', index: 0 };
@@ -2623,8 +2684,18 @@ export async function openMapEditor() {
     }
   }
 
-  /** Turn the selected prop about its vertical axis (Q/E, in either view). */
+  /** Turn the selected piece or prop about its vertical axis (Q/E, in either view). */
   function rotateSelected(delta: number) {
+    const sp = selectedPiece;
+    if (sp && (sp.kind === 'wall' || sp.kind === 'fence')) {
+      const obj = currentPieceObj();
+      if (!obj) return;
+      pushHistory();
+      obj.rotation = ((Math.round((obj.rotation ?? 0) + delta) % 360) + 360) % 360;
+      refresh();
+      say(`rotation ${obj.rotation}\u00b0`);
+      return;
+    }
     const prop = map.props?.[selectedProp];
     if (!prop) return;
     pushHistory();
@@ -2649,7 +2720,7 @@ export async function openMapEditor() {
     } else if (ev.code === 'Space') {
       ev.preventDefault();
       spaceDown = true;
-    } else if ((ev.key === 'q' || ev.key === 'e' || ev.key === 'Q' || ev.key === 'E') && selectedProp >= 0) {
+    } else if ((ev.key === 'q' || ev.key === 'e' || ev.key === 'Q' || ev.key === 'E') && (selectedProp >= 0 || (selectedPiece && (selectedPiece.kind === 'wall' || selectedPiece.kind === 'fence')))) {
       ev.preventDefault();
       rotateSelected(ev.key.toLowerCase() === 'q' ? -15 : 15);
     } else if (view === '2d') {
@@ -3338,6 +3409,8 @@ export async function openMapEditor() {
           numberField('H (map px)', obj.h, 1, (n) => (obj.h = Math.round(n))),
           numberField('Top (map px)', obj.top, 1, (n) => (obj.top = Math.round(n))),
           numberField('Bottom (map px)', obj.bottom, 1, (n) => (obj.bottom = Math.round(n))),
+          numberField('Width (map px)', obj.width ?? FENCE_OFFSET * 2, 1, (n) => (obj.width = Math.max(1, Math.round(n)))),
+          numberField('Rotation (deg)', obj.rotation ?? 0, 1, (n) => (obj.rotation = n)),
         ),
         el('div', { className: 'bar' }, remove),
       );
@@ -3379,7 +3452,8 @@ export async function openMapEditor() {
         }),
       ),
       ...(sp.kind === 'wall'
-        ? [numberField('Wall height', r.height ?? WALL_HEIGHT, 1, (n) => (r.height = n))]
+        ? [numberField('Wall height', r.height ?? WALL_HEIGHT, 1, (n) => (r.height = n)),
+           numberField('Rotation (deg)', r.rotation ?? 0, 1, (n) => (r.rotation = n))]
         : []),
       ...(sp.kind === 'pit' ? pitStyleControls(obj as Pit) : []),
       ...(sp.kind === 'trap' ? spikeStyleControls(obj as SpikeTrap) : []),

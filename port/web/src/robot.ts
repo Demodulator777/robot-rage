@@ -4,6 +4,8 @@
 
 import * as THREE from 'three';
 import { intersects, MapSprite } from './collision';
+import { currentMap } from './custommap';
+import { FENCE_OFFSET, FENCE_WIDTH } from './mapdata';
 import { LightRig, makeDirectorMaterial } from './director/s3d/material';
 import { parts } from './parts';
 import type { W3dMember } from './director/s3d/w3d';
@@ -393,6 +395,57 @@ export class RobotBehavior {
     if (intersects(sp, w16) && this.dx > 0) krock = this.bounce('x', -1, 1, -0.6, +(this.dy < 0));
     if (intersects(sp, w17) && this.dy < 0) krock = this.bounce('y', 1, 1, -0.6, +(this.dx < 0));
     if (intersects(sp, w18) && this.dy > 0) krock = this.bounce('y', -1, 1, -0.6, +(this.dx > 0));
+
+    // Rotated fences are not represented by the vertical fence bitmaps, so test them
+    // directly here. Non-rotated fences keep using the bitmaps above.
+    const cmap = currentMap();
+    if (cmap?.fences?.length) {
+      const r = 16.5;
+      const dH = this.dx * 0.25;
+      const dV = this.dy * 0.25;
+      for (const f of cmap.fences) {
+        if (!f.rotation) continue;
+        const rad = (f.rotation * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const cx = f.h;
+        const cy = (f.top + f.bottom) / 2;
+        const halfLen = (f.bottom - f.top) / 2;
+        const width = f.width ?? FENCE_OFFSET * 2;
+        for (const side of [-1, 1]) {
+          const off = side * width / 2;
+          const ax = cx + (off * cos - (-halfLen) * sin);
+          const ay = cy + (off * sin + (-halfLen) * cos);
+          const bx = cx + (off * cos - halfLen * sin);
+          const by = cy + (off * sin + halfLen * cos);
+          const nx = side * cos;
+          const ny = side * sin;
+          const pxv = sp.locH - ax;
+          const pyv = sp.locV - ay;
+          const dxs = bx - ax;
+          const dys = by - ay;
+          const segLenSq = dxs * dxs + dys * dys;
+          let t = segLenSq > 0 ? (pxv * dxs + pyv * dys) / segLenSq : 0;
+          t = Math.max(0, Math.min(1, t));
+          const closestX = ax + t * dxs;
+          const closestY = ay + t * dys;
+          const dist = Math.hypot(sp.locH - closestX, sp.locV - closestY);
+          if (dist > r + FENCE_WIDTH / 2) continue;
+          const signedDist = (sp.locH - cx) * nx + (sp.locV - cy) * ny - off;
+          const velDot = dH * nx + dV * ny;
+          if (signedDist * velDot >= 0) continue;
+          this.x = this.lastx;
+          this.y = this.lasty;
+          const dot = dH * nx + dV * ny;
+          const newDH = dH - 2 * dot * nx;
+          const newDV = dV - 2 * dot * ny;
+          this.dx = newDH * 4;
+          this.dy = newDV * 4;
+          this.speed *= -0.5;
+          krock = 2;
+        }
+      }
+    }
     if (krock === 1) this.events.sound('regular_krock', 255);
     if (krock === 2) this.events.sound('fence_krock', 255);
 

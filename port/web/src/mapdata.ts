@@ -33,6 +33,8 @@ export interface Rect {
 /** An obstacle. A kerb is low enough to see over; a wall stops the robot as well. */
 export interface Wall extends Rect {
   height: number;
+  /** Rotation about the vertical axis, in degrees. */
+  rotation?: number;
 }
 
 /** The floor pit's rect; its look is separately customisable (trapstyles.ts). */
@@ -60,6 +62,10 @@ export interface Fence {
   h: number;
   top: number;
   bottom: number;
+  /** Distance between the two collision lines, in map pixels. */
+  width?: number;
+  /** Rotation about the vertical axis, in degrees. */
+  rotation?: number;
 }
 
 /** Paint on the floor: drawn, never collided with. */

@@ -180,23 +180,43 @@ export class LaserBehavior {
           if (map?.fences?.length) {
             const ray = new THREE.Ray(rayOrigin, rayDir);
             for (const f of map.fences) {
-              const z0 = stageZ(f.top);
-              const z1 = stageZ(f.bottom);
+              const width = f.width ?? FENCE_OFFSET * 2;
+              const halfLenMap = (f.bottom - f.top) / 2;
+              const cyMap = (f.top + f.bottom) / 2;
+              const rot = (f.rotation ?? 0) * Math.PI / 180;
+              const cos = Math.cos(rot);
+              const sin = Math.sin(rot);
               for (const side of [-1, 1]) {
-                const cx = stageX(f.h + side * FENCE_OFFSET);
+                const off = side * width / 2;
+                // line centre in map coords
+                const cxMap = f.h + off * cos;
+                const cyMap2 = cyMap + off * sin;
+                // world coords
+                const wx = stageX(cxMap);
+                const wz = stageZ(cyMap2);
                 const halfW = (FENCE_WIDTH * 20) / 2;
+                const halfLen = halfLenMap * 20;
+                // OBB in world space, rotated about Y
                 const box = new THREE.Box3(
-                  new THREE.Vector3(cx - halfW, GROUND, Math.min(z0, z1)),
-                  new THREE.Vector3(cx + halfW, GROUND + 200, Math.max(z0, z1)),
+                  new THREE.Vector3(-halfW, 0, -halfLen),
+                  new THREE.Vector3(halfW, 200, halfLen),
                 );
-                const pt = new THREE.Vector3();
-                if (!ray.intersectBox(box, pt)) continue;
+                const matrix = new THREE.Matrix4();
+                matrix.makeRotationY(rot);
+                matrix.setPosition(wx, GROUND, wz);
+                const inv = matrix.clone().invert();
+                const localOrigin = rayOrigin.clone().applyMatrix4(inv);
+                const localDir = rayDir.clone().transformDirection(inv);
+                const localRay = new THREE.Ray(localOrigin, localDir);
+                const localPt = new THREE.Vector3();
+                if (!localRay.intersectBox(box, localPt)) continue;
+                const pt = localPt.clone().applyMatrix4(matrix);
                 if (rayDir.dot(pt.clone().sub(rayOrigin)) <= 0) continue;
                 const d = pt.distanceTo(rayOrigin);
                 if (d < bestDist) {
                   bestDist = d;
                   bestHitpos = new LVector(pt.x, pt.y, pt.z);
-                  bestNormal = new LVector(rayDir.x, 0, rayDir.z); // rough normal
+                  bestNormal = new LVector(rayDir.x, 0, rayDir.z);
                   bestIsRobot = false;
                   hitFound = true;
                 }

@@ -289,7 +289,9 @@ export function buildMapScene(map: GameMap): MapScene {
     const box = new THREE.Mesh(geometry, material);
     box.name = `map-${isKerb ? 'kerb' : 'wall'}-${index + 1}`;
     box.userData.skinMode = skin?.mode ?? null;
+    const rot = THREE.MathUtils.degToRad(s.rotation ?? 0);
     box.position.set(stageX((s.left + s.right) / 2), GROUND + s.height / 2, stageZ((s.top + s.bottom) / 2));
+    box.rotation.y = rot;
     group.add(box);
     // A thin outline makes the walls read as walls.
     const edges = new THREE.LineSegments(
@@ -297,6 +299,7 @@ export function buildMapScene(map: GameMap): MapScene {
       new THREE.LineBasicMaterial({ color: 0x161a20 }),
     );
     edges.position.copy(box.position);
+    edges.rotation.y = rot;
     group.add(edges);
   });
 
