@@ -593,26 +593,32 @@ function warningBand(
 function buildPit(group: THREE.Group, opening: Opening, style: ResolvedPitStyle) {
   const shaftW = opening.right - opening.left;
   const shaftD = opening.bottom - opening.top;
-  const shaftTop = GROUND - 200;
+  // The floor slab is 200 units thick and its hole cuts a plain grey face around the top
+  // of the shaft (buildMapScene). Run the styled shaft walls all the way up to the floor
+  // surface, just inside the opening, so each side's colour/texture covers that rim too.
+  const slabDepth = 200;
+  const shaftTop = GROUND - slabDepth;
   const shaftBottom = shaftTop - SHAFT_DEPTH;
-  const shaftMidY = (shaftTop + shaftBottom) / 2;
+  const wallInset = 1;
+  const wallHeight = GROUND - shaftBottom;
+  const wallMidY = (GROUND + shaftBottom) / 2;
   const shaftX = (opening.left + opening.right) / 2;
   const shaftZ2 = (opening.top + opening.bottom) / 2;
 
   // Each of the four inside faces takes its own surface style.
   const walls: [keyof ResolvedPitStyle['walls'], number, number, number, number, number, number][] = [
     // side, width, x, z, rotY, inward x, inward z
-    ['top', shaftW, shaftX, opening.top, 0, 0, 1],
-    ['bottom', shaftW, shaftX, opening.bottom, 0, 0, -1],
-    ['left', shaftD, opening.left, shaftZ2, Math.PI / 2, 1, 0],
-    ['right', shaftD, opening.right, shaftZ2, Math.PI / 2, -1, 0],
+    ['top', shaftW, shaftX, opening.top + wallInset, 0, 0, 1],
+    ['bottom', shaftW, shaftX, opening.bottom - wallInset, 0, 0, -1],
+    ['left', shaftD, opening.left + wallInset, shaftZ2, Math.PI / 2, 1, 0],
+    ['right', shaftD, opening.right - wallInset, shaftZ2, Math.PI / 2, -1, 0],
   ];
   for (const [side, w, x, z, rot, inX, inZ] of walls) {
     const wallStyle = style.walls[side];
-    const geometry = new THREE.PlaneGeometry(w, SHAFT_DEPTH);
-    if (wallStyle.texture) tilePlaneUvs(geometry, w, SHAFT_DEPTH, wallStyle.tile);
+    const geometry = new THREE.PlaneGeometry(w, wallHeight);
+    if (wallStyle.texture) tilePlaneUvs(geometry, w, wallHeight, wallStyle.tile);
     const wall = new THREE.Mesh(geometry, surfaceMaterial(wallStyle, { side: THREE.DoubleSide }));
-    wall.position.set(x, shaftMidY, z);
+    wall.position.set(x, wallMidY, z);
     wall.rotation.y = rot;
     group.add(wall);
     // Faint courses down the shaft: depth cues below the opening, tinted by the trim.
@@ -629,13 +635,13 @@ function buildPit(group: THREE.Group, opening: Opening, style: ResolvedPitStyle)
   // Corner posts down the shaft, in the trim colour.
   const post = 14;
   for (const [px, pz] of [
-    [opening.left + post / 2 + 1, opening.top + post / 2 + 1],
-    [opening.right - post / 2 - 1, opening.top + post / 2 + 1],
-    [opening.left + post / 2 + 1, opening.bottom - post / 2 - 1],
-    [opening.right - post / 2 - 1, opening.bottom - post / 2 - 1],
+    [opening.left + wallInset + post / 2, opening.top + wallInset + post / 2],
+    [opening.right - wallInset - post / 2, opening.top + wallInset + post / 2],
+    [opening.left + wallInset + post / 2, opening.bottom - wallInset - post / 2],
+    [opening.right - wallInset - post / 2, opening.bottom - wallInset - post / 2],
   ] as [number, number][]) {
-    const corner = new THREE.Mesh(new THREE.BoxGeometry(post, SHAFT_DEPTH, post), flatMaterial(style.trim));
-    corner.position.set(px, shaftMidY, pz);
+    const corner = new THREE.Mesh(new THREE.BoxGeometry(post, wallHeight, post), flatMaterial(style.trim));
+    corner.position.set(px, wallMidY, pz);
     group.add(corner);
   }
 
