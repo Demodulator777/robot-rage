@@ -97,7 +97,7 @@ type Tool =
   | 'erase';
 
 const TOOLS: [Tool, string, string][] = [
-  ['select', 'Select', 'Click a piece to select it, then drag to move it; Ctrl+Z undoes.'],
+  ['select', 'Select', 'Click a piece to select it, then drag to move it; select a pit, spike trap or fire pit to edit its style; Ctrl+Z undoes.'],
   ['kerb', 'Kerb', 'Low wall: stops a robot, low enough to see over. Drag a rectangle.'],
   ['wall', 'Wall', 'Full wall. Drag a rectangle.'],
   ['spikes', 'Spike trap', 'Raises spikes under a robot that stays on it a second. Drag a rectangle.'],
@@ -1173,6 +1173,7 @@ export async function openMapEditor() {
       nameInput,
       ownerNameField,
       viewBar,
+      pieceSection,
       piecesHeading,
       toolsRow,
       paintHeading,
@@ -1209,7 +1210,6 @@ export async function openMapEditor() {
       ),
       propsSection,
       propBuilderSection,
-      pieceSection,
       imageSection,
       backdropSection,
       belowSection,
@@ -1270,7 +1270,17 @@ export async function openMapEditor() {
     ),
   );
   document.body.append(root);
+  const aside = root.querySelector<HTMLElement>('aside')!;
   document.title = 'Robot Rage: map builder';
+
+  /** Scroll the sidebar to the selected piece's controls (presets and styles). */
+  function revealPiece() {
+    if (pieceSection.style.display === 'none') return;
+    const top = pieceSection.getBoundingClientRect().top - aside.getBoundingClientRect().top + aside.scrollTop;
+    if (top < aside.scrollTop || top > aside.scrollTop + aside.clientHeight - 80) {
+      aside.scrollTop = Math.max(0, top - 12);
+    }
+  }
 
   function say(text: string) {
     status.textContent = text;
@@ -2271,9 +2281,11 @@ export async function openMapEditor() {
       say(`${tool} ${r.left},${r.top} → ${r.right},${r.bottom}`);
     } else if (tool === 'spikes') {
       map.traps.push(r);
+      selectedPiece = { kind: 'trap', index: map.traps.length - 1 };
       say(`spike trap ${r.left},${r.top} → ${r.right},${r.bottom}`);
     } else if (tool === 'pit') {
       map.pit = r;
+      selectedPiece = { kind: 'pit', index: 0 };
       say(`floor pit ${r.left},${r.top} → ${r.right},${r.bottom}`);
     } else if (tool === 'paint') {
       map.decals.push({ ...r, color: paintColor });
@@ -2395,6 +2407,7 @@ export async function openMapEditor() {
           dragMoved = false;
         }
         refresh();
+        revealPiece();
       } else {
         selectedPiece = null;
         selectedProp = -1;
@@ -2407,7 +2420,9 @@ export async function openMapEditor() {
       if (p.h < ext.left || p.h > ext.right || p.v < ext.top || p.v > ext.bottom) return;
       pushHistory();
       map.firePit = { h: snap(p.h), v: snap(p.v), radius: 35 };
+      selectedPiece = { kind: 'firepit', index: 0 };
       refresh();
+      revealPiece();
       say(`fire pit at ${snap(p.h)}, ${snap(p.v)}`);
       return;
     }
@@ -2473,8 +2488,10 @@ export async function openMapEditor() {
     const p = pointAt(ev);
     const from = dragFrom;
     dragFrom = dragTo = null;
-    if (place(from, p)) refresh();
-    else draw();
+    if (place(from, p)) {
+      refresh();
+      revealPiece();
+    } else draw();
   });
 
   canvas.addEventListener('pointercancel', () => {
