@@ -11,6 +11,7 @@ import { playsound } from '../robotwars/s030-soundscript';
 import { world } from './weapon-util';
 import { currentMap } from '../../custommap';
 import { GROUND, stageX, stageZ } from '../../mapscene';
+import { FENCE_OFFSET, FENCE_WIDTH } from '../../mapdata';
 
 // global world, gRobot1, gRobot2, gPartDescription, gPlayerNumber
 
@@ -179,23 +180,26 @@ export class LaserBehavior {
           if (map?.fences?.length) {
             const ray = new THREE.Ray(rayOrigin, rayDir);
             for (const f of map.fences) {
-              const cx = stageX(f.h);
               const z0 = stageZ(f.top);
               const z1 = stageZ(f.bottom);
-              const box = new THREE.Box3(
-                new THREE.Vector3(cx - 10, GROUND, Math.min(z0, z1)),
-                new THREE.Vector3(cx + 10, GROUND + 200, Math.max(z0, z1)),
-              );
-              const pt = new THREE.Vector3();
-              if (!ray.intersectBox(box, pt)) continue;
-              if (rayDir.dot(pt.clone().sub(rayOrigin)) <= 0) continue;
-              const d = pt.distanceTo(rayOrigin);
-              if (d < bestDist) {
-                bestDist = d;
-                bestHitpos = new LVector(pt.x, pt.y, pt.z);
-                bestNormal = new LVector(rayDir.x, 0, rayDir.z); // rough normal
-                bestIsRobot = false;
-                hitFound = true;
+              for (const side of [-1, 1]) {
+                const cx = stageX(f.h + side * FENCE_OFFSET);
+                const halfW = (FENCE_WIDTH * 20) / 2;
+                const box = new THREE.Box3(
+                  new THREE.Vector3(cx - halfW, GROUND, Math.min(z0, z1)),
+                  new THREE.Vector3(cx + halfW, GROUND + 200, Math.max(z0, z1)),
+                );
+                const pt = new THREE.Vector3();
+                if (!ray.intersectBox(box, pt)) continue;
+                if (rayDir.dot(pt.clone().sub(rayOrigin)) <= 0) continue;
+                const d = pt.distanceTo(rayOrigin);
+                if (d < bestDist) {
+                  bestDist = d;
+                  bestHitpos = new LVector(pt.x, pt.y, pt.z);
+                  bestNormal = new LVector(rayDir.x, 0, rayDir.z); // rough normal
+                  bestIsRobot = false;
+                  hitFound = true;
+                }
               }
             }
           }

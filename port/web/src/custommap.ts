@@ -22,15 +22,12 @@ import { sym, vector } from './lingo';
 import { DImage } from './director/image';
 import { newMember, type BitmapMember } from './director/members';
 import type { Model, Shockwave3dMember } from './director/s3d';
-import { MAP, defaultMap, findMap, mapExtents, type GameMap, type Rect } from './mapdata';
+import { MAP, defaultMap, findMap, mapExtents, FENCE_OFFSET, FENCE_WIDTH, type GameMap, type Rect } from './mapdata';
 import { setFallBounds } from './robot';
 import { GROUND, buildMapScene, stageX, stageZ, type Trap } from './mapscene';
 import { ARENA_MODELS } from './arenaworld';
 import { FireBehavior } from './movies/arena104/s010-fire-behavior';
 
-/** How far each of the fence's two collision lines sits from the fence, and its width. */
-const FENCE_OFFSET = 8;
-const FENCE_WIDTH = 8;
 const TRAP_DELAY = 1000;
 const TRAP_UP = 1600;
 const TRAP_RISE = 300;

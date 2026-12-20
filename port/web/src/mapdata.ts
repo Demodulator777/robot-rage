@@ -215,6 +215,10 @@ export interface GameMap {
 
 /** A low kerb: knee height, reads as an edge and still stops the robot. */
 export const KERB_HEIGHT = 150;
+/** How far each of the fence's two collision lines sits from the fence centre (map pixels). */
+export const FENCE_OFFSET = 8;
+/** How wide each fence collision line is (map pixels). The original arena's fence lines are 1 pixel wide. */
+export const FENCE_WIDTH = 1;
 /** A full wall. */
 export const WALL_HEIGHT = 600;
 

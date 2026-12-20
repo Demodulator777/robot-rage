@@ -41,6 +41,8 @@ import {
   type Pit,
   type SpikeTrap,
   type FirePit,
+  FENCE_OFFSET,
+  FENCE_WIDTH,
 } from './mapdata';
 import {
   FIRE_PIT_PRESETS,
@@ -2101,10 +2103,21 @@ export async function openMapEditor() {
       }
     }
 
-    // Fences: a thin marker line only (the fence's visible piece is a texture prop placed on
-    // top). The 3D map draws no fence geometry, so this is where we see where to place it.
-    for (const f of map.fences) {
-      ctx.strokeStyle = '#8b95a3';
+    // Fences: the collision hitbox (two lines, one either side of the marker) is drawn so
+    // its width can be seen and narrowed; the marker line itself stays dashed.
+    for (let fi = 0; fi < (map.fences ?? []).length; fi++) {
+      const f = map.fences[fi];
+      const selected = selectedPiece?.kind === 'fence' && selectedPiece.index === fi;
+      for (const side of [-1, 1]) {
+        const cx = px(f.h + side * FENCE_OFFSET);
+        const halfW = (FENCE_WIDTH * scale) / 2;
+        ctx.fillStyle = selected ? 'rgba(255, 215, 106, 0.22)' : 'rgba(139, 149, 163, 0.18)';
+        ctx.fillRect(cx - halfW, py(f.top), FENCE_WIDTH * scale, (f.bottom - f.top) * scale);
+        ctx.strokeStyle = selected ? 'rgba(255, 215, 106, 0.7)' : 'rgba(139, 149, 163, 0.55)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(cx - halfW + 0.5, py(f.top) + 0.5, FENCE_WIDTH * scale - 1, (f.bottom - f.top) * scale - 1);
+      }
+      ctx.strokeStyle = selected ? '#ffd76a' : '#8b95a3';
       ctx.lineWidth = 3;
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
@@ -2332,7 +2345,7 @@ export async function openMapEditor() {
     }
     for (let i = map.fences.length - 1; i >= 0; i--) {
       const f = map.fences[i];
-      if (Math.abs(p.h - f.h) <= 8 && p.v >= f.top && p.v <= f.bottom) {
+      if (Math.abs(p.h - f.h) <= FENCE_OFFSET + FENCE_WIDTH / 2 + 4 && p.v >= f.top && p.v <= f.bottom) {
         pushHistory();
         map.fences.splice(i, 1);
         return true;
@@ -2558,7 +2571,7 @@ export async function openMapEditor() {
     // Fences (vertical line).
     for (let i = (map.fences ?? []).length - 1; i >= 0; i--) {
       const f = map.fences[i];
-      if (Math.abs(p.h - f.h) <= 8 && p.v >= f.top && p.v <= f.bottom) return { kind: 'fence', index: i };
+      if (Math.abs(p.h - f.h) <= FENCE_OFFSET + FENCE_WIDTH / 2 + 4 && p.v >= f.top && p.v <= f.bottom) return { kind: 'fence', index: i };
     }
     // Floor pit.
     if (map.pit && inside(expand(map.pit, 6), p)) return { kind: 'pit', index: 0 };
