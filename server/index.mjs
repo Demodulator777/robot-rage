@@ -116,6 +116,7 @@ const MODEL_TYPES = { ".glb": "model/gltf-binary", ".gltf": "model/gltf+json", "
 const ASSET_TEX_FILE = join(DATA_DIR, "asset-textures.json");
 const ASSET_TEX_DIR = join(DATA_DIR, "asset-textures");
 const IMAGE_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp" };
+const MAP_IMAGE_DIR = join(DATA_DIR, "map-images");
 
 /** Read the prop store. */
 function readPropsStore() {
@@ -477,7 +478,7 @@ const server = createServer(async (req, res) => {
 
       if (req.method !== "POST") return send(res, 405, "method not allowed");
       let body = "";
-      try { body = await readBody(req, 10 * 1024 * 1024); } catch (err) {
+      try { body = await readBody(req, 50 * 1024 * 1024); } catch (err) {
         if (err instanceof TooLarge) { res.setHeader("Connection", "close"); return send(res, 413, "too large"); }
         throw err;
       }
@@ -518,6 +519,25 @@ const server = createServer(async (req, res) => {
           inGame: false,
           createdAt: now,
         };
+        // Store embedded image data URLs as files so saved maps stay small.
+        if (map && Array.isArray(map.images)) {
+          mkdirSync(MAP_IMAGE_DIR, { recursive: true });
+          for (const layer of map.images) {
+            if (!layer || typeof layer.src !== "string") continue;
+            const m = layer.src.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+            if (!m) continue;
+            const mime = m[1];
+            const buf = Buffer.from(m[2], "base64");
+            if (buf.length < 4) continue;
+            let ext = ".png";
+            if (mime.includes("jpeg")) ext = ".jpg";
+            else if (mime.includes("webp")) ext = ".webp";
+            else if (mime.includes("gif")) ext = ".gif";
+            const name = `${createHash("sha1").update(buf).digest("hex").slice(0, 20)}${ext}`;
+            writeFileSync(join(MAP_IMAGE_DIR, name), buf);
+            layer.src = `/map-image/${name}`;
+          }
+        }
         rec.map = map;
         rec.updatedAt = now;
         if (!existing) {
@@ -683,6 +703,23 @@ const server = createServer(async (req, res) => {
         return res.end(data);
       }
       return send(res, 405, "method not allowed");
+    }
+
+    // Map image files uploaded from saved maps: serve them by URL.
+    if (pathname.startsWith("/map-image/")) {
+      const file = basename(decodeURIComponent(pathname.slice("/map-image/".length)));
+      const ext = extname(file).toLowerCase();
+      if (!IMAGE_TYPES[ext]) return send(res, 404, "not found");
+      if (req.method !== "GET") return send(res, 405, "method not allowed");
+      let data;
+      try { data = readFileSync(join(MAP_IMAGE_DIR, file)); } catch { return send(res, 404, "not found"); }
+      res.writeHead(200, {
+        "Content-Type": IMAGE_TYPES[ext],
+        "Content-Length": data.length,
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "Access-Control-Allow-Origin": "*",
+      });
+      return res.end(data);
     }
 
     // Imported 3D models: POST a file to /prop-model/upload.glb (or .obj, .gltf), then GET its URL.
