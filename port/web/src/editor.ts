@@ -38,7 +38,33 @@ import {
   MAP_BELOW,
   type BelowTextures,
   BELOW_TEXTURE_KEYS,
+  type Pit,
+  type SpikeTrap,
+  type FirePit,
 } from './mapdata';
+import {
+  FIRE_PIT_PRESETS,
+  FIRE_PIT_RIMS,
+  FIRE_PIT_SHAPES,
+  FIRE_PIT_SURFACES,
+  PIT_PRESETS,
+  SPIKE_PRESETS,
+  SPIKE_SHAPES,
+  WARNING_PATTERNS,
+  firePitPreset,
+  firePitShapePoints,
+  pitPreset,
+  resolveFirePitStyle,
+  resolvePitStyle,
+  resolveSpikeTrapStyle,
+  spikeTrapPreset,
+  type PitWallStyles,
+  type ResolvedSurfaceStyle,
+  type ResolvedWarningStyle,
+  type TrapSurfaceStyle,
+  type TrapWarningPattern,
+  type TrapWarningStyle,
+} from './trapstyles';
 import { createMapPreview, type MapPreview } from './editor3d';
 import { ARENA_MODELS, ARENA_TEXTURES } from './arenaworld';
 import { BACKGROUNDS, BELOW_OPTIONS, PROP_CATALOG, PROP_CATEGORIES, isGeneratedProp, isCustomProp, propDefaults, registerCustomProp, persistCustomProps, customProps, buildPointGeometry, buildModelGroup, type CustomPropDef } from './props3d';
@@ -145,6 +171,18 @@ const CSS = `
 #mapeditor .check { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: #7c8794; font-size: 11px; }
 #mapeditor .check input { width: auto; margin: 0; accent-color: #6f8aa6; }
 #mapeditor .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+#mapeditor input[type=color] { width: 100%; height: 28px; box-sizing: border-box; padding: 1px 2px; background: #1b2129; border: 1px solid var(--line-strong, #3a4553); border-radius: 4px; cursor: pointer; }
+#mapeditor h3 { margin: 14px 0 2px; font-size: 11px; letter-spacing: 0.07em; text-transform: uppercase; color: #8fa0b1; }
+#mapeditor .surface-block { margin-top: 8px; padding: 8px 9px; background: rgba(255, 255, 255, 0.025); border: 1px solid #262c34; border-radius: 6px; }
+#mapeditor .surface-title { font-size: 12px; font-weight: 600; color: #d7dde4; }
+#mapeditor .surface-block .grid2 { margin-top: 6px; }
+#mapeditor .tex-details { margin-top: 6px; }
+#mapeditor .tex-details summary { cursor: pointer; font-size: 11px; color: #8fa0b1; list-style: none; user-select: none; }
+#mapeditor .tex-details summary::-webkit-details-marker { display: none; }
+#mapeditor .tex-details summary::before { content: '\\25B8  '; color: #6f8aa6; }
+#mapeditor .tex-details[open] summary::before { content: '\\25BE  '; }
+#mapeditor .tex-details .field { margin-top: 6px; }
+#mapeditor .style-note { margin: 6px 0 0; color: #7c8794; font-size: 11px; line-height: 1.4; }
 #mapeditor .image-row { display: flex; gap: 6px; margin-top: 8px; }
 #mapeditor .image-row input[type=text] { flex: 1; min-width: 0; }
 #mapeditor .image-row button { flex: none; }
@@ -1853,6 +1891,32 @@ export async function openMapEditor() {
         ctx.strokeRect(x + 0.5, y + 0.5, rw, rh);
       }
     };
+    const drawWarningFrame = (r: Rect, style: ResolvedWarningStyle, extra: number) => {
+      if (style.pattern === 'none' || style.opacity <= 0) return;
+      const inner = expand(r, extra);
+      const bw = Math.max(0.8, style.width / 20);
+      ctx.save();
+      ctx.globalAlpha = style.opacity;
+      fillRect({ left: inner.left - bw, top: inner.top - bw, right: inner.right + bw, bottom: inner.top }, style.colorA);
+      fillRect({ left: inner.left - bw, top: inner.bottom, right: inner.right + bw, bottom: inner.bottom + bw }, style.colorA);
+      fillRect({ left: inner.left - bw, top: inner.top, right: inner.left, bottom: inner.bottom }, style.colorA);
+      fillRect({ left: inner.right, top: inner.top, right: inner.right + bw, bottom: inner.bottom }, style.colorA);
+      if (style.pattern !== 'solid') {
+        const step = Math.max(2, style.spacing / 20);
+        const half = step / 2;
+        for (let x = inner.left - bw; x < inner.right + bw; x += step) {
+          const x2 = Math.min(x + half, inner.right + bw);
+          fillRect({ left: x, top: inner.top - bw, right: x2, bottom: inner.top }, style.colorB);
+          fillRect({ left: x, top: inner.bottom, right: x2, bottom: inner.bottom + bw }, style.colorB);
+        }
+        for (let y = inner.top; y < inner.bottom; y += step) {
+          const y2 = Math.min(y + half, inner.bottom);
+          fillRect({ left: inner.left - bw, top: y, right: inner.left, bottom: y2 }, style.colorB);
+          fillRect({ left: inner.right, top: y, right: inner.right + bw, bottom: y2 }, style.colorB);
+        }
+      }
+      ctx.restore();
+    };
 
     // A map built on the local arena plays on the arena's own world and collisions, so
     // the arena's walls, hole, fire pit and fence are drawn here as a guide: they cannot
@@ -1906,43 +1970,124 @@ export async function openMapEditor() {
       ctx.restore();
     }
 
-    // The floor pit: the hole with its coping.
+    // The floor pit: opening, independently styled shaft walls/floor, coping and warning border.
     if (map.pit) {
       const p = map.pit;
-      fillRect({ left: p.left - 6, top: p.top - 6, right: p.right + 6, bottom: p.bottom + 6 }, '#7d8895');
-      fillRect(p, '#000');
+      const ps = resolvePitStyle(p.style);
+      const hole = expand(p, 6);
+      const cw = ps.coping.width > 0 && ps.coping.height > 0 ? ps.coping.width / 20 : 0;
+      drawWarningFrame(hole, ps.warning, cw + 10 / 20);
+      if (cw > 0) fillRect(expand(hole, cw), ps.coping.color);
+      fillRect(hole, ps.floor.color);
+      const wallPx = Math.min(8, (hole.right - hole.left) / 4, (hole.bottom - hole.top) / 4);
+      fillRect({ left: hole.left, top: hole.top, right: hole.right, bottom: hole.top + wallPx }, ps.walls.top.color);
+      fillRect({ left: hole.left, top: hole.bottom - wallPx, right: hole.right, bottom: hole.bottom }, ps.walls.bottom.color);
+      fillRect({ left: hole.left, top: hole.top, right: hole.left + wallPx, bottom: hole.bottom }, ps.walls.left.color);
+      fillRect({ left: hole.right - wallPx, top: hole.top, right: hole.right, bottom: hole.bottom }, ps.walls.right.color);
+      if (hole.right - hole.left > wallPx * 2 && hole.bottom - hole.top > wallPx * 2) {
+        fillRect(
+          { left: hole.left + wallPx, top: hole.top + wallPx, right: hole.right - wallPx, bottom: hole.bottom - wallPx },
+          ps.floor.color,
+        );
+      }
+      if (selectedPiece?.kind === 'pit') {
+        ctx.strokeStyle = '#ffd76a';
+        ctx.lineWidth = 2;
+        const s = expand(hole, cw + 0.5);
+        ctx.strokeRect(px(s.left), py(s.top), (s.right - s.left) * scale, (s.bottom - s.top) * scale);
+      }
     }
 
-    // The fire pit: the grate circle.
+    // The fire pit: its modular shape, surface and rim.
     if (map.firePit) {
-      const cx = px(map.firePit.h);
-      const cy = py(map.firePit.v);
+      const fp = map.firePit;
+      const fs = resolveFirePitStyle(fp.style);
+      const cx = px(fp.h);
+      const cy = py(fp.v);
+      const tracePoly = (pts: [number, number][], reverse = false) => {
+        const list = reverse ? [...pts].reverse() : pts;
+        list.forEach(([x, y], i) => {
+          const sx = cx + x * scale;
+          const sy = cy + y * scale;
+          if (i === 0) ctx.moveTo(sx, sy);
+          else ctx.lineTo(sx, sy);
+        });
+        ctx.closePath();
+      };
+      const hasRim = fs.rim.type !== 'none' && fs.rim.width > 0 && fs.rim.height > 0;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate((-fs.rotation * Math.PI) / 180);
+      ctx.translate(-cx, -cy);
+      if (hasRim) {
+        const outer = firePitShapePoints(fs.shape, fp.radius + fs.rim.width / 20);
+        const inner = firePitShapePoints(fs.shape, fp.radius);
+        ctx.beginPath();
+        tracePoly(outer);
+        tracePoly(inner, true);
+        ctx.fillStyle = fs.rim.color;
+        ctx.fill('evenodd');
+      }
       ctx.beginPath();
-      ctx.arc(cx, cy, map.firePit.radius * scale, 0, Math.PI * 2);
-      ctx.fillStyle = '#15181d';
+      tracePoly(firePitShapePoints(fs.shape, fp.radius));
+      ctx.fillStyle = fs.surface.color;
       ctx.fill();
-      ctx.strokeStyle = '#5a6270';
-      ctx.lineWidth = 2;
-      ctx.stroke();
+      if (hasRim) {
+        ctx.strokeStyle = fs.rim.color;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      if (fs.surface.type === 'neon' || fs.surface.type === 'lava' || fs.surface.type === 'grate') {
+        ctx.beginPath();
+        tracePoly(firePitShapePoints(fs.shape, fp.radius * 0.55));
+        ctx.strokeStyle = fs.surface.glow;
+        ctx.globalAlpha = 0.7;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      if (selectedPiece?.kind === 'firepit') {
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = '#ffd76a';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        tracePoly(firePitShapePoints(fs.shape, fp.radius + (hasRim ? fs.rim.width / 20 : 0) + 2));
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
     }
 
-    // Spike traps.
-    for (const t of map.traps) {
-      fillRect(t, '#2a2f38', '#b3703a');
-      ctx.strokeStyle = '#c8d0dc';
-      ctx.lineWidth = 1;
-      const step = 14;
-      for (let hh = t.left + step / 2; hh < t.right; hh += step) {
-        for (let vv = t.top + step / 2; vv < t.bottom; vv += step) {
-          const x = px(hh);
-          const y = py(vv);
+    // Spike traps: styled plate, rim, fixed-size spike grid and warning border.
+    for (let ti = 0; ti < map.traps.length; ti++) {
+      const t = map.traps[ti];
+      const ts = resolveSpikeTrapStyle(t.style);
+      const rimPx = ts.rim.width > 0 && ts.rim.height > 0 ? ts.rim.width / 20 : 0;
+      drawWarningFrame(t, ts.warning, rimPx + 10 / 20);
+      if (rimPx > 0) fillRect(expand(t, rimPx), ts.rim.color);
+      fillRect(t, ts.plate.color);
+      const sp = ts.spikes;
+      const spikeRPx = sp.radius / 20;
+      const pitchPx = (2 * sp.radius + sp.gap) / 20;
+      const countAlong = (span: number) => Math.max(1, Math.floor(Math.max(0, span - spikeRPx * 2) / pitchPx) + 1);
+      const nx = countAlong(t.right - t.left);
+      const ny = countAlong(t.bottom - t.top);
+      const mark = Math.max(1, Math.min(3, spikeRPx * 0.35));
+      ctx.fillStyle = sp.color;
+      for (let i = 0; i < nx; i++) {
+        for (let j = 0; j < ny; j++) {
+          const hh = (t.left + t.right) / 2 + (i - (nx - 1) / 2) * pitchPx;
+          const vv = (t.top + t.bottom) / 2 + (j - (ny - 1) / 2) * pitchPx;
           ctx.beginPath();
-          ctx.moveTo(x, y - 3);
-          ctx.lineTo(x + 3, y + 3);
-          ctx.lineTo(x - 3, y + 3);
-          ctx.closePath();
-          ctx.stroke();
+          ctx.arc(px(hh), py(vv), mark, 0, Math.PI * 2);
+          ctx.fill();
         }
+      }
+      if (selectedPiece?.kind === 'trap' && selectedPiece.index === ti) {
+        ctx.strokeStyle = '#ffd76a';
+        ctx.lineWidth = 2;
+        const s = expand(t, rimPx + 0.5);
+        ctx.strokeRect(px(s.left), py(s.top), (s.right - s.left) * scale, (s.bottom - s.top) * scale);
       }
     }
 
@@ -2636,6 +2781,507 @@ export async function openMapEditor() {
   }
 
   /** The arena's textures, with their thumbnails and the models that use them. */
+  // ------------------------------------------------------------- trap style controls
+
+  const toHexColor = (value: string): string => {
+    if (/^#[0-9a-f]{6}$/i.test(value)) return value;
+    if (/^#[0-9a-f]{3}$/i.test(value)) return `#${value.slice(1).split('').map((c) => c + c).join('')}`;
+    return '#808080';
+  };
+
+  const ensurePitStyle = (pit: Pit) => (pit.style ??= {});
+  const ensureSpikeStyle = (trap: SpikeTrap) => (trap.style ??= {});
+  const ensureFireStyle = (pit: FirePit) => (pit.style ??= {});
+
+  function choiceField<T extends string>(
+    label: string,
+    value: T,
+    options: readonly [T, string][],
+    set: (v: T) => void,
+  ): HTMLElement {
+    const select = el('select', {}, ...options.map(([id, text]) => el('option', { value: id, textContent: text })));
+    select.value = value;
+    select.addEventListener('change', () => {
+      pushHistory();
+      set(select.value as T);
+      refresh();
+    });
+    return el('label', { className: 'field' }, label, select);
+  }
+
+  function styleColorField(label: string, value: string, set: (v: string) => void): HTMLElement {
+    const input = el('input', { type: 'color', value: toHexColor(value) });
+    input.addEventListener('change', () => {
+      pushHistory();
+      set(input.value);
+      refresh();
+    });
+    return el('label', { className: 'field' }, label, input);
+  }
+
+  function styleCheckField(label: string, checked: boolean, set: (v: boolean) => void): HTMLElement {
+    const box = el('input', { type: 'checkbox', checked });
+    box.addEventListener('change', () => {
+      pushHistory();
+      set(box.checked);
+      refresh();
+    });
+    return el('label', { className: 'check' }, box, ` ${label}`);
+  }
+
+  function styleRangeField(
+    label: string,
+    value: number,
+    min: number,
+    max: number,
+    step: number,
+    set: (n: number) => void,
+  ): HTMLElement {
+    const input = el('input', {
+      type: 'range',
+      min: String(min),
+      max: String(max),
+      step: String(step),
+      value: String(value),
+    });
+    const readout = el('span', { textContent: `${label} (${Math.round(value * 100) / 100})` });
+    input.addEventListener('input', () => {
+      const n = Number(input.value);
+      set(n);
+      readout.textContent = `${label} (${Math.round(n * 100) / 100})`;
+      previewImage();
+      if (view === '2d') draw();
+    });
+    rememberInput(input);
+    return el('label', { className: 'field' }, readout, input);
+  }
+
+  /** One modular surface component: colour, opacity and an optional tiled texture image. */
+  function surfaceControls(
+    label: string,
+    style: ResolvedSurfaceStyle,
+    set: (patch: TrapSurfaceStyle) => void,
+  ): HTMLElement {
+    const block = el('div', { className: 'surface-block' });
+    block.append(el('div', { className: 'surface-title', textContent: label }));
+    const colorInput = el('input', { type: 'color', value: toHexColor(style.color) });
+    colorInput.addEventListener('change', () => {
+      pushHistory();
+      set({ color: colorInput.value });
+      refresh();
+    });
+    const opacityInput = el('input', {
+      type: 'number',
+      min: '0',
+      max: '1',
+      step: '0.05',
+      value: String(Math.round(style.opacity * 100) / 100),
+    });
+    opacityInput.addEventListener('input', () => {
+      const n = Number(opacityInput.value);
+      if (!Number.isFinite(n)) return;
+      set({ opacity: Math.max(0, Math.min(1, n)) });
+      previewImage();
+      if (view === '2d') draw();
+    });
+    rememberInput(opacityInput);
+    block.append(
+      el(
+        'div',
+        { className: 'grid2' },
+        el('label', { className: 'field' }, 'Colour', colorInput),
+        el('label', { className: 'field' }, 'Opacity', opacityInput),
+      ),
+    );
+
+    const details = el('details', { className: 'tex-details' });
+    if (style.texture) details.open = true;
+    details.append(el('summary', { textContent: style.texture ? 'Texture: image in use' : 'Texture' }));
+    const url = el('input', { type: 'text', placeholder: 'https://… image URL', spellcheck: false });
+    url.value = style.texture ?? '';
+    const applyTexture = (src: string) => {
+      pushHistory();
+      set({ texture: src });
+      refresh();
+      say(src ? `${label} texture applied` : `${label} texture removed`);
+    };
+    const use = el('button', { textContent: 'Use' });
+    use.addEventListener('click', () => {
+      const src = url.value.trim();
+      if (!src) return say('paste an image URL first');
+      applyTexture(src);
+    });
+    const file = el('input', { type: 'file', accept: 'image/*' });
+    file.style.display = 'none';
+    const pick = el('button', { textContent: 'Import…' });
+    pick.addEventListener('click', () => file.click());
+    const target = map;
+    file.addEventListener('change', () => {
+      const chosen = file.files?.[0];
+      file.value = '';
+      if (!chosen) return;
+      const reader = new FileReader();
+      reader.addEventListener('load', () => {
+        const src = String(reader.result ?? '');
+        if (!src) return say('could not read that image');
+        void prepareImage(src).then((prepared) => {
+          if (!prepared) return say('could not read that image');
+          if (map !== target) return;
+          pushHistory();
+          set({ texture: prepared });
+          refresh();
+          say(`${label} texture applied`);
+        });
+      });
+      reader.addEventListener('error', () => say('could not read that image'));
+      reader.readAsDataURL(chosen);
+    });
+    const clear = el('button', { textContent: 'Clear' });
+    clear.disabled = !style.texture;
+    clear.addEventListener('click', () => applyTexture(''));
+    details.append(
+      el('label', { className: 'field' }, 'Image', url),
+      el('div', { className: 'bar' }, use, pick, clear, file),
+      el('p', { className: 'style-note', textContent: 'The image repeats at the texture size and takes the place of the colour.' }),
+    );
+    if (style.texture) {
+      const tileInput = el('input', {
+        type: 'number',
+        min: '40',
+        step: '10',
+        value: String(Math.round(style.tile)),
+      });
+      tileInput.addEventListener('input', () => {
+        const n = Number(tileInput.value);
+        if (!Number.isFinite(n)) return;
+        set({ tile: Math.max(40, n) });
+        previewImage();
+        if (view === '2d') draw();
+      });
+      rememberInput(tileInput);
+      details.append(el('label', { className: 'field' }, 'Texture size (world units)', tileInput));
+    }
+    block.append(details);
+    return block;
+  }
+
+  /** The warning border around a pit or spike plate. */
+  function warningControls(
+    style: ResolvedWarningStyle,
+    set: (patch: TrapWarningStyle) => void,
+  ): HTMLElement[] {
+    const block = el('div', { className: 'surface-block' });
+    block.append(el('div', { className: 'surface-title', textContent: 'Warning border' }));
+    const pattern = el(
+      'select',
+      {},
+      ...WARNING_PATTERNS.map(([id, label]) => el('option', { value: id, textContent: label })),
+    );
+    pattern.value = style.pattern;
+    pattern.addEventListener('change', () => {
+      pushHistory();
+      set({ pattern: pattern.value as TrapWarningPattern });
+      refresh();
+    });
+    block.append(el('label', { className: 'field' }, 'Pattern', pattern));
+    const colorA = el('input', { type: 'color', value: toHexColor(style.colorA) });
+    colorA.addEventListener('change', () => {
+      pushHistory();
+      set({ colorA: colorA.value });
+      refresh();
+    });
+    const colorB = el('input', { type: 'color', value: toHexColor(style.colorB) });
+    colorB.addEventListener('change', () => {
+      pushHistory();
+      set({ colorB: colorB.value });
+      refresh();
+    });
+    block.append(
+      el(
+        'div',
+        { className: 'grid2' },
+        el('label', { className: 'field' }, 'Stripe / ink', colorA),
+        el('label', { className: 'field' }, 'Base', colorB),
+      ),
+      el(
+        'div',
+        { className: 'grid2' },
+        numberField('Band width', style.width, 4, (n) => set({ width: Math.max(4, n) })),
+        numberField('Spacing', style.spacing, 10, (n) => set({ spacing: Math.max(20, n) })),
+        numberField('Angle°', style.angle, 5, (n) => set({ angle: n })),
+        el('div'),
+      ),
+      styleRangeField('Stripe thickness', style.stripeWidth, 0.05, 1, 0.05, (n) => set({ stripeWidth: n })),
+      styleRangeField('Opacity', style.opacity, 0, 1, 0.05, (n) => set({ opacity: n })),
+    );
+    return [block];
+  }
+
+  function pitStyleControls(pit: Pit): HTMLElement[] {
+    const resolved = resolvePitStyle(pit.style);
+    const out: HTMLElement[] = [];
+    const preset = el(
+      'select',
+      {},
+      ...PIT_PRESETS.map((p) => el('option', { value: p.id, textContent: p.label })),
+    );
+    preset.value =
+      pit.style?.preset && PIT_PRESETS.some((p) => p.id === pit.style?.preset)
+        ? pit.style.preset
+        : PIT_PRESETS[0].id;
+    preset.addEventListener('change', () => {
+      pushHistory();
+      pit.style = pitPreset(preset.value);
+      refresh();
+      say(`pit preset: ${PIT_PRESETS.find((p) => p.id === preset.value)?.label ?? preset.value}`);
+    });
+    out.push(
+      el('p', {
+        className: 'style-note',
+        textContent:
+          'Pick a preset as a starting point, then override any part. Each shaft wall, the floor, the coping and the warning border take their own colour, texture and settings.',
+      }),
+      el('label', { className: 'field' }, 'Preset', preset),
+      el('h3', { textContent: 'Shaft walls' }),
+    );
+    const setWall = (side: keyof PitWallStyles) => (patch: TrapSurfaceStyle) => {
+      const s = ensurePitStyle(pit);
+      s.walls = { ...(s.walls ?? {}) };
+      s.walls[side] = { ...(s.walls[side] ?? {}), ...patch };
+    };
+    out.push(surfaceControls('Top wall', resolved.walls.top, setWall('top')));
+    out.push(surfaceControls('Bottom wall', resolved.walls.bottom, setWall('bottom')));
+    out.push(surfaceControls('Left wall', resolved.walls.left, setWall('left')));
+    out.push(surfaceControls('Right wall', resolved.walls.right, setWall('right')));
+    out.push(el('h3', { textContent: 'Pit floor' }));
+    out.push(
+      surfaceControls('Floor', resolved.floor, (patch) => {
+        const s = ensurePitStyle(pit);
+        s.floor = { ...(s.floor ?? {}), ...patch };
+      }),
+    );
+    out.push(el('h3', { textContent: 'Coping and trim' }));
+    out.push(
+      surfaceControls('Coping', resolved.coping, (patch) => {
+        const s = ensurePitStyle(pit);
+        s.coping = { ...(s.coping ?? {}), ...patch };
+      }),
+    );
+    out.push(
+      el(
+        'div',
+        { className: 'grid2' },
+        numberField('Coping width', resolved.coping.width, 2, (n) => {
+          const s = ensurePitStyle(pit);
+          s.coping = { ...(s.coping ?? {}), width: Math.max(0, n) };
+        }),
+        numberField('Coping height', resolved.coping.height, 2, (n) => {
+          const s = ensurePitStyle(pit);
+          s.coping = { ...(s.coping ?? {}), height: Math.max(0, n) };
+        }),
+      ),
+    );
+    out.push(
+      styleColorField('Trim / corner colour', resolved.trim, (v) => {
+        ensurePitStyle(pit).trim = v;
+      }),
+    );
+    out.push(
+      ...warningControls(resolved.warning, (patch) => {
+        const s = ensurePitStyle(pit);
+        s.warning = { ...(s.warning ?? {}), ...patch };
+      }),
+    );
+    return out;
+  }
+
+  function spikeStyleControls(trap: SpikeTrap): HTMLElement[] {
+    const resolved = resolveSpikeTrapStyle(trap.style);
+    const out: HTMLElement[] = [];
+    const preset = el(
+      'select',
+      {},
+      ...SPIKE_PRESETS.map((p) => el('option', { value: p.id, textContent: p.label })),
+    );
+    preset.value =
+      trap.style?.preset && SPIKE_PRESETS.some((p) => p.id === trap.style?.preset)
+        ? trap.style.preset
+        : SPIKE_PRESETS[0].id;
+    preset.addEventListener('change', () => {
+      pushHistory();
+      trap.style = spikeTrapPreset(preset.value);
+      refresh();
+      say(`spike trap preset: ${SPIKE_PRESETS.find((p) => p.id === preset.value)?.label ?? preset.value}`);
+    });
+    out.push(
+      el('p', {
+        className: 'style-note',
+        textContent:
+          'Pick a preset, then customise the plate, rim, spikes and the warning border around the outside. Spikes keep their own size: enlarging the trap adds more spikes at the same spacing.',
+      }),
+      el('label', { className: 'field' }, 'Preset', preset),
+      el('h3', { textContent: 'Hatch and rim' }),
+      surfaceControls('Hatch plate', resolved.plate, (patch) => {
+        const s = ensureSpikeStyle(trap);
+        s.plate = { ...(s.plate ?? {}), ...patch };
+      }),
+      surfaceControls('Rim', resolved.rim, (patch) => {
+        const s = ensureSpikeStyle(trap);
+        s.rim = { ...(s.rim ?? {}), ...patch };
+      }),
+      el(
+        'div',
+        { className: 'grid2' },
+        numberField('Rim width', resolved.rim.width, 2, (n) => {
+          const s = ensureSpikeStyle(trap);
+          s.rim = { ...(s.rim ?? {}), width: Math.max(0, n) };
+        }),
+        numberField('Rim height', resolved.rim.height, 2, (n) => {
+          const s = ensureSpikeStyle(trap);
+          s.rim = { ...(s.rim ?? {}), height: Math.max(0, n) };
+        }),
+      ),
+      el('h3', { textContent: 'Spikes' }),
+      choiceField('Spike shape', resolved.spikes.shape, SPIKE_SHAPES, (v) => {
+        const s = ensureSpikeStyle(trap);
+        s.spikes = { ...(s.spikes ?? {}), shape: v };
+      }),
+      surfaceControls('Spike appearance', resolved.spikes, (patch) => {
+        const s = ensureSpikeStyle(trap);
+        s.spikes = { ...(s.spikes ?? {}), ...patch };
+      }),
+      el(
+        'div',
+        { className: 'grid2' },
+        numberField('Spike radius', resolved.spikes.radius, 5, (n) => {
+          const s = ensureSpikeStyle(trap);
+          s.spikes = { ...(s.spikes ?? {}), radius: Math.max(8, n) };
+        }),
+        numberField('Spike height', resolved.spikes.height, 5, (n) => {
+          const s = ensureSpikeStyle(trap);
+          s.spikes = { ...(s.spikes ?? {}), height: Math.max(20, n) };
+        }),
+        numberField('Spike spacing gap', resolved.spikes.gap, 5, (n) => {
+          const s = ensureSpikeStyle(trap);
+          s.spikes = { ...(s.spikes ?? {}), gap: Math.max(8, n) };
+        }),
+      ),
+      ...warningControls(resolved.warning, (patch) => {
+        const s = ensureSpikeStyle(trap);
+        s.warning = { ...(s.warning ?? {}), ...patch };
+      }),
+    );
+    return out;
+  }
+
+  function firePitStyleControls(pit: FirePit): HTMLElement[] {
+    const resolved = resolveFirePitStyle(pit.style);
+    const out: HTMLElement[] = [];
+    const preset = el(
+      'select',
+      {},
+      ...FIRE_PIT_PRESETS.map((p) => el('option', { value: p.id, textContent: p.label })),
+    );
+    preset.value =
+      pit.style?.preset && FIRE_PIT_PRESETS.some((p) => p.id === pit.style?.preset)
+        ? pit.style.preset
+        : FIRE_PIT_PRESETS[0].id;
+    preset.addEventListener('change', () => {
+      pushHistory();
+      pit.style = firePitPreset(preset.value);
+      refresh();
+      say(`fire pit preset: ${FIRE_PIT_PRESETS.find((p) => p.id === preset.value)?.label ?? preset.value}`);
+    });
+    out.push(
+      el('p', {
+        className: 'style-note',
+        textContent:
+          'A modular fire pit: pick a preset, then change its shape, surface material, rim, bars, vents and embers independently. Resizing adds fixed-size details at the same scale instead of stretching them.',
+      }),
+      el('label', { className: 'field' }, 'Preset', preset),
+      el(
+        'div',
+        { className: 'grid2' },
+        choiceField('Shape', resolved.shape, FIRE_PIT_SHAPES, (v) => {
+          ensureFireStyle(pit).shape = v;
+        }),
+        numberField('Rotation°', resolved.rotation, 15, (n) => {
+          ensureFireStyle(pit).rotation = n;
+        }),
+      ),
+      el('h3', { textContent: 'Surface' }),
+      choiceField('Surface type', resolved.surface.type, FIRE_PIT_SURFACES, (v) => {
+        const s = ensureFireStyle(pit);
+        s.surface = { ...(s.surface ?? {}), type: v };
+      }),
+      surfaceControls('Surface material', resolved.surface, (patch) => {
+        const s = ensureFireStyle(pit);
+        s.surface = { ...(s.surface ?? {}), ...patch };
+      }),
+      styleColorField('Glow colour', resolved.surface.glow, (v) => {
+        const s = ensureFireStyle(pit);
+        s.surface = { ...(s.surface ?? {}), glow: v };
+      }),
+      el('h3', { textContent: 'Rim' }),
+      choiceField('Rim type', resolved.rim.type, FIRE_PIT_RIMS, (v) => {
+        const s = ensureFireStyle(pit);
+        s.rim = { ...(s.rim ?? {}), type: v };
+      }),
+    );
+    if (resolved.rim.type !== 'none') {
+      out.push(
+        surfaceControls('Rim material', resolved.rim, (patch) => {
+          const s = ensureFireStyle(pit);
+          s.rim = { ...(s.rim ?? {}), ...patch };
+        }),
+        el(
+          'div',
+          { className: 'grid2' },
+          numberField('Rim width', resolved.rim.width, 2, (n) => {
+            const s = ensureFireStyle(pit);
+            s.rim = { ...(s.rim ?? {}), width: Math.max(0, n) };
+          }),
+          numberField('Rim height', resolved.rim.height, 2, (n) => {
+            const s = ensureFireStyle(pit);
+            s.rim = { ...(s.rim ?? {}), height: Math.max(0, n) };
+          }),
+        ),
+      );
+    }
+    out.push(
+      el('h3', { textContent: 'Details' }),
+      styleCheckField('Grate bars', resolved.detail.bars, (v) => {
+        const s = ensureFireStyle(pit);
+        s.detail = { ...(s.detail ?? {}), bars: v };
+      }),
+      styleColorField('Bar colour', resolved.detail.barColor, (v) => {
+        const s = ensureFireStyle(pit);
+        s.detail = { ...(s.detail ?? {}), barColor: v };
+      }),
+      el(
+        'div',
+        { className: 'grid2' },
+        numberField('Vents', resolved.detail.vents, 1, (n) => {
+          const s = ensureFireStyle(pit);
+          s.detail = { ...(s.detail ?? {}), vents: Math.max(0, Math.min(48, Math.round(n))) };
+        }),
+        styleColorField('Vent colour', resolved.detail.ventColor, (v) => {
+          const s = ensureFireStyle(pit);
+          s.detail = { ...(s.detail ?? {}), ventColor: v };
+        }),
+      ),
+      styleCheckField('Embers', resolved.detail.embers, (v) => {
+        const s = ensureFireStyle(pit);
+        s.detail = { ...(s.detail ?? {}), embers: v };
+      }),
+      styleColorField('Ember colour', resolved.detail.emberColor, (v) => {
+        const s = ensureFireStyle(pit);
+        s.detail = { ...(s.detail ?? {}), emberColor: v };
+      }),
+    );
+    return out;
+  }
+
   function refreshPiece() {
     pieceEditor.replaceChildren();
     const sp = selectedPiece;
@@ -2674,6 +3320,7 @@ export async function openMapEditor() {
           numberField('V (map px)', obj.v, 1, (n) => (obj.v = Math.round(n))),
           numberField('Radius', obj.radius, 1, (n) => (obj.radius = Math.max(1, Math.round(n)))),
         ),
+        ...firePitStyleControls(obj as FirePit),
         el('div', { className: 'bar' }, remove),
       );
       return;
@@ -2704,6 +3351,8 @@ export async function openMapEditor() {
       ...(sp.kind === 'wall'
         ? [numberField('Wall height', r.height ?? WALL_HEIGHT, 1, (n) => (r.height = n))]
         : []),
+      ...(sp.kind === 'pit' ? pitStyleControls(obj as Pit) : []),
+      ...(sp.kind === 'trap' ? spikeStyleControls(obj as SpikeTrap) : []),
       el('div', { className: 'bar' }, remove),
     );
   }

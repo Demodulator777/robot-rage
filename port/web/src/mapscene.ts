@@ -8,6 +8,21 @@
 import * as THREE from 'three';
 import { ARENA_LAYOUT, FLOOR, KERB_HEIGHT, MAP, mapExtents, type GameMap, type ImageLayer, type Prop, type Rect } from './mapdata';
 import { applyPropSkin, buildBackdrop, buildBelow, buildProp, isGeneratedProp, isCustomProp, isGroundProp, type GroundHole } from './props3d';
+import {
+  buildWarningTexture,
+  firePitShapePoints,
+  pointInPolygon,
+  resolveFirePitStyle,
+  resolvePitStyle,
+  resolveSpikeTrapStyle,
+  type FirePitSurfaceType,
+  type ResolvedFirePitStyle,
+  type ResolvedPitStyle,
+  type ResolvedSpikeTrapStyle,
+  type ResolvedSurfaceStyle,
+  type ResolvedWarningStyle,
+  type SpikeShape,
+} from './trapstyles';
 
 /** The robot's ground height (world y / behavior z). */
 export const GROUND = -530;
@@ -19,8 +34,6 @@ export const GROUND = -530;
 const HOLE_MARGIN = 12;
 /** The pit's shaft below the floor, so the robot is seen dropping into it. */
 const SHAFT_DEPTH = 900;
-/** How far the spikes stand out of the floor, in world units. */
-const SPIKE = 170;
 
 export const stageX = (locH: number) => (locH - 1200) * 20;
 export const stageZ = (locV: number) => (locV - 200) * 20;
@@ -205,7 +218,7 @@ export function buildMapScene(map: GameMap): MapScene {
     floor.position.y = GROUND - 200;
     group.add(floor);
 
-    if (opening) buildPit(group, opening);
+    if (opening) buildPit(group, opening, resolvePitStyle(map.pit?.style));
 
     // Warning paint along the floor's edge, so the drop is visible before a robot reaches it.
     const edge = 150;
@@ -287,29 +300,16 @@ export function buildMapScene(map: GameMap): MapScene {
     group.add(edges);
   });
 
-  // The fire pit: the grate, and the arena's smoke and flame particles. They are 3D
-  // particles InitFirePit keeps below the original floor at y -900; this floor is a slab
-  // topping out at GROUND, so lift them onto it.
+  // The fire pit: the modular pit (trapstyles.ts), and the arena's smoke and flame
+  // particles. They are 3D particles InitFirePit keeps below the original floor at
+  // y -900; this floor is a slab topping out at GROUND, so lift them onto it.
   let firePit: MapScene['firePit'] = null;
   if (map.firePit) {
     const pitX = stageX(map.firePit.h);
     const pitZ = stageZ(map.firePit.v);
-    const radius = map.firePit.radius * 20;
+    const radius = Math.max(20, map.firePit.radius * 20);
     firePit = { x: pitX, z: pitZ, radius };
-    const grate = new THREE.Mesh(
-      new THREE.CircleGeometry(radius, 40),
-      new THREE.MeshBasicMaterial({ color: 0x15181d, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
-    );
-    grate.rotation.x = -Math.PI / 2;
-    grate.position.set(pitX, GROUND + 1, pitZ);
-    group.add(grate);
-    const rim = new THREE.Mesh(
-      new THREE.TorusGeometry(radius, 26, 8, 40),
-      new THREE.MeshBasicMaterial({ color: 0x5a6270 }),
-    );
-    rim.rotation.x = Math.PI / 2;
-    rim.position.set(pitX, GROUND + 2, pitZ);
-    group.add(rim);
+    buildFirePit(group, pitX, pitZ, radius, resolveFirePitStyle(map.firePit.style));
   }
 
   // Fences are collision-only: their visible piece is a texture prop the builder places on
@@ -317,7 +317,7 @@ export function buildMapScene(map: GameMap): MapScene {
 
   // The spike traps: a hatch plate flush with the floor, over a grid of spikes kept under
   // it until a robot has stood on the plate for TRAP_DELAY (custommap.ts raises them).
-  const traps = map.traps.map((r) => buildTrap(group, r));
+  const traps = map.traps.map((r) => buildTrap(group, r, resolveSpikeTrapStyle(r.style)));
 
   // Generated props (props3d.ts): geometry props built from the map itself, so they work on
   // any arena and look the same in the builder's 3D view and in the game. The arena's own
@@ -446,8 +446,151 @@ interface Opening {
   bottom: number;
 }
 
-/** The shaft under the floor pit: walls and a bottom, so the fall is seen. */
-function buildPit(group: THREE.Group, opening: Opening) {
+// ------------------------------------------------------------- trap materials
+
+/** Parse a CSS colour, falling back when a map holds something the browser rejects. */
+function cssColor(value: string, fallback = '#808080'): THREE.Color {
+  const css = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('color', value)
+    ? value
+    : fallback;
+  return new THREE.Color(css);
+}
+
+/** A flat surface's material: its colour, or a tiled image over white. */
+function surfaceMaterial(
+  style: ResolvedSurfaceStyle,
+  opts: { polygonOffset?: boolean; side?: THREE.Side } = {},
+): THREE.MeshBasicMaterial {
+  const opacity = Math.max(0, Math.min(1, style.opacity));
+  return new THREE.MeshBasicMaterial({
+    color: style.texture ? 0xffffff : cssColor(style.color),
+    map: style.texture ? tiledImageTexture(style.texture) : null,
+    transparent: opacity < 1,
+    opacity,
+    side: opts.side ?? THREE.FrontSide,
+    depthWrite: opacity >= 1,
+    polygonOffset: opts.polygonOffset ?? false,
+    polygonOffsetFactor: opts.polygonOffset ? -1 : 0,
+    polygonOffsetUnits: opts.polygonOffset ? -1 : 0,
+  });
+}
+
+/** A flat-coloured basic material (two-sided, since it is often a thin overlay). */
+function flatMaterial(color: string, opacity = 1): THREE.MeshBasicMaterial {
+  const alpha = Math.max(0, Math.min(1, opacity));
+  return new THREE.MeshBasicMaterial({
+    color: cssColor(color),
+    transparent: alpha < 1,
+    opacity: alpha,
+    side: THREE.DoubleSide,
+    depthWrite: alpha >= 1,
+  });
+}
+
+/** Multiply a geometry's UVs so a repeating image tiles at the chosen world size. */
+function scaleGeometryUvs(geometry: THREE.BufferGeometry, su: number, sv: number) {
+  const uv = geometry.getAttribute('uv');
+  if (!uv) return;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv);
+  uv.needsUpdate = true;
+}
+
+function tilePlaneUvs(geometry: THREE.BufferGeometry, width: number, height: number, tile: number) {
+  const t = Math.max(1, tile);
+  scaleGeometryUvs(geometry, width / t, height / t);
+}
+
+/** A textured or painted box for a trap's coping, rim or plate. */
+function surfaceBox(style: ResolvedSurfaceStyle, w: number, h: number, d: number): THREE.Mesh {
+  const geometry = new THREE.BoxGeometry(w, h, d);
+  if (style.texture) tileBox(geometry, w, h, d, style.tile, style.tile);
+  return new THREE.Mesh(geometry, surfaceMaterial(style));
+}
+
+/** Reuse across trap builds, keyed by the style's values. */
+const warningTextures = new Map<string, THREE.CanvasTexture>();
+
+function warningTexture(style: ResolvedWarningStyle): THREE.CanvasTexture | null {
+  if (style.pattern === 'none' || style.width <= 0) return null;
+  const key = [style.pattern, style.colorA, style.colorB, style.width, style.spacing, style.stripeWidth, style.angle].join('|');
+  const cached = warningTextures.get(key);
+  if (cached) return cached;
+  const canvas = buildWarningTexture(style);
+  if (!canvas) return null;
+  if (warningTextures.size > 160) warningTextures.clear();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.colorSpace = THREE.NoColorSpace;
+  texture.anisotropy = 8;
+  warningTextures.set(key, texture);
+  return texture;
+}
+
+/**
+ * A warning border around a rectangle. `innerHalfW`/`innerHalfD` are the half extents of the
+ * opening or rim the border surrounds; the band extends outward from there by its width.
+ */
+function warningBand(
+  group: THREE.Group,
+  style: ResolvedWarningStyle,
+  cx: number,
+  cz: number,
+  innerHalfW: number,
+  innerHalfD: number,
+  y = GROUND + 3,
+) {
+  const texture = warningTexture(style);
+  if (!texture || style.width <= 0) return;
+  const w = style.width;
+  const outerHalfW = innerHalfW + w;
+  const makeMaterial = () => {
+    const opacity = Math.max(0, Math.min(1, style.opacity));
+    if (opacity <= 0) return null;
+    return new THREE.MeshBasicMaterial({
+      map: texture,
+      transparent: opacity < 1,
+      opacity,
+      side: THREE.DoubleSide,
+      depthWrite: opacity >= 1,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+  };
+  const strip = (length: number, x: number, z: number, alongX: boolean) => {
+    if (length <= 0.5) return;
+    const material = makeMaterial();
+    if (!material) return;
+    const geometry = new THREE.PlaneGeometry(length, w);
+    geometry.rotateX(-Math.PI / 2);
+    const uv = geometry.getAttribute('uv');
+    // Keep the pattern at its world size: a short side shows part of one repeat rather
+    // than squeezing a whole repeat into a smaller space.
+    const repeat = Math.max(0.0001, length / style.spacing);
+    for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * repeat);
+    uv.needsUpdate = true;
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    if (!alongX) mesh.rotation.y = Math.PI / 2;
+    mesh.renderOrder = 1;
+    group.add(mesh);
+  };
+  strip(outerHalfW * 2, cx, cz - innerHalfD - w / 2, true);
+  strip(outerHalfW * 2, cx, cz + innerHalfD + w / 2, true);
+  const sideLength = innerHalfD * 2;
+  if (sideLength > 0.5) {
+    strip(sideLength, cx - innerHalfW - w / 2, cz, false);
+    strip(sideLength, cx + innerHalfW + w / 2, cz, false);
+  }
+}
+
+// ------------------------------------------------------------- floor pit
+
+/** The shaft under the floor pit: modular walls, floor, coping and warning border. */
+function buildPit(group: THREE.Group, opening: Opening, style: ResolvedPitStyle) {
   const shaftW = opening.right - opening.left;
   const shaftD = opening.bottom - opening.top;
   const shaftTop = GROUND - 200;
@@ -455,108 +598,647 @@ function buildPit(group: THREE.Group, opening: Opening) {
   const shaftMidY = (shaftTop + shaftBottom) / 2;
   const shaftX = (opening.left + opening.right) / 2;
   const shaftZ2 = (opening.top + opening.bottom) / 2;
-  const wallMaterial = new THREE.MeshBasicMaterial({ color: 0x1c232b, side: THREE.DoubleSide });
-  const shaftWalls: [number, number, number, number, number][] = [
-    // width, height, x, z, rotation about y
-    [shaftW, SHAFT_DEPTH, shaftX, opening.top, 0],
-    [shaftW, SHAFT_DEPTH, shaftX, opening.bottom, 0],
-    [shaftD, SHAFT_DEPTH, opening.left, shaftZ2, Math.PI / 2],
-    [shaftD, SHAFT_DEPTH, opening.right, shaftZ2, Math.PI / 2],
+
+  // Each of the four inside faces takes its own surface style.
+  const walls: [keyof ResolvedPitStyle['walls'], number, number, number, number, number, number][] = [
+    // side, width, x, z, rotY, inward x, inward z
+    ['top', shaftW, shaftX, opening.top, 0, 0, 1],
+    ['bottom', shaftW, shaftX, opening.bottom, 0, 0, -1],
+    ['left', shaftD, opening.left, shaftZ2, Math.PI / 2, 1, 0],
+    ['right', shaftD, opening.right, shaftZ2, Math.PI / 2, -1, 0],
   ];
-  for (const [w, h, x, z, rot] of shaftWalls) {
-    const wall = new THREE.Mesh(new THREE.PlaneGeometry(w, h), wallMaterial);
+  for (const [side, w, x, z, rot, inX, inZ] of walls) {
+    const wallStyle = style.walls[side];
+    const geometry = new THREE.PlaneGeometry(w, SHAFT_DEPTH);
+    if (wallStyle.texture) tilePlaneUvs(geometry, w, SHAFT_DEPTH, wallStyle.tile);
+    const wall = new THREE.Mesh(geometry, surfaceMaterial(wallStyle, { side: THREE.DoubleSide }));
     wall.position.set(x, shaftMidY, z);
     wall.rotation.y = rot;
     group.add(wall);
-    // Faint courses down the shaft: depth cues below the dark opening.
-    for (const [color, y, bandHeight] of [
-      [0x2b343f, shaftTop - 420, 40],
-      [0x232b35, shaftTop - 760, 30],
-    ] as [number, number, number][]) {
-      const band = new THREE.Mesh(
-        new THREE.PlaneGeometry(w, bandHeight),
-        new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }),
-      );
-      band.position.set(x, y, z);
+    // Faint courses down the shaft: depth cues below the opening, tinted by the trim.
+    for (const [y, bandHeight] of [
+      [shaftTop - 420, 40],
+      [shaftTop - 760, 30],
+    ] as [number, number][]) {
+      const band = new THREE.Mesh(new THREE.PlaneGeometry(w, bandHeight), flatMaterial(style.trim, 0.72));
+      band.position.set(x + inX * 1.5, y, z + inZ * 1.5);
       band.rotation.y = rot;
       group.add(band);
     }
   }
-  const shaftFloor = new THREE.Mesh(
-    new THREE.PlaneGeometry(shaftW, shaftD),
-    new THREE.MeshBasicMaterial({ color: 0x12171d, side: THREE.DoubleSide }),
-  );
-  shaftFloor.rotation.x = -Math.PI / 2;
-  shaftFloor.position.set(shaftX, shaftBottom, shaftZ2);
-  group.add(shaftFloor);
-
-  // A raised coping around the opening: a light frame on the floor so the pit's edge is
-  // obvious, with the dark shaft just inside it.
-  const coping = 64;
-  const copingHeight = 30;
-  const copingMaterial = new THREE.MeshBasicMaterial({ color: 0x7d8895 });
-  const copings: [number, number, number, number][] = [
-    [shaftW + coping * 2, coping, 0, -(shaftD / 2 + coping / 2)],
-    [shaftW + coping * 2, coping, 0, shaftD / 2 + coping / 2],
-    [coping, shaftD, -(shaftW / 2 + coping / 2), 0],
-    [coping, shaftD, shaftW / 2 + coping / 2, 0],
-  ];
-  for (const [w, d, x, z] of copings) {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(w, copingHeight, d), copingMaterial);
-    bar.position.set(shaftX + x, GROUND + copingHeight / 2, shaftZ2 + z);
-    group.add(bar);
+  // Corner posts down the shaft, in the trim colour.
+  const post = 14;
+  for (const [px, pz] of [
+    [opening.left + post / 2 + 1, opening.top + post / 2 + 1],
+    [opening.right - post / 2 - 1, opening.top + post / 2 + 1],
+    [opening.left + post / 2 + 1, opening.bottom - post / 2 - 1],
+    [opening.right - post / 2 - 1, opening.bottom - post / 2 - 1],
+  ] as [number, number][]) {
+    const corner = new THREE.Mesh(new THREE.BoxGeometry(post, SHAFT_DEPTH, post), flatMaterial(style.trim));
+    corner.position.set(px, shaftMidY, pz);
+    group.add(corner);
   }
-  const paint = 110;
-  hazardStripes(group, opening.left - paint, opening.top - paint, opening.right + paint, opening.top - paint, 90);
-  hazardStripes(group, opening.left - paint, opening.bottom + paint, opening.right + paint, opening.bottom + paint, 90);
-  hazardStripes(group, opening.left - paint, opening.top - paint, opening.left - paint, opening.bottom + paint, 90);
-  hazardStripes(group, opening.right + paint, opening.top - paint, opening.right + paint, opening.bottom + paint, 90);
+
+  // The pit floor, independently painted or textured.
+  const floorGeometry = new THREE.PlaneGeometry(shaftW, shaftD);
+  if (style.floor.texture) tilePlaneUvs(floorGeometry, shaftW, shaftD, style.floor.tile);
+  const floor = new THREE.Mesh(floorGeometry, surfaceMaterial(style.floor, { side: THREE.DoubleSide }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(shaftX, shaftBottom, shaftZ2);
+  group.add(floor);
+
+  // A raised coping around the opening, sized and painted by its own style.
+  const cw = style.coping.width;
+  const ch = style.coping.height;
+  const hasCoping = cw > 0 && ch > 0;
+  if (hasCoping) {
+    const copings: [number, number, number, number][] = [
+      [shaftW + cw * 2, cw, 0, -(shaftD / 2 + cw / 2)],
+      [shaftW + cw * 2, cw, 0, shaftD / 2 + cw / 2],
+      [cw, shaftD, -(shaftW / 2 + cw / 2), 0],
+      [cw, shaftD, shaftW / 2 + cw / 2, 0],
+    ];
+    for (const [w, d, x, z] of copings) {
+      const bar = surfaceBox(style.coping, w, ch, d);
+      bar.position.set(shaftX + x, GROUND + ch / 2, shaftZ2 + z);
+      group.add(bar);
+    }
+  }
+
+  // Warning border around the full perimeter, outside the coping.
+  const gap = 10;
+  const offset = hasCoping ? cw : 0;
+  warningBand(group, style.warning, shaftX, shaftZ2, shaftW / 2 + offset + gap, shaftD / 2 + offset + gap);
 }
 
-/** A spike trap's plate, hatch rim and spikes. */
-function buildTrap(group: THREE.Group, r: Rect): Trap {
+/** One spike's fixed-size geometry, per its chosen shape. */
+function makeSpikeGeometry(shape: SpikeShape, radius: number, height: number): THREE.BufferGeometry {
+  switch (shape) {
+    case 'pyramid': {
+      const geometry = new THREE.ConeGeometry(radius, height, 4, 1);
+      geometry.rotateY(Math.PI / 4);
+      return geometry;
+    }
+    case 'needle':
+      return new THREE.ConeGeometry(radius * 0.3, height, 6);
+    case 'blade': {
+      const geometry = new THREE.ConeGeometry(radius, height, 4, 1);
+      geometry.rotateY(Math.PI / 4);
+      geometry.scale(1, 1, 0.24);
+      return geometry;
+    }
+    case 'cone':
+    default:
+      return new THREE.ConeGeometry(radius, height, 8);
+  }
+}
+
+/**
+ * A spike trap: the hatch plate, its rim, a tiled field of fixed-size spikes and the
+ * warning border. Resizing the plate adds or removes spikes at the same spacing instead
+ * of stretching them.
+ */
+function buildTrap(group: THREE.Group, r: Rect, style: ResolvedSpikeTrapStyle): Trap {
   const trapX = stageX((r.left + r.right) / 2);
   const trapZ = stageZ((r.top + r.bottom) / 2);
-  const trapW = (r.right - r.left) * 20;
-  const trapD = (r.bottom - r.top) * 20;
-  const plate = new THREE.Mesh(
-    new THREE.BoxGeometry(trapW, 8, trapD),
-    new THREE.MeshBasicMaterial({ color: 0x2a2f38, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
-  );
+  const trapW = Math.max(1, (r.right - r.left) * 20);
+  const trapD = Math.max(1, (r.bottom - r.top) * 20);
+
+  const plate = surfaceBox(style.plate, trapW, 8, trapD);
   plate.position.set(trapX, GROUND + 1, trapZ);
   group.add(plate);
-  const hatchLip = 22;
-  const hatchMaterial = new THREE.MeshBasicMaterial({ color: 0xb3703a });
-  const hatchBars: [number, number, number, number][] = [
-    [trapW + hatchLip, hatchLip, 0, -trapD / 2],
-    [trapW + hatchLip, hatchLip, 0, trapD / 2],
-    [hatchLip, trapD, -trapW / 2, 0],
-    [hatchLip, trapD, trapW / 2, 0],
-  ];
-  for (const [w, d, x, z] of hatchBars) {
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(w, 6, d), hatchMaterial);
-    bar.position.set(trapX + x, GROUND + 3, trapZ + z);
-    group.add(bar);
+
+  const rw = style.rim.width;
+  const rh = style.rim.height;
+  const hasRim = rw > 0 && rh > 0;
+  if (hasRim) {
+    const bars: [number, number, number, number][] = [
+      [trapW + rw * 2, rw, 0, -(trapD / 2 + rw / 2)],
+      [trapW + rw * 2, rw, 0, trapD / 2 + rw / 2],
+      [rw, trapD, -(trapW / 2 + rw / 2), 0],
+      [rw, trapD, trapW / 2 + rw / 2, 0],
+    ];
+    for (const [w, d, x, z] of bars) {
+      const bar = surfaceBox(style.rim, w, rh, d);
+      bar.position.set(trapX + x, GROUND + rh / 2, trapZ + z);
+      group.add(bar);
+    }
   }
+
+  // Fixed-size spikes at a constant pitch; a bigger plate gets more of them.
+  const spike = style.spikes;
+  const spikeH = spike.height;
+  const pitch = spike.radius * 2 + spike.gap;
+  const countAlong = (span: number) =>
+    Math.max(1, Math.floor(Math.max(0, span - spike.radius * 2) / pitch) + 1);
+  const perH = countAlong(trapW);
+  const perV = countAlong(trapD);
+  const spanH = (perH - 1) * pitch;
+  const spanV = (perV - 1) * pitch;
   const spikes = new THREE.Group();
-  const down = GROUND - SPIKE;
+  const down = GROUND - spikeH;
   spikes.position.set(trapX, down, trapZ);
-  const spikeMaterial = new THREE.MeshBasicMaterial({ color: 0xc8d0dc });
-  const perH = Math.max(2, Math.min(6, Math.round((r.right - r.left) / 28)));
-  const perV = Math.max(2, Math.min(6, Math.round((r.bottom - r.top) / 28)));
+  const geometry = makeSpikeGeometry(spike.shape, spike.radius, spikeH);
+  if (spike.texture) {
+    scaleGeometryUvs(
+      geometry,
+      Math.max(0.5, (Math.PI * 2 * spike.radius) / Math.max(1, spike.tile)),
+      Math.max(0.5, spikeH / Math.max(1, spike.tile)),
+    );
+  }
+  const material = surfaceMaterial(spike, { side: THREE.DoubleSide });
   for (let i = 0; i < perH; i++) {
+    const x = -spanH / 2 + i * pitch;
     for (let j = 0; j < perV; j++) {
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(Math.min(trapW / perH, trapD / perV) / 2.6, SPIKE, 6), spikeMaterial);
-      cone.position.set(
-        -trapW / 2 + (trapW * (i + 0.5)) / perH,
-        SPIKE / 2,
-        -trapD / 2 + (trapD * (j + 0.5)) / perV,
-      );
+      const z = -spanV / 2 + j * pitch;
+      const cone = new THREE.Mesh(geometry, material);
+      cone.position.set(x, spikeH / 2, z);
       spikes.add(cone);
     }
   }
   group.add(spikes);
-  return { rect: r, parts: spikes, down, rise: SPIKE, standing: new Map(), upAt: 0, hitAt: 0 };
+
+  // Warning border outside the rim.
+  const gap = 10;
+  const rimOuter = hasRim ? rw : 0;
+  warningBand(group, style.warning, trapX, trapZ, trapW / 2 + rimOuter + gap, trapD / 2 + rimOuter + gap);
+
+  return { rect: r, parts: spikes, down, rise: spikeH, standing: new Map(), upAt: 0, hitAt: 0 };
+}
+
+// ------------------------------------------------------------- fire pit
+
+function hexToRgb(color: string): [number, number, number] {
+  const clean = color.trim().replace('#', '');
+  if (/^[0-9a-f]{3}$/i.test(clean)) {
+    const n = Number.parseInt(clean, 16);
+    return [((n >> 8) & 15) * 17, ((n >> 4) & 15) * 17, (n & 15) * 17];
+  }
+  if (/^[0-9a-f]{6}$/i.test(clean)) {
+    const n = Number.parseInt(clean, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  return [128, 128, 128];
+}
+
+function blendColors(a: string, b: string, t: number): string {
+  const ca = hexToRgb(a);
+  const cb = hexToRgb(b);
+  const mix = (i: number) => Math.round(ca[i] + (cb[i] - ca[i]) * t);
+  return `#${[mix(0), mix(1), mix(2)].map((n) => n.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function seededRandom(seed: number): () => number {
+  let s = (seed >>> 0) || 1;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** A closed polygon in shape space; shape y is local z before the flat rotation. */
+function polygonGeometry(points: [number, number][], tile?: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  points.forEach(([x, z], i) => {
+    if (i === 0) shape.moveTo(x, z);
+    else shape.lineTo(x, z);
+  });
+  shape.closePath();
+  const geometry = new THREE.ShapeGeometry(shape);
+  geometry.rotateX(-Math.PI / 2);
+  if (tile && tile > 0) scaleGeometryUvs(geometry, 1 / tile, 1 / tile);
+  return geometry;
+}
+
+function polygonArea(points: [number, number][]): number {
+  let sum = 0;
+  for (let i = 0; i < points.length; i++) {
+    const [x1, z1] = points[i];
+    const [x2, z2] = points[(i + 1) % points.length];
+    sum += x1 * z2 - x2 * z1;
+  }
+  return sum / 2;
+}
+
+/** Where a line at `at` along one axis cuts a polygon, as a span along the other axis. */
+function polygonSpan(points: [number, number][], alongX: boolean, at: number): [number, number] | null {
+  let min = Infinity;
+  let max = -Infinity;
+  const axis = alongX ? 0 : 1;
+  const cut = alongX ? 1 : 0;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const q = points[(i + 1) % points.length];
+    const pa = p[cut];
+    const qa = q[cut];
+    if ((pa <= at && qa > at) || (qa <= at && pa > at)) {
+      const t = (at - pa) / (qa - pa);
+      const v = p[axis] + (q[axis] - p[axis]) * t;
+      min = Math.min(min, v);
+      max = Math.max(max, v);
+    }
+  }
+  return min <= max ? [min, max] : null;
+}
+
+/** A deterministic random point inside a polygon, scaled toward its centre by margin. */
+function randomPointInPolygon(points: [number, number][], rng: () => number, margin = 0.85): [number, number] {
+  const xs = points.map((p) => p[0]);
+  const zs = points.map((p) => p[1]);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minZ = Math.min(...zs);
+  const maxZ = Math.max(...zs);
+  const cx = (minX + maxX) / 2;
+  const cz = (minZ + maxZ) / 2;
+  for (let attempt = 0; attempt < 80; attempt++) {
+    const x = cx + ((minX + rng() * (maxX - minX) - cx) * margin);
+    const z = cz + ((minZ + rng() * (maxZ - minZ) - cz) * margin);
+    if (pointInPolygon(points, x, z)) return [x, z];
+  }
+  return [cx, cz];
+}
+
+/** Parallel bars across a polygon at a fixed world pitch, clipped to its outline. */
+function addPitBars(
+  pit: THREE.Group,
+  points: [number, number][],
+  pitch: number,
+  barWidth: number,
+  barHeight: number,
+  color: string,
+  y: number,
+) {
+  const zs = points.map((p) => p[1]);
+  const minZ = Math.min(...zs);
+  const maxZ = Math.max(...zs);
+  const geometry = new THREE.BoxGeometry(1, barHeight, barWidth);
+  const material = flatMaterial(color);
+  for (let k = Math.ceil(minZ / pitch); k * pitch <= maxZ; k++) {
+    const z = k * pitch;
+    const span = polygonSpan(points, true, z);
+    if (!span || span[1] - span[0] < barWidth * 1.4) continue;
+    const bar = new THREE.Mesh(geometry, material);
+    bar.scale.x = span[1] - span[0];
+    bar.position.set((span[0] + span[1]) / 2, y, z);
+    pit.add(bar);
+  }
+}
+
+/** A seam/grid of fixed-pitch lines clipped to a polygon. */
+function addPitGrid(
+  pit: THREE.Group,
+  points: [number, number][],
+  pitch: number,
+  thickness: number,
+  color: string,
+  y: number,
+) {
+  const xs = points.map((p) => p[0]);
+  const zs = points.map((p) => p[1]);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minZ = Math.min(...zs);
+  const maxZ = Math.max(...zs);
+  const material = flatMaterial(color);
+  const rowGeometry = new THREE.BoxGeometry(1, 3, thickness);
+  const colGeometry = new THREE.BoxGeometry(thickness, 3, 1);
+  for (let k = Math.ceil(minZ / pitch); k * pitch <= maxZ; k++) {
+    const z = k * pitch;
+    const span = polygonSpan(points, true, z);
+    if (!span || span[1] - span[0] < thickness * 2) continue;
+    const row = new THREE.Mesh(rowGeometry, material);
+    row.scale.x = span[1] - span[0];
+    row.position.set((span[0] + span[1]) / 2, y, z);
+    pit.add(row);
+  }
+  for (let k = Math.ceil(minX / pitch); k * pitch <= maxX; k++) {
+    const x = k * pitch;
+    const span = polygonSpan(points, false, x);
+    if (!span || span[1] - span[0] < thickness * 2) continue;
+    const col = new THREE.Mesh(colGeometry, material);
+    col.scale.z = span[1] - span[0];
+    col.position.set(x, y, (span[0] + span[1]) / 2);
+    pit.add(col);
+  }
+}
+
+/** A strip of fixed width along every edge of a polygon (neon rims, inner lips). */
+function addEdgeStrips(
+  group: THREE.Group,
+  points: [number, number][],
+  width: number,
+  height: number,
+  color: string,
+  y: number,
+) {
+  const material = flatMaterial(color);
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const q = points[(i + 1) % points.length];
+    const dx = q[0] - p[0];
+    const dz = q[1] - p[1];
+    const length = Math.hypot(dx, dz);
+    if (length < 0.5) continue;
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(length + width * 0.4, height, width), material);
+    strip.position.set((p[0] + q[0]) / 2, y, (p[1] + q[1]) / 2);
+    strip.rotation.y = Math.atan2(-dz, dx);
+    group.add(strip);
+  }
+}
+
+/** Small fixed-size studs/bolts around a polygon's perimeter. */
+function addPerimeterStuds(
+  group: THREE.Group,
+  points: [number, number][],
+  spacing: number,
+  size: number,
+  color: string,
+  y: number,
+) {
+  const material = flatMaterial(color);
+  const geometry = new THREE.BoxGeometry(size, 4, size);
+  let carry = 0;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const q = points[(i + 1) % points.length];
+    const dx = q[0] - p[0];
+    const dz = q[1] - p[1];
+    const length = Math.hypot(dx, dz);
+    if (length < 1) continue;
+    let d = carry;
+    while (d < length) {
+      const t = d / length;
+      const stud = new THREE.Mesh(geometry, material);
+      stud.position.set(p[0] + dx * t, y, p[1] + dz * t);
+      group.add(stud);
+      d += spacing;
+    }
+    carry = d - length;
+  }
+}
+
+/** Fixed-size vents spread evenly along every edge of a polygon, pointing outward. */
+function addPerimeterVents(
+  group: THREE.Group,
+  points: [number, number][],
+  count: number,
+  length: number,
+  height: number,
+  width: number,
+  color: string,
+  y: number,
+) {
+  if (count <= 0) return;
+  const material = flatMaterial(color);
+  const geometry = new THREE.BoxGeometry(length, height, width);
+  const lengths: number[] = [];
+  let total = 0;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    const q = points[(i + 1) % points.length];
+    const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    lengths.push(len);
+    total += len;
+  }
+  if (total < 1) return;
+  for (let i = 0; i < count; i++) {
+    let remaining = ((i + 0.5) / count) * total;
+    let edge = 0;
+    while (edge < lengths.length - 1 && remaining > lengths[edge]) {
+      remaining -= lengths[edge];
+      edge++;
+    }
+    const p = points[edge];
+    const q = points[(edge + 1) % points.length];
+    const dx = q[0] - p[0];
+    const dz = q[1] - p[1];
+    const len = Math.hypot(dx, dz) || 1;
+    const t = Math.max(0, Math.min(1, remaining / len));
+    const nx = dz / len;
+    const nz = -dx / len;
+    const vent = new THREE.Mesh(geometry, material);
+    vent.position.set(p[0] + dx * t, y, p[1] + dz * t);
+    vent.rotation.y = Math.atan2(-nz, nx);
+    group.add(vent);
+  }
+}
+
+/** A modular fire pit: polygon surface with material details, rim, bars, vents, embers. */
+function buildFirePit(
+  group: THREE.Group,
+  cx: number,
+  cz: number,
+  radius: number,
+  style: ResolvedFirePitStyle,
+) {
+  const pit = new THREE.Group();
+  pit.position.set(cx, GROUND, cz);
+  pit.rotation.y = THREE.MathUtils.degToRad(style.rotation || 0);
+  group.add(pit);
+
+  const shape = style.shape;
+  const points = firePitShapePoints(shape, radius);
+  const area = Math.abs(polygonArea(points));
+  const surfaceY = 1.5;
+  const glow = style.surface.glow;
+  const baseColor = style.surface.color;
+  const type: FirePitSurfaceType = style.surface.type;
+
+  // Surface slab.
+  const surfaceGeo = polygonGeometry(points, style.surface.texture ? style.surface.tile : undefined);
+  const surface = new THREE.Mesh(
+    surfaceGeo,
+    surfaceMaterial(style.surface, { side: THREE.DoubleSide, polygonOffset: true }),
+  );
+  surface.position.y = surfaceY;
+  pit.add(surface);
+
+  const addFlatPolygon = (pts: [number, number][], color: string, opacity: number, y: number) => {
+    const mesh = new THREE.Mesh(polygonGeometry(pts), flatMaterial(color, opacity));
+    mesh.position.y = y;
+    pit.add(mesh);
+  };
+
+  // Surface material details. Fixed-size pieces mean a bigger pit gets more of them.
+  if (type === 'grate') {
+    addFlatPolygon(firePitShapePoints(shape, radius * 0.82), glow, 0.24, surfaceY + 0.6);
+  } else if (type === 'coals') {
+    addFlatPolygon(firePitShapePoints(shape, radius * 0.9), glow, 0.16, surfaceY + 0.5);
+    const rng = seededRandom(1337);
+    const count = Math.max(6, Math.min(40, Math.round(area / (170 * 170))));
+    const coalGeometry = new THREE.DodecahedronGeometry(1, 0);
+    const palette = [
+      blendColors(baseColor, glow, 0.12),
+      blendColors(baseColor, glow, 0.32),
+      blendColors(baseColor, glow, 0.52),
+    ].map((c) => flatMaterial(c));
+    for (let i = 0; i < count; i++) {
+      const size = 16 + rng() * 26;
+      const [x, z] = randomPointInPolygon(points, rng, 0.84);
+      const coal = new THREE.Mesh(coalGeometry, palette[Math.floor(rng() * palette.length)]);
+      coal.position.set(x, surfaceY + size * 0.55, z);
+      coal.scale.setScalar(size);
+      coal.rotation.set(rng() * Math.PI, rng() * Math.PI, rng() * Math.PI);
+      pit.add(coal);
+    }
+  } else if (type === 'lava') {
+    const rng = seededRandom(2718);
+    const blobGeometry = new THREE.CircleGeometry(1, 12);
+    blobGeometry.rotateX(-Math.PI / 2);
+    const count = Math.max(4, Math.min(32, Math.round(area / (260 * 260))));
+    const outerMat = flatMaterial(glow, 0.72);
+    const innerMat = flatMaterial(blendColors(glow, '#ffffff', 0.42), 0.72);
+    for (let i = 0; i < count; i++) {
+      const size = 26 + rng() * 44;
+      const [x, z] = randomPointInPolygon(points, rng, 0.8);
+      const blob = new THREE.Mesh(blobGeometry, outerMat);
+      blob.position.set(x, surfaceY + 0.9, z);
+      blob.scale.setScalar(size);
+      blob.rotation.y = rng() * Math.PI;
+      pit.add(blob);
+      const core = new THREE.Mesh(blobGeometry, innerMat);
+      core.position.set(x + (rng() - 0.5) * size * 0.2, surfaceY + 1.1, z + (rng() - 0.5) * size * 0.2);
+      core.scale.setScalar(size * 0.45);
+      pit.add(core);
+    }
+  } else if (type === 'metal') {
+    addPitGrid(pit, points, 220, 8, blendColors(baseColor, '#000000', 0.45), surfaceY + 0.9);
+    addPerimeterStuds(
+      pit,
+      firePitShapePoints(shape, radius * 0.88),
+      140,
+      14,
+      blendColors(baseColor, '#ffffff', 0.3),
+      surfaceY + 1.6,
+    );
+  } else if (type === 'stone') {
+    addPitGrid(pit, points, 165, 7, blendColors(baseColor, '#000000', 0.38), surfaceY + 0.8);
+    const rng = seededRandom(5150);
+    const count = Math.max(5, Math.min(34, Math.round(area / (200 * 200))));
+    const chipGeometry = new THREE.BoxGeometry(1, 1, 1);
+    const palette = [
+      blendColors(baseColor, '#ffffff', 0.14),
+      blendColors(baseColor, '#ffffff', 0.28),
+      blendColors(baseColor, '#000000', 0.16),
+    ].map((c) => flatMaterial(c));
+    for (let i = 0; i < count; i++) {
+      const size = 12 + rng() * 18;
+      const [x, z] = randomPointInPolygon(points, rng, 0.82);
+      const chip = new THREE.Mesh(chipGeometry, palette[Math.floor(rng() * palette.length)]);
+      chip.position.set(x, surfaceY + 2.2, z);
+      chip.scale.set(size * (0.8 + rng() * 0.7), 5, size * (0.8 + rng() * 0.5));
+      chip.rotation.y = rng() * Math.PI;
+      pit.add(chip);
+    }
+  } else if (type === 'void') {
+    addFlatPolygon(firePitShapePoints(shape, radius * 0.74), '#000000', 0.72, surfaceY + 0.7);
+    addFlatPolygon(firePitShapePoints(shape, radius * 0.28), glow, 0.2, surfaceY + 0.9);
+  } else if (type === 'neon') {
+    addFlatPolygon(firePitShapePoints(shape, radius * 0.9), glow, 0.12, surfaceY + 0.5);
+    addPitGrid(pit, points, 128, 7, glow, surfaceY + 1.1);
+    addEdgeStrips(pit, firePitShapePoints(shape, radius * 0.94), 10, 5, glow, surfaceY + 1.5);
+  }
+
+  // Grate bars, if enabled, regardless of the surface type.
+  if (style.detail.bars) {
+    addPitBars(pit, points, 68, 16, 8, style.detail.barColor, surfaceY + 5.5);
+  }
+
+  // Embers scattered over the surface.
+  if (style.detail.embers) {
+    const rng = seededRandom(4242);
+    const count = Math.max(5, Math.min(48, Math.round(area / (260 * 260))));
+    const emberGeometry = new THREE.CircleGeometry(1, 8);
+    emberGeometry.rotateX(-Math.PI / 2);
+    const emberMat = flatMaterial(style.detail.emberColor, 0.9);
+    const coreMat = flatMaterial(blendColors(style.detail.emberColor, '#ffffff', 0.45), 0.9);
+    for (let i = 0; i < count; i++) {
+      const size = 10 + rng() * 14;
+      const [x, z] = randomPointInPolygon(points, rng, 0.84);
+      const ember = new THREE.Mesh(emberGeometry, emberMat);
+      ember.position.set(x, surfaceY + 10.5, z);
+      ember.scale.setScalar(size);
+      pit.add(ember);
+      const core = new THREE.Mesh(emberGeometry, coreMat);
+      core.position.set(x, surfaceY + 10.7, z);
+      core.scale.setScalar(size * 0.5);
+      pit.add(core);
+    }
+  }
+
+  // Rim ring, shaped and built from its own material.
+  const rim = style.rim;
+  const hasRim = rim.type !== 'none' && rim.width > 0 && rim.height > 0;
+  if (hasRim) {
+    const outer = firePitShapePoints(shape, radius + rim.width);
+    const inner = firePitShapePoints(shape, radius);
+    const ringShape = new THREE.Shape();
+    outer.forEach(([x, z], i) => {
+      if (i === 0) ringShape.moveTo(x, z);
+      else ringShape.lineTo(x, z);
+    });
+    ringShape.closePath();
+    const hole = new THREE.Path();
+    inner.slice().reverse().forEach(([x, z], i) => {
+      if (i === 0) hole.moveTo(x, z);
+      else hole.lineTo(x, z);
+    });
+    hole.closePath();
+    ringShape.holes.push(hole);
+    const geometry = new THREE.ExtrudeGeometry(ringShape, { depth: rim.height, bevelEnabled: false });
+    if (rim.texture) {
+      const tile = Math.max(1, rim.tile);
+      scaleGeometryUvs(geometry, 1 / tile, 1 / tile);
+    }
+    geometry.rotateX(-Math.PI / 2);
+    const mesh = new THREE.Mesh(geometry, surfaceMaterial(rim, { side: THREE.DoubleSide }));
+    pit.add(mesh);
+
+    // Rim material accents.
+    if (rim.type === 'neon') {
+      addEdgeStrips(pit, firePitShapePoints(shape, radius + rim.width - 6), 10, 4, glow, rim.height + 2);
+    } else if (rim.type === 'stone') {
+      addEdgeStrips(
+        pit,
+        firePitShapePoints(shape, radius + rim.width * 0.5),
+        12,
+        3,
+        blendColors(rim.color, '#000000', 0.32),
+        rim.height + 1.2,
+      );
+    } else if (rim.type === 'steel' || rim.type === 'rust') {
+      addPerimeterStuds(
+        pit,
+        firePitShapePoints(shape, radius + rim.width * 0.55),
+        rim.type === 'steel' ? 150 : 190,
+        12,
+        rim.type === 'steel' ? blendColors(rim.color, '#ffffff', 0.28) : blendColors(rim.color, '#000000', 0.4),
+        rim.height + 2,
+      );
+    }
+  }
+
+  // Radial vents around the rim, kept on the rim for every shape.
+  if (style.detail.vents > 0) {
+    const radial = hasRim ? Math.max(14, Math.min(rim.width * 0.7, 54)) : 24;
+    const ventHeight = 8;
+    const at = radius + (hasRim ? rim.width * 0.55 : 0);
+    const y = hasRim ? rim.height + ventHeight / 2 - 1 : surfaceY + ventHeight / 2;
+    addPerimeterVents(
+      pit,
+      firePitShapePoints(shape, at),
+      style.detail.vents,
+      radial,
+      ventHeight,
+      16,
+      style.detail.ventColor,
+      y,
+    );
+  }
 }
 
 /**

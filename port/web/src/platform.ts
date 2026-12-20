@@ -14,6 +14,12 @@ import {
   mapExtents,
   KERB_HEIGHT,
 } from './mapdata';
+import {
+  firePitShapePoints,
+  resolveFirePitStyle,
+  resolvePitStyle,
+  resolveSpikeTrapStyle,
+} from './trapstyles';
 
 const mapsEl = document.getElementById('maps') as HTMLDivElement;
 const loginBtn = document.getElementById('login') as HTMLButtonElement;
@@ -129,27 +135,79 @@ function drawMapPreview(canvas: HTMLCanvasElement, map: any) {
   // pit
   if (map.pit) {
     const p = map.pit;
-    ctx.fillStyle = '#7d8895';
-    ctx.fillRect(px(p.left - 6), py(p.top - 6), (p.right - p.left + 12) * scale, (p.bottom - p.top + 12) * scale);
-    ctx.fillStyle = '#000';
-    ctx.fillRect(px(p.left), py(p.top), (p.right - p.left) * scale, (p.bottom - p.top) * scale);
+    const ps = resolvePitStyle(p.style);
+    const hole = { left: p.left - 6, top: p.top - 6, right: p.right + 6, bottom: p.bottom + 6 };
+    const cw = ps.coping.width > 0 && ps.coping.height > 0 ? ps.coping.width / 20 : 0;
+    const bw = ps.warning.pattern === 'none' ? 0 : ps.warning.width / 20;
+    const frame = (r: { left: number; top: number; right: number; bottom: number }, pad: number) => ({
+      left: r.left - pad,
+      top: r.top - pad,
+      right: r.right + pad,
+      bottom: r.bottom + pad,
+    });
+    const fill = (r: { left: number; top: number; right: number; bottom: number }, color: string, alpha = 1) => {
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+      ctx.fillRect(px(r.left), py(r.top), (r.right - r.left) * scale, (r.bottom - r.top) * scale);
+      ctx.globalAlpha = 1;
+    };
+    if (bw > 0 && ps.warning.opacity > 0) fill(frame(hole, cw + bw), ps.warning.colorA, ps.warning.opacity);
+    if (cw > 0) fill(frame(hole, cw), ps.coping.color);
+    fill(hole, ps.floor.color);
   }
   // fire pit
   if (map.firePit) {
+    const fp = map.firePit;
+    const fs = resolveFirePitStyle(fp.style);
+    const cx = px(fp.h);
+    const cy = py(fp.v);
+    const trace = (pts: [number, number][], reverse = false) => {
+      const list = reverse ? [...pts].reverse() : pts;
+      list.forEach(([x, y], i) => {
+        if (i === 0) ctx.moveTo(cx + x * scale, cy + y * scale);
+        else ctx.lineTo(cx + x * scale, cy + y * scale);
+      });
+      ctx.closePath();
+    };
+    const hasRim = fs.rim.type !== 'none' && fs.rim.width > 0 && fs.rim.height > 0;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate((-fs.rotation * Math.PI) / 180);
+    ctx.translate(-cx, -cy);
+    if (hasRim) {
+      const outer = firePitShapePoints(fs.shape, fp.radius + fs.rim.width / 20);
+      const inner = firePitShapePoints(fs.shape, fp.radius);
+      ctx.beginPath();
+      trace(outer);
+      trace(inner, true);
+      ctx.fillStyle = fs.rim.color;
+      ctx.fill('evenodd');
+    }
     ctx.beginPath();
-    ctx.arc(px(map.firePit.h), py(map.firePit.v), map.firePit.radius * scale, 0, Math.PI * 2);
-    ctx.fillStyle = '#15181d';
+    trace(firePitShapePoints(fs.shape, fp.radius));
+    ctx.fillStyle = fs.surface.color;
     ctx.fill();
-    ctx.strokeStyle = '#5a6270';
+    ctx.strokeStyle = hasRim ? fs.rim.color : fs.surface.glow;
     ctx.lineWidth = 1;
     ctx.stroke();
+    ctx.restore();
   }
   // traps
   for (const t of map.traps ?? []) {
-    ctx.fillStyle = '#2a2f38';
-    ctx.fillRect(px(t.left), py(t.top), (t.right - t.left) * scale, (t.bottom - t.top) * scale);
-    ctx.strokeStyle = '#b3703a';
-    ctx.strokeRect(px(t.left) + 0.5, py(t.top) + 0.5, (t.right - t.left) * scale, (t.bottom - t.top) * scale);
+    const ts = resolveSpikeTrapStyle(t.style);
+    const rimPx = ts.rim.width > 0 && ts.rim.height > 0 ? ts.rim.width / 20 : 0;
+    const bw = ts.warning.pattern === 'none' ? 0 : ts.warning.width / 20;
+    const fill = (left: number, top: number, right: number, bottom: number, color: string, alpha = 1) => {
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = color;
+      ctx.fillRect(px(left), py(top), (right - left) * scale, (bottom - top) * scale);
+      ctx.globalAlpha = 1;
+    };
+    if (bw > 0 && ts.warning.opacity > 0) {
+      fill(t.left - rimPx - bw, t.top - rimPx - bw, t.right + rimPx + bw, t.bottom + rimPx + bw, ts.warning.colorA, ts.warning.opacity);
+    }
+    if (rimPx > 0) fill(t.left - rimPx, t.top - rimPx, t.right + rimPx, t.bottom + rimPx, ts.rim.color);
+    fill(t.left, t.top, t.right, t.bottom, ts.plate.color);
   }
   // fences
   for (const f of map.fences ?? []) {

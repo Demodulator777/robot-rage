@@ -7,6 +7,7 @@
 //
 import { LPropList, LList, sym, num, lingoString } from './lingo';
 import { isCustomProp, customProps, registerCustomProp, type CustomPropDef } from './props3d';
+import type { PitStyle, SpikeTrapStyle, FirePitStyle } from './trapstyles';
 
 // Coordinates are the hidden collision maps' own pixels (locH/locV), the same units the
 // arena's sprites use: MONDO's left/top/right/bottom are map pixels, and the 3D world is
@@ -34,12 +35,24 @@ export interface Wall extends Rect {
   height: number;
 }
 
+/** The floor pit's rect; its look is separately customisable (trapstyles.ts). */
+export interface Pit extends Rect {
+  style?: PitStyle;
+}
+
+/** A spike trap's plate rect; its look is separately customisable (trapstyles.ts). */
+export interface SpikeTrap extends Rect {
+  style?: SpikeTrapStyle;
+}
+
 /** The fire pit (one per map: the arena has a single fire particle system). */
 export interface FirePit {
   h: number;
   v: number;
   /** Grate radius in map pixels. */
   radius: number;
+  /** Its modular look (trapstyles.ts). */
+  style?: FirePitStyle;
 }
 
 /** A fence: a collision line at map h, from v top to v bottom. */
@@ -164,7 +177,7 @@ export interface GameMap {
   name: string;
   walls: Wall[];
   /** The floor pit (one per map: the arena tips a robot through sprite 6). */
-  pit: Rect | null;
+  pit: Pit | null;
   /**
    * Extra holes cut out of the floor: they remove the floor slab and its textures, and a
    * robot that drives over one tips into it. The map's own floor only (an arena map keeps
@@ -173,7 +186,7 @@ export interface GameMap {
   floorHoles?: Rect[];
   firePit: FirePit | null;
   /** Spike traps: a plate that raises spikes under a robot that stays on it. */
-  traps: Rect[];
+  traps: SpikeTrap[];
   fences: Fence[];
   decals: Decal[];
   /** Textures, backdrops and decoration drawn over the arena. */
@@ -537,6 +550,11 @@ function isImageLayer(v: unknown): v is ImageLayer {
   );
 }
 
+/** A trap style is optional; when present it is a plain object (trapstyles.ts resolves it). */
+function isStyleObject(v: unknown): boolean {
+  return v === undefined || (v !== null && typeof v === 'object' && !Array.isArray(v));
+}
+
 /** What a saved map must have; a corrupt entry is dropped rather than drawn. */
 function isMap(v: unknown): v is GameMap {
   if (!v || typeof v !== 'object') return false;
@@ -548,13 +566,13 @@ function isMap(v: unknown): v is GameMap {
     (m.base === undefined || m.base === 'arena') &&
     Array.isArray(m.walls) &&
     m.walls.every((w) => w && [w.left, w.top, w.right, w.bottom, w.height].every((n) => typeof n === 'number')) &&
-    (m.pit === null || (typeof m.pit === 'object' && [m.pit.left, m.pit.top, m.pit.right, m.pit.bottom].every((n) => typeof n === 'number'))) &&
+    (m.pit === null || (typeof m.pit === 'object' && [m.pit.left, m.pit.top, m.pit.right, m.pit.bottom].every((n) => typeof n === 'number') && isStyleObject(m.pit.style))) &&
     (m.floorHoles === undefined ||
       (Array.isArray(m.floorHoles) &&
         m.floorHoles.every((h) => h && [h.left, h.top, h.right, h.bottom].every((n) => typeof n === 'number')))) &&
-    (m.firePit === null || (typeof m.firePit === 'object' && [m.firePit.h, m.firePit.v, m.firePit.radius].every((n) => typeof n === 'number'))) &&
+    (m.firePit === null || (typeof m.firePit === 'object' && [m.firePit.h, m.firePit.v, m.firePit.radius].every((n) => typeof n === 'number') && isStyleObject(m.firePit.style))) &&
     Array.isArray(m.traps) &&
-    m.traps.every((t) => t && [t.left, t.top, t.right, t.bottom].every((n) => typeof n === 'number')) &&
+    m.traps.every((t) => t && [t.left, t.top, t.right, t.bottom].every((n) => typeof n === 'number') && isStyleObject(t.style)) &&
     Array.isArray(m.fences) &&
     m.fences.every((f) => f && [f.h, f.top, f.bottom].every((n) => typeof n === 'number')) &&
     Array.isArray(m.decals) &&
@@ -740,6 +758,20 @@ export function getRandomMapName(): string {
   return maps[Math.floor(Math.random() * maps.length)];
 }
 
+/** A style travels as a JSON string on the piece, so old transfer formats stay readable. */
+function readStyleProp(pl: LPropList): Record<string, unknown> | undefined {
+  const raw = pl.getaProp(sym('style'));
+  if (raw === undefined) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(lingoString(raw));
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Serialize a GameMap into a prop-list suitable for P2P transfer. */
 export function serializeMap(map: GameMap): LPropList {
   const pl = new LPropList();
@@ -765,6 +797,7 @@ export function serializeMap(map: GameMap): LPropList {
     pitL.addProp(sym('top'), map.pit.top);
     pitL.addProp(sym('right'), map.pit.right);
     pitL.addProp(sym('bottom'), map.pit.bottom);
+    if (map.pit.style) pitL.addProp(sym('style'), JSON.stringify(map.pit.style));
     pl.addProp(sym('pit'), pitL);
   }
   // floor holes
@@ -784,6 +817,7 @@ export function serializeMap(map: GameMap): LPropList {
     fpL.addProp(sym('h'), map.firePit.h);
     fpL.addProp(sym('v'), map.firePit.v);
     fpL.addProp(sym('radius'), map.firePit.radius);
+    if (map.firePit.style) fpL.addProp(sym('style'), JSON.stringify(map.firePit.style));
     pl.addProp(sym('firePit'), fpL);
   }
   // traps
@@ -794,6 +828,7 @@ export function serializeMap(map: GameMap): LPropList {
     tl.addProp(sym('top'), t.top);
     tl.addProp(sym('right'), t.right);
     tl.addProp(sym('bottom'), t.bottom);
+    if (t.style) tl.addProp(sym('style'), JSON.stringify(t.style));
     trapList.append(tl);
   }
   pl.addProp(sym('traps'), trapList);
@@ -916,7 +951,14 @@ export function deserializeMap(pl: LPropList): GameMap | undefined {
     // pit
     const pitL = pl.getaProp(sym('pit')) as LPropList | undefined;
     if (pitL) {
-      map.pit = { left: num(pitL.getaProp(sym('left'))), top: num(pitL.getaProp(sym('top'))), right: num(pitL.getaProp(sym('right'))), bottom: num(pitL.getaProp(sym('bottom'))) };
+      const style = readStyleProp(pitL);
+      map.pit = {
+        left: num(pitL.getaProp(sym('left'))),
+        top: num(pitL.getaProp(sym('top'))),
+        right: num(pitL.getaProp(sym('right'))),
+        bottom: num(pitL.getaProp(sym('bottom'))),
+        ...(style ? { style: style as PitStyle } : {}),
+      };
     }
 
     // floor holes
@@ -932,7 +974,13 @@ export function deserializeMap(pl: LPropList): GameMap | undefined {
     // firePit
     const fpL = pl.getaProp(sym('firePit')) as LPropList | undefined;
     if (fpL) {
-      map.firePit = { h: num(fpL.getaProp(sym('h'))), v: num(fpL.getaProp(sym('v'))), radius: num(fpL.getaProp(sym('radius'))) };
+      const style = readStyleProp(fpL);
+      map.firePit = {
+        h: num(fpL.getaProp(sym('h'))),
+        v: num(fpL.getaProp(sym('v'))),
+        radius: num(fpL.getaProp(sym('radius'))),
+        ...(style ? { style: style as FirePitStyle } : {}),
+      };
     }
 
     // traps
@@ -940,7 +988,14 @@ export function deserializeMap(pl: LPropList): GameMap | undefined {
     if (trapList && trapList.count > 0) {
       for (let i = 1; i <= trapList.count; i++) {
         const tl = trapList.getAt(i) as LPropList;
-        map.traps.push({ left: num(tl.getaProp(sym('left'))), top: num(tl.getaProp(sym('top'))), right: num(tl.getaProp(sym('right'))), bottom: num(tl.getaProp(sym('bottom'))) });
+        const style = readStyleProp(tl);
+        map.traps.push({
+          left: num(tl.getaProp(sym('left'))),
+          top: num(tl.getaProp(sym('top'))),
+          right: num(tl.getaProp(sym('right'))),
+          bottom: num(tl.getaProp(sym('bottom'))),
+          ...(style ? { style: style as SpikeTrapStyle } : {}),
+        });
       }
     }
 
