@@ -9,6 +9,8 @@ import { transform, vector, type Model, type ModelResource } from '../../directo
 import { LList, LPropList, LVector, contains, rgb, sym, type LSymbol, type LValue } from '../../lingo';
 import { playsound } from '../robotwars/s030-soundscript';
 import { world } from './weapon-util';
+import { currentMap } from '../../custommap';
+import { GROUND, stageX, stageZ } from '../../mapscene';
 
 // global world, gRobot1, gRobot2, gPartDescription, gPlayerNumber
 
@@ -113,72 +115,109 @@ export class LaserBehavior {
           });
           // Oil puddles are models the ray hits but the laser passes through. A limit of 10
           // models can fill up with puddle pieces and hide the robot or wall behind them.
-          const list = world().modelsUnderRay(pos, TRN.zAxis, 64, sym('detailed'));
+          const rayDir = new THREE.Vector3(TRN.zAxis.x, TRN.zAxis.y, TRN.zAxis.z).normalize();
+          const rayOrigin = new THREE.Vector3(pos.x, pos.y, pos.z);
+          const laspos0 = world().model('laserray' + this.suffix).worldPosition;
+
+          let bestDist = Infinity;
+          let bestHitpos: LVector | null = null;
+          let bestNormal: LVector | undefined;
+          let bestIsRobot = false;
           let hitFound = false;
+
+          // 1. Arena models and robot dummy boxes from the Shockwave world.
+          const list = world().modelsUnderRay(pos, TRN.zAxis, 64, sym('detailed'));
           for (let i = 1; i <= list.count; i++) {
             const hit = list.getAt(i) as LPropList;
             const model = hit.getaProp(sym('model')) as Model;
             const parentName = model.parent ? model.parent.name : '';
-            if (
+            const accepted =
               !contains(model.name, 'laserkanon' + this.suffix) &&
               !contains(model.name, 'laserray') &&
               (
-                // Arena models (barrel/st/plan): only accept if visible; skip hidden models on custom maps
-                (contains(model.name, 'barrel') || contains(model.name, 'stad') || contains(model.name, 'plan'))
-                  && model.visibility !== sym('none')
-              ) ||
-              (
-                // Robot dummies: always accept; other models must pass the arena check above
+                (
+                  (contains(model.name, 'barrel') || contains(model.name, 'stad') || contains(model.name, 'plan')) &&
+                  model.visibility !== sym('none')
+                ) ||
                 contains(parentName, 'robot') || contains(parentName, '_sphere') || contains(parentName, 'emphit')
-              )
-            ) {
-              put(model.name);
-              const hitpos = hit.getaProp(sym('isectPosition')) as LVector;
-              const laspos = world().model('laserray' + this.suffix).worldPosition;
-              const dist = hitpos.distanceTo(laspos) / 20.0;
-              world().model('laserray' + this.suffix).transform.scale.z = dist;
-              world().model('laserray' + this.suffix).pointAt(hitpos);
-              pr.emitter.region = new LList([hitpos]);
-              pr.emitter.direction = hit.getaProp(sym('isectNormal')) as LVector;
-              if (contains(parentName, 'robot') && this.pHit === 0) {
-                playsound('laserhit', 255);
-                sendSprite(this.robot2Sp!, 'damage', dot(G.gPartDescription, 'v3', 'skada'), sym('torn'));
-                this.pHit = 1;
-              }
+              );
+            if (!accepted) continue;
+            put(model.name);
+            const hitpos = hit.getaProp(sym('isectPosition')) as LVector;
+            const d = hitpos.distanceTo(laspos0);
+            if (d < bestDist) {
+              bestDist = d;
+              bestHitpos = hitpos;
+              bestNormal = hit.getaProp(sym('isectNormal')) as LVector;
+              bestIsRobot = contains(parentName, 'robot');
               hitFound = true;
-              break;
             }
           }
-          if (!hitFound) {
-            // Fallback: raycast against custom map geometry (testmap group) so the beam
-            // reaches custom floor/walls on custom maps.
-            const testMapGroup = world().world.obj.getObjectByName('testmap');
-            if (testMapGroup) {
-              const raycast = new THREE.Raycaster(
-                new THREE.Vector3(pos.x, pos.y, pos.z),
-                new THREE.Vector3(TRN.zAxis.x, TRN.zAxis.y, TRN.zAxis.z).normalize(),
-              );
-              const hits = raycast.intersectObject(testMapGroup, true);
-              if (hits.length > 0) {
-                const hit = hits[0];
-                const hitpos = new LVector(hit.point.x, hit.point.y, hit.point.z);
-                const laspos = world().model('laserray' + this.suffix).worldPosition;
-                const dist = hitpos.distanceTo(laspos) / 20.0;
-                world().model('laserray' + this.suffix).transform.scale.z = dist;
-                world().model('laserray' + this.suffix).pointAt(hitpos);
-                pr.emitter.region = new LList([hitpos]);
+
+          // 2. Custom map geometry (walls, kerbs, props) in the testmap group.
+          const testMapGroup = world().world.obj.getObjectByName('testmap');
+          if (testMapGroup) {
+            const raycast = new THREE.Raycaster(rayOrigin, rayDir);
+            const hits = raycast.intersectObject(testMapGroup, true);
+            if (hits.length > 0) {
+              const hit = hits[0];
+              if (hit.distance < bestDist) {
+                bestDist = hit.distance;
+                bestHitpos = new LVector(hit.point.x, hit.point.y, hit.point.z);
+                if (hit.face) {
+                  const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+                  bestNormal = new LVector(n.x, n.y, n.z);
+                }
+                bestIsRobot = false;
                 hitFound = true;
               }
             }
           }
-          if (!hitFound) {
+
+          // 3. Map fences (collision-only lines) treated as vertical walls.
+          const map = currentMap();
+          if (map?.fences?.length) {
+            const ray = new THREE.Ray(rayOrigin, rayDir);
+            for (const f of map.fences) {
+              const cx = stageX(f.h);
+              const z0 = stageZ(f.top);
+              const z1 = stageZ(f.bottom);
+              const box = new THREE.Box3(
+                new THREE.Vector3(cx - 10, GROUND, Math.min(z0, z1)),
+                new THREE.Vector3(cx + 10, GROUND + 200, Math.max(z0, z1)),
+              );
+              const pt = new THREE.Vector3();
+              if (!ray.intersectBox(box, pt)) continue;
+              if (rayDir.dot(pt.clone().sub(rayOrigin)) <= 0) continue;
+              const d = pt.distanceTo(rayOrigin);
+              if (d < bestDist) {
+                bestDist = d;
+                bestHitpos = new LVector(pt.x, pt.y, pt.z);
+                bestNormal = new LVector(rayDir.x, 0, rayDir.z); // rough normal
+                bestIsRobot = false;
+                hitFound = true;
+              }
+            }
+          }
+
+          if (hitFound && bestHitpos) {
+            const dist = bestHitpos.distanceTo(laspos0) / 20.0;
+            world().model('laserray' + this.suffix).transform.scale.z = dist;
+            world().model('laserray' + this.suffix).pointAt(bestHitpos);
+            pr.emitter.region = new LList([bestHitpos]);
+            if (bestNormal) pr.emitter.direction = bestNormal;
+            if (bestIsRobot && this.pHit === 0) {
+              playsound('laserhit', 255);
+              sendSprite(this.robot2Sp!, 'damage', dot(G.gPartDescription, 'v3', 'skada'), sym('torn'));
+              this.pHit = 1;
+            }
+          } else {
             // No surface found: extend the beam to its full length instead of leaving
             // a stale/shortened beam from a previous frame.
-            const laspos = world().model('laserray' + this.suffix).worldPosition;
             const end = new LVector(
-              laspos.x + TRN.zAxis.x * 2500,
-              laspos.y + TRN.zAxis.y * 2500,
-              laspos.z + TRN.zAxis.z * 2500,
+              laspos0.x + TRN.zAxis.x * 2500,
+              laspos0.y + TRN.zAxis.y * 2500,
+              laspos0.z + TRN.zAxis.z * 2500,
             );
             world().model('laserray' + this.suffix).transform.scale.z = 125;
             world().model('laserray' + this.suffix).pointAt(end);
