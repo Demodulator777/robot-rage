@@ -4,8 +4,9 @@
 // it meets the other robot does v3's damage.
 
 import { G, dot, member, put, sendSprite, sprite, the } from '../../director';
+import * as THREE from 'three';
 import { transform, vector, type Model, type ModelResource } from '../../director/s3d';
-import { LList, LPropList, contains, rgb, sym, type LSymbol, type LValue, type LVector } from '../../lingo';
+import { LList, LPropList, LVector, contains, rgb, sym, type LSymbol, type LValue } from '../../lingo';
 import { playsound } from '../robotwars/s030-soundscript';
 import { world } from './weapon-util';
 
@@ -113,6 +114,7 @@ export class LaserBehavior {
           // Oil puddles are models the ray hits but the laser passes through. A limit of 10
           // models can fill up with puddle pieces and hide the robot or wall behind them.
           const list = world().modelsUnderRay(pos, TRN.zAxis, 64, sym('detailed'));
+          let hitFound = false;
           for (let i = 1; i <= list.count; i++) {
             const hit = list.getAt(i) as LPropList;
             const model = hit.getaProp(sym('model')) as Model;
@@ -120,7 +122,15 @@ export class LaserBehavior {
             if (
               !contains(model.name, 'laserkanon' + this.suffix) &&
               !contains(model.name, 'laserray') &&
-              (contains(model.name, 'barrel') || contains(model.name, 'stad') || contains(model.name, 'plan') || contains(parentName, 'robot') || contains(parentName, '_sphere') || contains(parentName, 'emphit'))
+              (
+                // Arena models (barrel/st/plan): only accept if visible; skip hidden models on custom maps
+                (contains(model.name, 'barrel') || contains(model.name, 'stad') || contains(model.name, 'plan'))
+                  && model.visibility !== sym('none')
+              ) ||
+              (
+                // Robot dummies: always accept; other models must pass the arena check above
+                contains(parentName, 'robot') || contains(parentName, '_sphere') || contains(parentName, 'emphit')
+              )
             ) {
               put(model.name);
               const hitpos = hit.getaProp(sym('isectPosition')) as LVector;
@@ -135,8 +145,43 @@ export class LaserBehavior {
                 sendSprite(this.robot2Sp!, 'damage', dot(G.gPartDescription, 'v3', 'skada'), sym('torn'));
                 this.pHit = 1;
               }
+              hitFound = true;
               break;
             }
+          }
+          if (!hitFound) {
+            // Fallback: raycast against custom map geometry (testmap group) so the beam
+            // reaches custom floor/walls on custom maps.
+            const testMapGroup = world().world.obj.getObjectByName('testmap');
+            if (testMapGroup) {
+              const raycast = new THREE.Raycaster(
+                new THREE.Vector3(pos.x, pos.y, pos.z),
+                new THREE.Vector3(TRN.zAxis.x, TRN.zAxis.y, TRN.zAxis.z).normalize(),
+              );
+              const hits = raycast.intersectObject(testMapGroup, true);
+              if (hits.length > 0) {
+                const hit = hits[0];
+                const hitpos = new LVector(hit.point.x, hit.point.y, hit.point.z);
+                const laspos = world().model('laserray' + this.suffix).worldPosition;
+                const dist = hitpos.distanceTo(laspos) / 20.0;
+                world().model('laserray' + this.suffix).transform.scale.z = dist;
+                world().model('laserray' + this.suffix).pointAt(hitpos);
+                pr.emitter.region = new LList([hitpos]);
+                hitFound = true;
+              }
+            }
+          }
+          if (!hitFound) {
+            // No surface found: extend the beam to its full length instead of leaving
+            // a stale/shortened beam from a previous frame.
+            const laspos = world().model('laserray' + this.suffix).worldPosition;
+            const end = new LVector(
+              laspos.x + TRN.zAxis.x * 2500,
+              laspos.y + TRN.zAxis.y * 2500,
+              laspos.z + TRN.zAxis.z * 2500,
+            );
+            world().model('laserray' + this.suffix).transform.scale.z = 125;
+            world().model('laserray' + this.suffix).pointAt(end);
           }
         }
         if (the.milliSeconds > this.pstartTime + 1200) {

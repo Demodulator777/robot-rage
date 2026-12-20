@@ -829,6 +829,7 @@ export class VapenV42 {
       const impact = sphereModel('ionlanceimpact' + this.sp, 12, core ?? sheath);
       impact.worldPosition = last;
       if (follow) follow.addChild(impact);
+      renderAfterFloor(impact);
       this.beamParts.push(impact);
     }
     const started = now();
@@ -954,6 +955,14 @@ export class VapenV42 {
     if (this.beamParts.length > 0 && t > this.pBeamEnd) {
       for (const m of this.beamParts) if (world().model(m.name)) world().deleteModel(m);
       this.beamParts = [];
+    }
+    // Keep the beam above floor textures even if a model rebuild reset its render order.
+    for (const m of this.beamParts) {
+      if (!world().model(m.name)) continue;
+      m.sync();
+      m.obj.traverse((o: any) => {
+        if (o?.isMesh) o.renderOrder = 20;
+      });
     }
     if (this.beamShot) {
       if (t > this.pBeamEnd) {

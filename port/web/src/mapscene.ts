@@ -1417,7 +1417,10 @@ function buildImageLayers(group: THREE.Group, map: GameMap) {
     // nails, shields), which have the default render order 0, so they do not paint
     // over them. Upright layers stay on top (20+). Decals and hazard bars (0) still
     // draw over the floor.
-    mesh.renderOrder = (layer.mode === 'floor' ? -10 : 20) + index;
+    // Floor layers use a bounded negative order so they never creep above beams or
+    // upright layers as more images are added; upright layers stack deterministically
+    // at 20+index. Beams render at 20, above all floor textures.
+    mesh.renderOrder = layer.mode === 'floor' ? -11 : 20 + index;
     group.add(mesh);
   });
 }
