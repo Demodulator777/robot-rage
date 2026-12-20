@@ -648,7 +648,7 @@ export async function getMyRobotNames(sessionId?: string | null): Promise<string
 export function saveMap(map: GameMap, displayName?: string) {
   if (!mapsCache) mapsCache = readLocalMaps();
   mapsCache[map.name.toLowerCase()] = map;
-  writeLocalMaps(mapsCache);
+  try { writeLocalMaps(mapsCache); } catch { /* storage quota: keep in memory */ }
   const sid = mapSession();
   const token = adminToken();
   fetch('/maps/save', {
