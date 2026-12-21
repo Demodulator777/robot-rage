@@ -898,15 +898,24 @@ export function findMap(name: string): GameMap | undefined {
 
 /** Fetch the logged-in member's robot names (for choosing a map's display name). */
 export async function getMyRobotNames(sessionId?: string | null): Promise<string[]> {
+  const robots = await getMyRobots(sessionId);
+  return robots.map((r) => r.robotname);
+}
+
+/** Fetch the logged-in member's robots (id and name) for choosing one to race with. */
+export async function getMyRobots(sessionId?: string | null): Promise<{ robotid: number; robotname: string }[]> {
   const sid = sessionId ?? mapSession();
   if (!sid) return [];
   try {
     const text = await mainAsp({ action: 'getmyrobots', sessionid: sid, uniquecode: '' });
-    const names: string[] = [];
-    const re = /robotname:\s*"([^"]*)"/g;
+    const out: { robotid: number; robotname: string }[] = [];
+    const re = /#robotid:\s*(\d+)[^\]]*#robotname:\s*"([^"]*)"/g;
     let m: RegExpExecArray | null;
-    while ((m = re.exec(text)) !== null) names.push(m[1]);
-    return names;
+    while ((m = re.exec(text)) !== null) {
+      const id = Number(m[1]);
+      if (Number.isFinite(id) && id > 0) out.push({ robotid: id, robotname: m[2] });
+    }
+    return out;
   } catch { return []; }
 }
 

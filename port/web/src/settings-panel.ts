@@ -12,7 +12,7 @@
 import type { Player } from './director';
 import { onTouchMode, touchMode } from './mobile';
 import { anySettingChanged, changeSetting, resetSettings, savedSetting, setByAddress, setting, type SettingKey } from './settings';
-import { getLapTimes, racetrackNames, type LapEntry } from './mapdata';
+import { getLapTimes, getMyRobots, racetrackNames, type LapEntry } from './mapdata';
 import { isPaintshop, uploadPaintshopImage } from './paintshop-upload';
 import { sym } from './lingo/values';
 
@@ -315,14 +315,70 @@ export function installSettings(player: Player) {
       changed('raceTrack', trackSelect.value);
       void loadBoard();
     });
-    startBtn.addEventListener('click', () => {
+    startBtn.addEventListener('click', async () => {
       changed('gameMode', 'race');
       changed('raceTrack', trackSelect.value);
-      const p = new URLSearchParams();
-      p.set('map', trackSelect.value);
-      p.set('parts', 'r1,h2,ma1,b1,v6');
-      p.set('pos', 'f');
-      location.href = `index?${p.toString()}`;
+      const track = trackSelect.value;
+      const g = player.globals as any;
+      let sid = '';
+      try { sid = String(g?.gLobby?.getaProp?.(sym('session')) ?? ''); } catch { sid = ''; }
+      const robots = sid ? await getMyRobots(sid) : [];
+
+      const overlay = document.createElement('div');
+      overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:10000;';
+      const box = document.createElement('div');
+      box.style.cssText = 'background:#14171b;border:1px solid #333c47;border-radius:8px;padding:16px;min-width:280px;max-width:90vw;';
+      const title = document.createElement('h3');
+      title.textContent = 'Choose a robot';
+      title.style.margin = '0 0 8px';
+      const hint = document.createElement('p');
+      hint.style.cssText = 'margin:0 0 10px;color:#888;font-size:12px;';
+      hint.textContent = robots.length
+        ? 'Pick one of your robots to race with.'
+        : 'You are not logged in, so the test robot is used. Log in to race with your own robot.';
+      const select = document.createElement('select');
+      select.style.cssText = 'width:100%;background:#222;color:#ddd;border:1px solid #444;border-radius:3px;font:inherit;padding:4px;';
+      const testOpt = document.createElement('option');
+      testOpt.value = '';
+      testOpt.textContent = 'Test robot (Crusher)';
+      select.append(testOpt);
+      for (const r of robots) {
+        const opt = document.createElement('option');
+        opt.value = String(r.robotid);
+        opt.textContent = r.robotname;
+        select.append(opt);
+      }
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;margin-top:12px;';
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'done';
+      cancel.textContent = 'Cancel';
+      const go = document.createElement('button');
+      go.type = 'button';
+      go.className = 'done';
+      go.textContent = 'Start';
+      go.style.background = '#c33';
+      cancel.addEventListener('click', () => overlay.remove());
+      go.addEventListener('click', () => {
+        const p = new URLSearchParams();
+        p.set('map', track);
+        const robotId = select.value;
+        if (robotId) {
+          p.set('session', sid);
+          p.set('robotid', robotId);
+        } else {
+          p.set('parts', 'r1,h2,ma1,b1,v6');
+          p.set('pos', 'f');
+        }
+        overlay.remove();
+        location.href = `index?${p.toString()}`;
+      });
+      row.append(cancel, go);
+      box.append(title, hint, select, row);
+      overlay.append(box);
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+      document.body.append(overlay);
     });
     raceSection.append(raceHeading, raceHint, raceRow, board);
     dialog.append(raceSection);

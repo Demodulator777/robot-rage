@@ -163,7 +163,19 @@ async function main() {
   // What the login and garage leave: the session, the robot, the part table...
   let account: Account | null = null;
   if (!query.get('parts') && !watch) {
-    account = await login(query.get('user') ?? 'tester@home.lan', query.get('pass') ?? 'rage2005', query.get('robot'));
+    const sid = query.get('session');
+    const rid = Number(query.get('robotid'));
+    if (sid && Number.isFinite(rid) && rid > 0) {
+      try {
+        const robot = value(await mainAsp({ action: 'getrobot', sessionid: sid, robotid: rid })) as LPropList;
+        if (prop(robot, 'err') !== 0) throw new Error('bad robot');
+        const map = await mainAsp({ action: 'getrobotmap', sessionid: sid, robotid: rid });
+        account = { sid, memberId: 0, robot, map };
+      } catch {
+        account = null;
+      }
+    }
+    if (!account) account = await login(query.get('user') ?? 'tester@home.lan', query.get('pass') ?? 'rage2005', query.get('robot'));
   }
   let ud = account?.robot ?? offlineRobot();
   // Guard against a server-stored robot with an empty/invalid propertyList (no parts):
