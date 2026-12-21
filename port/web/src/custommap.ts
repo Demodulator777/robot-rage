@@ -222,6 +222,8 @@ interface LapRaceState {
   key: string;
   target: number;
   done: number;
+  /** True after the first forward crossing of the line: lap 1 timing has started. */
+  started: boolean;
   lapStart: number;
   last: number | null;
   best: number | null;
@@ -240,7 +242,7 @@ export function resetLapRace() {
   if (lapHud) lapHud.style.display = 'none';
 }
 
-const bestLapKey = (name: string) => 'robotrage.bestLap.' + name.toLowerCase();
+const bestLapKey = (name: string) => 'robotrage.bestLap.v2.' + name.toLowerCase();
 
 function formatLapTime(ms: number): string {
   const total = Math.max(0, Math.round(ms));
@@ -290,6 +292,7 @@ export function updateLapRace() {
       key,
       target,
       done: 0,
+      started: false,
       lapStart: now,
       last: null,
       best,
@@ -319,16 +322,22 @@ export function updateLapRace() {
         const cv = st.prevV + (v - st.prevV) * t;
         const lat = (ch - line.h) * dx + (cv - line.v) * dy;
         if (Math.abs(lat) <= line.length / 2 + 8) {
-          const lapTime = now - st.lapStart;
-          if (lapTime > 1000) {
-            st.last = lapTime;
+          if (!st.started) {
+            // The first crossing starts the race: it does not count as a lap.
+            st.started = true;
             st.lapStart = now;
-            st.done++;
-            if (st.best === null || lapTime < st.best) {
-              st.best = lapTime;
-              try { localStorage.setItem(bestLapKey(map.name), String(lapTime)); } catch { /* ignore */ }
+          } else {
+            const lapTime = now - st.lapStart;
+            if (lapTime > 1000) {
+              st.last = lapTime;
+              st.lapStart = now;
+              st.done++;
+              if (st.best === null || lapTime < st.best) {
+                st.best = lapTime;
+                try { localStorage.setItem(bestLapKey(map.name), String(lapTime)); } catch { /* ignore */ }
+              }
+              if (st.done >= st.target) st.finished = true;
             }
-            if (st.done >= st.target) st.finished = true;
           }
         }
       }
@@ -340,6 +349,10 @@ export function updateLapRace() {
     st.shown = now;
     if (st.finished) {
       lapHud.textContent = `Race complete!  Best ${formatLapTime(st.best ?? 0)}  (${st.target} laps)`;
+    } else if (!st.started) {
+      lapHud.textContent =
+        `Lap 1/${st.target}   Cross the line to start   ` +
+        `Best ${st.best !== null ? formatLapTime(st.best) : '-:--.--'}`;
     } else {
       const lapNum = Math.min(st.done + 1, st.target);
       lapHud.textContent =
