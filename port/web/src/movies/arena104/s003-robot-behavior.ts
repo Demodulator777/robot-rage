@@ -16,6 +16,7 @@ import {
   type LValue,
 } from '../../lingo';
 import { getFallBounds, isOnMapFloor } from '../../robot';
+import { currentMap } from '../../custommap';
 import { calculateMaxSpeed } from '../robotwars/s013-robot-descriptions';
 import { playsound } from '../robotwars/s030-soundscript';
 import { updateRobotTexture } from '../robotwars/s006-3d-scripts';
@@ -177,6 +178,18 @@ export class RobotBehavior extends Behavior {
       if (this.sp === 20) {
         this.robotNumber = 1;
         this.pRobot = G.gRobot1;
+      }
+    }
+    // A map can give its own start grid (map pixels), e.g. behind the start/finish line.
+    const mapStarts = currentMap()?.starts;
+    if (mapStarts?.length) {
+      const slot = this.sp === 10 ? 0 : this.sp === 20 ? 1 : -1;
+      if (slot >= 0 && mapStarts[Math.min(slot, mapStarts.length - 1)]) {
+        const st = mapStarts[Math.min(slot, mapStarts.length - 1)];
+        // Map pixels to the behavior's own units (locH = 1200 + x/4, locV = 200 + y/4).
+        this.x = (st.h - 1200) * 4;
+        this.y = (st.v - 200) * 4;
+        if (st.angle !== undefined) this.angle = st.angle;
       }
     }
     // Put the robot's marker on its start position now, so the first floor test

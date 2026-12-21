@@ -601,7 +601,8 @@ function addRotatedRectBands(img: DImage, dirIndex: number, cx: number, cy: numb
     const n = rotVec(origNormals[i].x, origNormals[i].y, deg);
     const idx = Math.abs(n.x) >= Math.abs(n.y) ? (n.x >= 0 ? 0 : 1) : (n.y >= 0 ? 2 : 3);
     if (idx !== dirIndex) continue;
-    fillRotatedRect(img, mid.x, mid.y, FACE, len, angle, bounds);
+    // The band runs along the face: its length is the edge length and its thickness is FACE.
+    fillRotatedRect(img, mid.x, mid.y, len, FACE, angle, bounds);
   }
 }
 

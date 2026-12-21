@@ -305,6 +305,8 @@ export interface GameMap {
   laps?: number;
   /** Lap race: the line a robot must cross forward to complete a lap. */
   lapLine?: LapLine;
+  /** Start grid positions in map pixels, robot 1 first (absent means the arena start points). */
+  starts?: { h: number; v: number; angle?: number }[];
   /** Whether an admin has promoted this shared map into the game's map rotation. */
   inGame?: boolean;
 }
@@ -532,6 +534,11 @@ export function trackMap(): GameMap {
     floorPieces,
     laps: 10,
     lapLine: { h: finish.h, v: finish.v, rotation: 135, length: W },
+    // Two grid slots just behind the start/finish line, facing along the track.
+    starts: [
+      { h: finish.h - r2 * 55 - r2 * 30, v: finish.v - r2 * 55 + r2 * 30, angle: 45 },
+      { h: finish.h - r2 * 115 + r2 * 30, v: finish.v - r2 * 115 - r2 * 30, angle: 45 },
+    ],
   };
 }
 
@@ -849,6 +856,14 @@ function isMap(v: unknown): v is GameMap {
     (m.lapLine === undefined ||
       (typeof m.lapLine === 'object' &&
         [m.lapLine.h, m.lapLine.v, m.lapLine.rotation, m.lapLine.length].every((n) => typeof n === 'number' && Number.isFinite(n)))) &&
+    (m.starts === undefined ||
+      (Array.isArray(m.starts) &&
+        m.starts.every(
+          (s) =>
+            s &&
+            [s.h, s.v].every((n) => typeof n === 'number' && Number.isFinite(n)) &&
+            (s.angle === undefined || typeof s.angle === 'number'),
+        ))) &&
     (m.inGame === undefined || typeof m.inGame === 'boolean')
   );
 }
@@ -1199,6 +1214,17 @@ export function serializeMap(map: GameMap): LPropList {
     ll.addProp(sym('length'), map.lapLine.length);
     pl.addProp(sym('lapLine'), ll);
   }
+  if (map.starts?.length) {
+    const startList = new LList();
+    for (const s of map.starts) {
+      const sl = new LPropList();
+      sl.addProp(sym('h'), s.h);
+      sl.addProp(sym('v'), s.v);
+      sl.addProp(sym('angle'), s.angle ?? 0);
+      startList.append(sl);
+    }
+    pl.addProp(sym('starts'), startList);
+  }
   return pl;
 }
 
@@ -1418,6 +1444,18 @@ export function deserializeMap(pl: LPropList): GameMap | undefined {
         rotation: num(ll.getaProp(sym('rotation'))),
         length: num(ll.getaProp(sym('length'))),
       };
+    }
+    const startList = pl.getaProp(sym('starts')) as LList | undefined;
+    if (startList && startList.count > 0) {
+      map.starts = [];
+      for (let i = 1; i <= startList.count; i++) {
+        const sl = startList.getAt(i) as LPropList;
+        map.starts.push({
+          h: num(sl.getaProp(sym('h'))),
+          v: num(sl.getaProp(sym('v'))),
+          angle: num(sl.getaProp(sym('angle'))),
+        });
+      }
     }
 
     return map;
