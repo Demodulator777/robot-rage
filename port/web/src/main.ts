@@ -280,14 +280,19 @@ async function main() {
           resetCustomMap();
           G.gCustomMap = undefined;
         } catch { /* ignore */ }
-        // Leave the arena's layout hook behind so it cannot re-add in-arena and hide
-        // the Settings and Racing links after the movie changes.
+        // Leave the arena's layout and render hooks behind so the stage resets to the
+        // garage's normal size and the links are not hidden after the movie changes.
         try { (player as any).layoutHook = undefined; } catch { /* ignore */ }
+        try { (player as any).renderHook = undefined; } catch { /* ignore */ }
         document.documentElement.classList.remove('in-arena');
+        try { player.layout(); } catch { /* ignore */ }
         // The garage is the robot list (login013_ `listrobots`), not the workshop (factory0604).
         player.goMovie('login013_', 'listrobots');
-        // Make sure the links stay visible once the movie has actually switched.
-        setTimeout(() => document.documentElement.classList.remove('in-arena'), 0);
+        // Reset again once the movie has actually switched.
+        setTimeout(() => {
+          document.documentElement.classList.remove('in-arena');
+          try { player.layout(); } catch { /* ignore */ }
+        }, 0);
       });
       document.body.append(quit);
     }
