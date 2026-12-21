@@ -281,7 +281,8 @@ async function main() {
           G.gCustomMap = undefined;
         } catch { /* ignore */ }
         document.documentElement.classList.remove('in-arena');
-        player.goMovie('factory0604');
+        // The garage is the robot list (login013_ `listrobots`), not the workshop (factory0604).
+        player.goMovie('login013_', 'listrobots');
       });
       document.body.append(quit);
     }
