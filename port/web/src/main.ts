@@ -29,7 +29,7 @@ import { latin1Text } from './director/net';
 import { LList, LPropList, TAB, item, itemCount, lingoString, propList, setItemDelimiter, sym, value, type LValue } from './lingo';
 import './movies';
 import { createPartDescription } from './movies/robotwars/s049-part-description';
-import { installCustomMap2D, useMap } from './custommap';
+import { cleanupLapRace, installCustomMap2D, resetCustomMap, useMap } from './custommap';
 import { deserializeMap, findMap, mapsReady, refreshMaps, serializeMap, ensureMapSession, ensureAdminToken, type GameMap } from './mapdata';
 import { propsReady, refreshProps as refreshPropsFromServer, getProp } from './propdata';
 import { isCustomProp, isGeneratedProp } from './props3d';
@@ -272,7 +272,16 @@ async function main() {
       quit.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:10001;padding:6px 10px;border:1px solid #555;border-radius:4px;background:#14171b;color:#fff;font:12px sans-serif;cursor:pointer;';
       quit.addEventListener('click', () => {
         try { changeSetting('gameMode', 'battle'); } catch { /* ignore */ }
-        location.href = 'game.html';
+        // Remove every race overlay, then go straight back to the garage.
+        try { cleanupLapRace(); } catch { /* ignore */ }
+        for (const el of document.querySelectorAll('#touch-controls, #rr-race-hud-style')) el.remove();
+        quit.remove();
+        try {
+          resetCustomMap();
+          G.gCustomMap = undefined;
+        } catch { /* ignore */ }
+        document.documentElement.classList.remove('in-arena');
+        player.goMovie('factory0604');
       });
       document.body.append(quit);
     }

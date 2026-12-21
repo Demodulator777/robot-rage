@@ -244,6 +244,32 @@ let lapRace: LapRaceState | null = null;
 let lapHud: HTMLDivElement | null = null;
 let lapBoard: HTMLDivElement | null = null;
 let countdownEl: HTMLDivElement | null = null;
+let hudStyle: HTMLStyleElement | null = null;
+
+const HUD_CSS = `
+#lap-race-hud { position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:9999; padding:9px 24px; color:#d8f6ff; font:700 15px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:center;
+  background: linear-gradient(145deg, rgba(5,10,20,0.9), rgba(8,20,35,0.9)); border:1px solid rgba(0,255,255,0.55);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  box-shadow: 0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); text-shadow: 0 0 8px rgba(0,255,255,0.45); }
+#lap-race-top10 { position:fixed; top:12px; right:12px; z-index:9999; padding:10px 14px 12px; min-width:190px; color:#d8f6ff; font:600 12px/1.55 ui-monospace,Consolas,monospace; white-space:nowrap; pointer-events:none;
+  background: linear-gradient(160deg, rgba(4,26,40,0.9), rgba(4,12,22,0.94)); border:1px solid rgba(0,255,255,0.35);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+  box-shadow: inset 0 0 24px rgba(0,255,255,0.06), 0 8px 20px rgba(0,0,0,0.35); }
+#lap-race-top10 > div:first-child { color:#ffe66d; margin-bottom:4px; font-weight:800; letter-spacing:0.06em; text-transform:uppercase; text-shadow:0 0 8px rgba(255,220,60,0.4); }
+#race-countdown { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); z-index:10000; padding:30px 64px; color:#ffe66d; text-align:center;
+  background: radial-gradient(circle at 50% 0%, rgba(0,240,255,0.18), rgba(4,8,16,0.96) 70%); border:2px solid #00f0ff;
+  clip-path: polygon(18px 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%, 0 18px);
+  font:900 68px/1 ui-monospace,Consolas,monospace; letter-spacing:0.12em;
+  text-shadow: 0 0 12px #ffd24a, 0 0 30px rgba(255,90,0,0.6); box-shadow: 0 0 30px rgba(0,255,255,0.45), inset 0 0 40px rgba(0,255,255,0.08); }
+`;
+
+function ensureHudStyle() {
+  if (hudStyle || typeof document === 'undefined') return;
+  hudStyle = document.createElement('style');
+  hudStyle.id = 'rr-race-hud-style';
+  hudStyle.textContent = HUD_CSS;
+  document.head.append(hudStyle);
+}
 let lapTop: LapEntry[] = [];
 let lapTopMap = '';
 let lapTopLeague: RaceLeague | null = null;
@@ -257,6 +283,14 @@ export function resetLapRace() {
   lapTopSeq++;
   if (lapHud) lapHud.style.display = 'none';
   if (lapBoard) lapBoard.style.display = 'none';
+}
+
+/** Remove the race HUD, board and countdown from the page (leaving the race). */
+export function cleanupLapRace() {
+  resetLapRace();
+  lapHud?.remove(); lapHud = null;
+  lapBoard?.remove(); lapBoard = null;
+  countdownEl?.remove(); countdownEl = null;
 }
 
 /** True while the 3, 2, 1, RAGE countdown is running. */
@@ -323,18 +357,14 @@ function formatLapTime(timeMs: number): string {
 /** Draw the track's all-time top 10 board at the top right. */
 function renderLapBoard() {
   if (!lapBoard) {
+    ensureHudStyle();
     lapBoard = document.createElement('div');
     lapBoard.id = 'lap-race-top10';
-    lapBoard.style.cssText =
-      'position:fixed;top:10px;right:10px;z-index:9999;padding:7px 12px;min-width:170px;' +
-      'background:rgba(8,10,14,0.72);border:1px solid rgba(255,255,255,0.22);border-radius:6px;' +
-      'color:#fff;font:600 12px/1.45 ui-monospace,Consolas,monospace;white-space:nowrap;pointer-events:none;';
     document.body.append(lapBoard);
   }
   lapBoard.style.display = '';
   lapBoard.replaceChildren();
   const heading = document.createElement('div');
-  heading.style.cssText = 'color:#ffd24a;margin-bottom:2px;';
   heading.textContent = `Top 10 all-time — ${map.name}${lapTopLeague ? ' (' + lapTopLeague + ')' : ''}`;
   lapBoard.append(heading);
   if (!lapTop.length) {
@@ -396,12 +426,9 @@ export function updateLapRace() {
     return;
   }
   if (!lapHud) {
+    ensureHudStyle();
     lapHud = document.createElement('div');
     lapHud.id = 'lap-race-hud';
-    lapHud.style.cssText =
-      'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:9999;padding:6px 14px;' +
-      'background:rgba(8,10,14,0.72);border:1px solid rgba(255,255,255,0.22);border-radius:6px;' +
-      'color:#fff;font:600 15px ui-monospace,Consolas,monospace;white-space:nowrap;pointer-events:none;text-align:center;';
     document.body.append(lapHud);
   }
   lapHud.style.display = '';
@@ -450,8 +477,9 @@ export function updateLapRace() {
       else if (remaining > 2000) text = '2';
       else if (remaining > 1000) text = '1';
       if (!countdownEl) {
+        ensureHudStyle();
         countdownEl = document.createElement('div');
-        countdownEl.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:10000;padding:28px 56px;background:#000;color:#ff0;border:4px solid #ff0;border-radius:6px;font:900 64px/1 ui-monospace,Consolas,monospace;text-align:center;box-shadow:0 0 0 4px #000;';
+        countdownEl.id = 'race-countdown';
         document.body.append(countdownEl);
       }
       countdownEl.style.display = '';
