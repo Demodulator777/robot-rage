@@ -372,8 +372,10 @@ export function installSettings(player: Player) {
         p.set('map', track);
         const robotId = select.value;
         if (robotId) {
-          p.set('session', sid);
-          p.set('robotid', robotId);
+          try {
+            sessionStorage.setItem('rr_race_session', sid);
+            sessionStorage.setItem('rr_race_robotid', robotId);
+          } catch { /* ignore */ }
         } else {
           p.set('parts', 'r1,h2,ma1,b1,v6');
           p.set('pos', 'f');

@@ -164,14 +164,15 @@ async function main() {
   // What the login and garage leave: the session, the robot, the part table...
   let account: Account | null = null;
   if (!query.get('parts') && !watch) {
-    const sid = query.get('session');
-    const rid = Number(query.get('robotid'));
+    const sid = query.get('session') || sessionStorage.getItem('rr_race_session');
+    const rid = Number(query.get('robotid') || sessionStorage.getItem('rr_race_robotid'));
     if (sid && Number.isFinite(rid) && rid > 0) {
       try {
         const robot = value(await mainAsp({ action: 'getrobot', sessionid: sid, robotid: rid })) as LPropList;
         if (prop(robot, 'err') !== 0) throw new Error('bad robot');
         const map = await mainAsp({ action: 'getrobotmap', sessionid: sid, robotid: rid });
         account = { sid, memberId: 0, robot, map };
+        try { sessionStorage.removeItem('rr_race_session'); sessionStorage.removeItem('rr_race_robotid'); } catch { /* ignore */ }
       } catch {
         account = null;
       }
