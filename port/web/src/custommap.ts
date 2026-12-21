@@ -264,6 +264,11 @@ export function raceCountdownActive(): boolean {
   return !!lapRace && !lapRace.started;
 }
 
+/** True once the race is finished. */
+export function raceFinished(): boolean {
+  return !!lapRace && lapRace.finished;
+}
+
 /** Reset lap state after a crash respawn on a racetrack: the robot returns to the
  *  start grid, so the in-progress lap must not count until the checkpoint is hit again. */
 export function respawnLapRace() {
@@ -398,7 +403,7 @@ export function updateLapRace() {
   }
   lapHud.style.display = '';
   if (!lapBoard) renderLapBoard();
-  else lapBoard.style.display = '';
+  if (lapBoard) lapBoard.style.display = (lapRace?.finished) ? '' : 'none';
   const sp = sprite(10);
   const h = Number(sp?.locH);
   const v = Number(sp?.locV);

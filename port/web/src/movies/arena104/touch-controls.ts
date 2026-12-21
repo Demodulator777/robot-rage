@@ -25,6 +25,7 @@ import { sym, type LSymbol } from '../../lingo';
 import { onTouchMode, safeInsets } from '../../mobile';
 import { setting } from '../../settings';
 import { MainFramescript } from './s002-main-framescript';
+import { raceFinished } from '../../custommap';
 import { BackyardFramescript } from './s004-backyard-framescript';
 import { PANEL_TOP } from './enhancements';
 
@@ -464,6 +465,10 @@ class TouchControls {
   }
 
   private update() {
+    if (this.raceMode && raceFinished()) {
+      if (this.shown) { this.shown = false; this.root.classList.remove('up'); this.releaseAll(); }
+      return;
+    }
     const show = playing(this.p);
     if (show !== this.shown) {
       this.shown = show;

@@ -275,8 +275,6 @@ async function main() {
         location.href = 'game.html';
       });
       document.body.append(quit);
-      // Race mode fills the screen on phones: hide the browser's own bars.
-      try { void document.documentElement.requestFullscreen?.(); } catch { /* ignore */ }
     }
   }
   // A watched match's host publishes its arena as P2P_MapData before the match starts;
