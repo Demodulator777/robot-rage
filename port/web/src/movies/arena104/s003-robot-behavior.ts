@@ -179,6 +179,9 @@ export class RobotBehavior extends Behavior {
         this.pRobot = G.gRobot1;
       }
     }
+    // Put the robot's marker on its start position now, so the first floor test
+    // (handleMove) uses the start point and not the marker's old place.
+    sprite(this.sp).loc = VectorToPoint(vector(this.x, 0, this.y));
     this.suffix = '1';
     if (this.robotNumber === 2) {
       this.suffix = '2';
@@ -562,8 +565,11 @@ export class RobotBehavior extends Behavior {
     if (this.floater === 1 && this.bounceCooldown > 0) this.slip = 0.9;
     let krock = 0;
     if (this.state !== s('fall') && this.state !== s('stop')) {
-      // The map's floor, not the original arena's: an extended map or track pieces define it.
-      if (!isOnMapFloor(spr.locH, spr.locV)) {
+      // The map's floor, not the original arena's: an extended map or track pieces define
+      // it. Use the robot's own coordinates (the marker is updated at the end of the tick).
+      const rh = 1200 + this.x / 4;
+      const rv = 200 + this.y / 4;
+      if (!isOnMapFloor(rh, rv)) {
         this.fall();
       }
     }
