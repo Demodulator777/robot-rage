@@ -23,6 +23,7 @@
 // game's; L switches widescreen / 4:3 (movies/arena104/enhancements.ts).
 
 import { G, boot, loadSystemFonts, member, newMultiuser, type MultiuserXtra } from './director';
+import { changeSetting } from './settings';
 import { DImage } from './director/image';
 import { latin1Text } from './director/net';
 import { LList, LPropList, TAB, item, itemCount, lingoString, propList, setItemDelimiter, sym, value, type LValue } from './lingo';
@@ -263,6 +264,17 @@ async function main() {
   if (customMap) {
     useMap(customMap);
     G.gCustomMap = customMap.name;
+    if (customMap.racetrack) {
+      const quit = document.createElement('button');
+      quit.type = 'button';
+      quit.textContent = 'Back to game';
+      quit.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:10001;padding:6px 10px;border:1px solid #555;border-radius:4px;background:#14171b;color:#fff;font:12px sans-serif;cursor:pointer;';
+      quit.addEventListener('click', () => {
+        try { changeSetting('gameMode', 'battle'); } catch { /* ignore */ }
+        location.href = 'game.html?settings=1';
+      });
+      document.body.append(quit);
+    }
   }
   // A watched match's host publishes its arena as P2P_MapData before the match starts;
   // the relay replays the stored message here. Without this a spectator whose lobby
