@@ -278,12 +278,12 @@ export function installSettings(player: Player) {
     raceRow.append(trackSelect, startBtn);
     const board = document.createElement('div');
     board.style.cssText = 'margin-top:8px;color:#ddd;font:12px/1.45 ui-monospace,Consolas,monospace;';
-    const formatLap = (ms: number) => {
-      const total = Math.max(0, Math.round(ms));
+    const formatLap = (timeMs: number) => {
+      const total = Math.max(0, Math.round(timeMs));
       const m = Math.floor(total / 60000);
       const s = Math.floor((total % 60000) / 1000);
-      const cs = Math.floor((total % 1000) / 10);
-      return `${m}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+      const ms = total % 1000;
+      return `${m}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
     };
     let boardSeq = 0;
     const showBoard = (list: LapEntry[]) => {
@@ -301,7 +301,7 @@ export function installSettings(player: Player) {
       }
       list.slice(0, 10).forEach((e, i) => {
         const row = document.createElement('div');
-        row.textContent = `${String(i + 1).padStart(2, ' ')}. ${formatLap(e.time)}`;
+        row.textContent = `${String(i + 1).padStart(2, ' ')}. ${formatLap(e.time)}${e.name ? '  ' + e.name : ''}`;
         board.append(row);
       });
     };

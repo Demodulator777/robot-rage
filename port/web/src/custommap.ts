@@ -254,12 +254,23 @@ export function resetLapRace() {
 
 const bestLapKey = (name: string) => 'robotrage.bestLap.v2.' + name.toLowerCase();
 
-function formatLapTime(ms: number): string {
-  const total = Math.max(0, Math.round(ms));
+/** The name of the robot racing, for the all-time leaderboard. */
+function racerName(): string {
+  try {
+    const ud = G.gUserData as any;
+    const n = ud?.getaProp?.(sym('robotname'));
+    if (typeof n === 'string' && n.trim()) return n.trim();
+  } catch { /* ignore */ }
+  if (typeof (G as any).gPlayer === 'string' && (G as any).gPlayer.trim()) return (G as any).gPlayer.trim();
+  return 'Crusher';
+}
+
+function formatLapTime(timeMs: number): string {
+  const total = Math.max(0, Math.round(timeMs));
   const m = Math.floor(total / 60000);
   const s = Math.floor((total % 60000) / 1000);
-  const cs = Math.floor((total % 1000) / 10);
-  return `${m}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+  const ms = total % 1000;
+  return `${m}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
 }
 
 /** Draw the track's all-time top 10 board at the top right. */
@@ -286,11 +297,11 @@ function renderLapBoard() {
     lapBoard.append(empty);
     return;
   }
-  lapTop.slice(0, 10).forEach((entry, i) => {
-    const row = document.createElement('div');
-    row.textContent = `${String(i + 1).padStart(2, ' ')}. ${formatLapTime(entry.time)}`;
-    lapBoard!.append(row);
-  });
+      lapTop.slice(0, 10).forEach((entry, i) => {
+      const row = document.createElement('div');
+      row.textContent = `${String(i + 1).padStart(2, ' ')}. ${formatLapTime(entry.time)}${entry.name ? '  ' + entry.name : ''}`;
+      lapBoard!.append(row);
+    });
 }
 
 /** Load the all-time top 10 of a track from the server. */
@@ -306,10 +317,10 @@ async function loadLapTop(name: string) {
 }
 
 /** Send a finished lap to the server and show the new top 10. */
-async function sendLapTime(name: string, time: number) {
+async function sendLapTime(name: string, time: number, racer?: string) {
   const seq = ++lapTopSeq;
   lapTopMap = name.toLowerCase();
-  const list = await submitLapTime(name, time);
+        const list = await submitLapTime(name, time, racer);
   if (seq !== lapTopSeq || map.name.toLowerCase() !== lapTopMap) return;
   lapTop = list;
   renderLapBoard();
@@ -422,7 +433,7 @@ export function updateLapRace() {
                 st.best = lapTime;
                 try { localStorage.setItem(bestLapKey(map.name), String(lapTime)); } catch { /* ignore */ }
               }
-              void sendLapTime(map.name, lapTime);
+              void sendLapTime(map.name, lapTime, racerName());
               if (st.done >= st.target) st.finished = true;
             }
             st.checkpointReached = !map.checkpoint;
