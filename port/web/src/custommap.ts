@@ -18,6 +18,7 @@
 // VectorToPoint divides by 4). The floor is at the robot's ground height, z = -530.
 
 import { G, member, sendSprite, sprite, the } from './director';
+import { dot } from './director/api';
 import { sym, vector } from './lingo';
 import { DImage } from './director/image';
 import { newMember, type BitmapMember } from './director/members';
@@ -268,12 +269,13 @@ function racerName(): string {
 
 function currentMotor(): string {
   try {
-    const ud = G.gUserData as any;
-    const rd = ud?.propertyList?.robotDescription ?? ud?.getaProp?.(sym('robotDescription'));
-    const motor = rd?.getaProp?.(sym('motor')) ?? rd?.prop?.(sym('motor'));
+    const rd = dot(G.gUserData, 'propertyList', 'robotDescription');
+    const motor = (rd instanceof Object && typeof (rd as any).getaProp === 'function') ? (rd as any).getaProp(sym('motor')) : undefined;
     if (motor && typeof motor.getAt === 'function') {
       const v = motor.getAt(1);
-      return typeof v === 'string' ? v : String(v);
+      let name = typeof v === 'string' ? v : String(v);
+      if (name.startsWith('#')) name = name.slice(1);
+      return name;
     }
     if (typeof motor === 'string') return motor;
   } catch { /* ignore */ }
