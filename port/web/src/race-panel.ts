@@ -30,7 +30,7 @@ html.touch.in-arena #race-link { display: none; }
 #racing .done { padding: 5px 14px; background: rgba(0, 255, 255, 0.08); color: #aff; border: 1px solid rgba(0, 255, 255, 0.45); border-radius: 3px; font: 600 12px/1 ui-monospace, Consolas, monospace; letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; transition: all 0.18s ease; }
 #racing .done:hover { color: #061018; background: #6ffcff; border-color: #6ffcff; box-shadow: 0 0 16px rgba(0, 255, 255, 0.65); }
 #racing .track-line { margin: 12px 0 2px; color: #ffe66d; font: 700 15px/1.35 ui-monospace, Consolas, monospace; letter-spacing: 0.03em; text-shadow: 0 0 10px rgba(255, 220, 60, 0.45); }
-#racing .track-line::before { content: '\25B8 '; color: #00f0ff; }
+#racing .track-line::before { content: '\\25B8 '; color: #00f0ff; }
 #racing .hint { color: #7f9fb0; font-size: 12px; margin: 4px 0 12px; }
 #racing .leagues { display: flex; gap: 8px; margin: 10px 0 12px; flex-wrap: wrap; }
 #racing .league { padding: 7px 18px; border: 1px solid rgba(0, 255, 255, 0.32); border-radius: 2px; background: rgba(0, 30, 45, 0.55); color: #9fe9f5; cursor: pointer;
