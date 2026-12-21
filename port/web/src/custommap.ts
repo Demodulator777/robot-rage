@@ -258,6 +258,17 @@ export function resetLapRace() {
   if (lapBoard) lapBoard.style.display = 'none';
 }
 
+/** Reset lap state after a crash respawn on a racetrack: the robot returns to the
+ *  start grid, so the in-progress lap must not count until the checkpoint is hit again. */
+export function respawnLapRace() {
+  if (!lapRace) return;
+  const now = the.milliSeconds;
+  lapRace.checkpointReached = false;
+  lapRace.prevH = null;
+  lapRace.prevV = null;
+  if (lapRace.started) lapRace.lapStart = now;
+}
+
 const bestLapKey = (name: string) => 'robotrage.bestLap.v2.' + name.toLowerCase();
 
 /** The name of the robot racing, for the all-time leaderboard. */

@@ -5,6 +5,7 @@
 // opponent: sprite 20 is empty.
 
 import { G, dot, go, intersects, member, puppetSprite, sendSprite, sprite, the } from '../../director';
+import { respawnLapRace } from '../../custommap';
 import { floorHoleAt, resetCustomMap, updateLapRace, updateSpikeTrap } from '../../custommap';
 import { type Group3D, type Shockwave3dMember } from '../../director/s3d';
 import { LList, LPoint, LPropList, add, lineCount, mod, point, sym, type LSymbol, type LValue } from '../../lingo';
@@ -60,6 +61,8 @@ export class BackyardFramescript {
     if (!new URLSearchParams(location.search).get('map')) {
       G.gCustomMap = undefined;
       resetCustomMap();
+    } else {
+      respawnLapRace();
     }
     BuildWorld();
     this.pCounterTime = the.milliSeconds;
