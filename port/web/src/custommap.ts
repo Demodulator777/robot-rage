@@ -314,7 +314,7 @@ export function respawnLapRace() {
   if (lapRace.started) lapRace.lapStart = now;
 }
 
-const bestLapKey = (name: string) => 'robotrage.bestLap.v2.' + name.toLowerCase();
+const bestLapKey = (name: string, league?: RaceLeague) => 'robotrage.bestLap.v2.' + name.toLowerCase() + '.' + (league ?? 'Beginner').toLowerCase();
 
 /** The name of the robot racing, for the all-time leaderboard. */
 function racerName(): string {
@@ -443,7 +443,7 @@ export function updateLapRace() {
   if (!lapRace || lapRace.key !== key) {
     let best: number | null = null;
     try {
-      const raw = localStorage.getItem(bestLapKey(map.name));
+      const raw = localStorage.getItem(bestLapKey(map.name, currentLeague()));
       if (raw) {
         const n = Number(raw);
         if (Number.isFinite(n) && n > 0) best = n;
@@ -538,7 +538,7 @@ export function updateLapRace() {
               st.done++;
               if (st.best === null || lapTime < st.best) {
                 st.best = lapTime;
-                try { localStorage.setItem(bestLapKey(map.name), String(lapTime)); } catch { /* ignore */ }
+                try { localStorage.setItem(bestLapKey(map.name, currentLeague()), String(lapTime)); } catch { /* ignore */ }
               }
               void sendLapTime(map.name, lapTime, racerName(), currentLeague());
               if (st.done >= st.target) {
