@@ -271,7 +271,7 @@ async function main() {
       quit.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:10001;padding:6px 10px;border:1px solid #555;border-radius:4px;background:#14171b;color:#fff;font:12px sans-serif;cursor:pointer;';
       quit.addEventListener('click', () => {
         try { changeSetting('gameMode', 'battle'); } catch { /* ignore */ }
-        location.href = 'game.html?settings=1';
+        location.href = 'game.html';
       });
       document.body.append(quit);
     }

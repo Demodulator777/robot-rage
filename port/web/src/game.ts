@@ -16,9 +16,6 @@ await loadSystemFonts('/assets');
 const player = boot(document.getElementById('stage') as HTMLDivElement, '/assets');
 if (query.get('reporterrors') !== '0') reportErrors(player);
 installSettings(player);
-if (query.get('settings') === '1') {
-  requestAnimationFrame(() => (document.getElementById('settings') as any)?.showModal?.());
-}
 installPaintshopUpload();
 installBattle4Button(player);
 installLiveMatches(player);
