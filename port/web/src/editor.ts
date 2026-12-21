@@ -343,6 +343,9 @@ export async function openMapEditor() {
   let draggingProp: Prop | null = null;
   // Selecting and moving arbitrary pieces (walls, kerbs, traps, ...).
   let selectedPiece: { kind: string; index: number } | null = null;
+  // In select mode, props can be ignored so walls, kerbs, fences, traps and pits under
+  // them stay reachable (props cover them in the 2D view).
+  let selectPiecesOnly = false;
   let draggingPiece: { kind: string; index: number; startH: number; startV: number; orig: any } | null = null;
   let dragMoved = false;
   let dragPushed = false;
@@ -381,6 +384,15 @@ export async function openMapEditor() {
     return b;
   });
   const toolsRow = el('div', { className: 'tools' }, ...toolButtons);
+  const selectModeButton = el('button', {
+    textContent: 'Select: props and pieces',
+    title: 'Switch to select only walls, kerbs, fences, traps, pits, holes and paint (props are ignored, so a prop over them cannot block the click).',
+  });
+  selectModeButton.addEventListener('click', () => {
+    selectPiecesOnly = !selectPiecesOnly;
+    refresh();
+  });
+  const selectModeRow = el('div', { className: 'bar' }, selectModeButton);
   const paintHeading = el('h2', { textContent: 'Paint colour' });
   const swatchButtons = PALETTE.map((c) => {
     const b = el('button', { title: c });
@@ -1218,6 +1230,7 @@ export async function openMapEditor() {
       pieceSection,
       piecesHeading,
       toolsRow,
+      selectModeRow,
       paintHeading,
       swatchesRow,
       el(
@@ -2610,9 +2623,11 @@ export async function openMapEditor() {
 
   /** Hit-test a movable piece (wall/kerb, trap, decal, floor hole, fence, pit, fire pit, prop). */
   function hitPiece(p: Point): { kind: string; index: number } | null {
-    // Props first (their markers sit on top).
-    const propIdx = propAt(p);
-    if (propIdx >= 0) return { kind: 'prop', index: propIdx };
+    // Props first (their markers sit on top), unless the props are ignored for selecting.
+    if (!selectPiecesOnly) {
+      const propIdx = propAt(p);
+      if (propIdx >= 0) return { kind: 'prop', index: propIdx };
+    }
     // Walls / kerbs (possibly rotated rects).
     for (let i = (map.walls ?? []).length - 1; i >= 0; i--) {
       if (insideRotated(map.walls[i], p)) return { kind: 'wall', index: i };
@@ -3552,6 +3567,9 @@ export async function openMapEditor() {
     }
     piecesHeading.style.display = is2d ? '' : 'none';
     toolsRow.style.display = is2d ? '' : 'none';
+    selectModeRow.style.display = is2d ? '' : 'none';
+    selectModeButton.classList.toggle('on', selectPiecesOnly);
+    selectModeButton.textContent = selectPiecesOnly ? 'Select: pieces only (no props)' : 'Select: props and pieces';
     paintHeading.style.display = is2d ? '' : 'none';
     swatchesRow.style.display = is2d ? '' : 'none';
     imageSection.style.display = is2d ? 'none' : '';
