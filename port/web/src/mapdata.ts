@@ -103,6 +103,8 @@ export interface Wall extends Rect {
   height: number;
   /** Rotation about the vertical axis, in degrees. */
   rotation?: number;
+  /** Optional colour (CSS hex), e.g. red/white race kerbs. */
+  color?: string;
 }
 
 /** The floor pit's rect; its look is separately customisable (trapstyles.ts). */
@@ -139,6 +141,18 @@ export interface Fence {
 /** Paint on the floor: drawn, never collided with. */
 export interface Decal extends Rect {
   color: string;
+  /** Rotation about the centre, in degrees. */
+  rotation?: number;
+}
+
+/** The start/finish line of a lap race, in map pixels. */
+export interface LapLine {
+  h: number;
+  v: number;
+  /** Direction of the line across the track, in degrees. */
+  rotation: number;
+  /** Length of the line across the track, in map pixels. */
+  length: number;
 }
 
 /** How an image layer is used: a floor texture, an upright panel, or a skin for every wall/kerb. */
@@ -287,6 +301,10 @@ export interface GameMap {
   floorPieces?: FloorPiece[];
   /** When true, only the floor pieces are drivable (the base FLOOR rectangle is not). */
   trackFloor?: boolean;
+  /** Lap race: how many laps complete the race (absent means no lap race). */
+  laps?: number;
+  /** Lap race: the line a robot must cross forward to complete a lap. */
+  lapLine?: LapLine;
   /** Whether an admin has promoted this shared map into the game's map rotation. */
   inGame?: boolean;
 }
@@ -386,26 +404,105 @@ export function arenaMap(): GameMap {
  * the middle cut out (robots fall there). Use Extend in the map builder to add more
  * floor pieces with their own width and rotation, for turns and chicanes.
  */
+/**
+ * Build the racing circuit from a centreline: every segment becomes a floor piece,
+ * two low kerbs (red and white) and two white edge lines. The circuit runs in a frame
+ * turned 45 degrees, so its start straight lies on the diagonal through both start
+ * points: robot 1 at (1500, 500) and robot 2 at (900, -100).
+ */
 export function trackMap(): GameMap {
+  const W = 150; // track width in map pixels
+  const KERB = 14;
+  const LINE = 6;
+  const A = { h: 700, v: -300 };
+  const r2 = Math.SQRT1_2;
+  // Centreline points (u along the start straight, w to the left of it).
+  const uv: [number, number][] = [
+    // Start/finish straight (u 0..1600), then the right side with three notches,
+    // the far side with two notches, and the left side with two notches.
+    [0, 0],
+    [1600, 0],
+    [1600, 350], [1900, 350], [1900, 650], [1600, 650],
+    [1600, 950], [1900, 950], [1900, 1250], [1600, 1250],
+    [1600, 2000],
+    [1200, 2000], [1200, 2350], [850, 2350], [850, 2000],
+    [500, 2000], [500, 2350], [150, 2350], [150, 2000], [0, 2000],
+    [0, 1650], [-300, 1650], [-300, 1350], [0, 1350],
+    [0, 1000], [-300, 1000], [-300, 700], [0, 700], [0, 350],
+  ];
+  const pts = uv.map(([u, w]) => ({
+    h: A.h + (u - w) * r2,
+    v: A.v + (u + w) * r2,
+  }));
+  const floorPieces: FloorPiece[] = [];
+  const walls: Wall[] = [];
+  const decals: Decal[] = [];
+  const ext = W * 0.6;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const dx = b.h - a.h;
+    const dy = b.v - a.v;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) continue;
+    const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
+    const rad = (ang * Math.PI) / 180;
+    const nx = -Math.sin(rad);
+    const ny = Math.cos(rad);
+    const cx = (a.h + b.h) / 2;
+    const cy = (a.v + b.v) / 2;
+    floorPieces.push({ left: cx - (len + ext * 2) / 2, right: cx + (len + ext * 2) / 2, top: cy - W / 2, bottom: cy + W / 2, rotation: ang });
+    for (const side of [-1, 1]) {
+      const ko = side * (W / 2 - KERB / 2);
+      const kx = cx + nx * ko;
+      const ky = cy + ny * ko;
+      walls.push({
+        left: kx - (len + ext * 2) / 2,
+        right: kx + (len + ext * 2) / 2,
+        top: ky - KERB / 2,
+        bottom: ky + KERB / 2,
+        height: KERB_HEIGHT,
+        rotation: ang,
+        color: (i + (side > 0 ? 1 : 0)) % 2 === 0 ? '#e8e8e8' : '#c0392b',
+      });
+      const lo = side * (W / 2 - KERB - LINE / 2 - 2);
+      const lx = cx + nx * lo;
+      const ly = cy + ny * lo;
+      decals.push({
+        left: lx - len / 2,
+        right: lx + len / 2,
+        top: ly - LINE / 2,
+        bottom: ly + LINE / 2,
+        color: '#f5f5f5',
+        rotation: ang,
+      });
+    }
+  }
+  // The finish line: a thick white line across the start straight at (1200, 200).
+  const finish = { h: 1200, v: 200 };
+  decals.push({
+    left: finish.h - 14,
+    right: finish.h + 14,
+    top: finish.v - W / 2,
+    bottom: finish.v + W / 2,
+    color: '#ffffff',
+    rotation: 45,
+  });
   return {
     version: 1,
     name: 'track',
     trackFloor: true,
-    walls: [],
+    walls,
     pit: null,
     floorHoles: [],
     firePit: null,
     traps: [],
     fences: [],
-    decals: [{ left: 1150, top: 450, right: 1220, bottom: 600, color: '#e6e6e6' }],
+    decals,
     images: [],
-    floorPieces: [
-      // Top straight, bottom straight, left side, right side: corners overlap to close the loop.
-      { left: 800, top: -200, right: 1600, bottom: -40, rotation: 0 },
-      { left: 800, top: 460, right: 1600, bottom: 620, rotation: 0 },
-      { left: 800, top: -40, right: 960, bottom: 460, rotation: 0 },
-      { left: 1440, top: -40, right: 1600, bottom: 460, rotation: 0 },
-    ],
+    floorPieces,
+    laps: 10,
+    lapLine: { h: finish.h, v: finish.v, rotation: 135, length: W },
   };
 }
 
@@ -675,7 +772,7 @@ function isMap(v: unknown): v is GameMap {
     typeof m.name === 'string' &&
     (m.base === undefined || m.base === 'arena') &&
     Array.isArray(m.walls) &&
-    m.walls.every((w) => w && [w.left, w.top, w.right, w.bottom, w.height].every((n) => typeof n === 'number')) &&
+    m.walls.every((w) => w && [w.left, w.top, w.right, w.bottom, w.height].every((n) => typeof n === 'number') && (w.color === undefined || typeof w.color === 'string')) &&
     (m.pit === null || (typeof m.pit === 'object' && [m.pit.left, m.pit.top, m.pit.right, m.pit.bottom].every((n) => typeof n === 'number') && isStyleObject(m.pit.style))) &&
     (m.floorHoles === undefined ||
       (Array.isArray(m.floorHoles) &&
@@ -686,7 +783,7 @@ function isMap(v: unknown): v is GameMap {
     Array.isArray(m.fences) &&
     m.fences.every((f) => f && [f.h, f.top, f.bottom].every((n) => typeof n === 'number')) &&
     Array.isArray(m.decals) &&
-    m.decals.every((d) => d && typeof d.color === 'string' && [d.left, d.top, d.right, d.bottom].every((n) => typeof n === 'number')) &&
+    m.decals.every((d) => d && typeof d.color === 'string' && [d.left, d.top, d.right, d.bottom].every((n) => typeof n === 'number') && (d.rotation === undefined || typeof d.rotation === 'number')) &&
     (images === undefined || (Array.isArray(images) && images.every(isImageLayer))) &&
     (m.props === undefined ||
       (Array.isArray(m.props) &&
@@ -719,6 +816,10 @@ function isMap(v: unknown): v is GameMap {
           p && [p.left, p.top, p.right, p.bottom].every((n) => typeof n === 'number') &&
           (p.rotation === undefined || typeof p.rotation === 'number')))) &&
     (m.trackFloor === undefined || typeof m.trackFloor === 'boolean') &&
+    (m.laps === undefined || (typeof m.laps === 'number' && Number.isFinite(m.laps) && m.laps > 0)) &&
+    (m.lapLine === undefined ||
+      (typeof m.lapLine === 'object' &&
+        [m.lapLine.h, m.lapLine.v, m.lapLine.rotation, m.lapLine.length].every((n) => typeof n === 'number' && Number.isFinite(n)))) &&
     (m.inGame === undefined || typeof m.inGame === 'boolean')
   );
 }
@@ -904,6 +1005,8 @@ export function serializeMap(map: GameMap): LPropList {
     wl.addProp(sym('right'), w.right);
     wl.addProp(sym('bottom'), w.bottom);
     wl.addProp(sym('height'), w.height);
+    if (w.rotation) wl.addProp(sym('rotation'), w.rotation);
+    if (w.color) wl.addProp(sym('color'), w.color);
     wallList.append(wl);
   }
   pl.addProp(sym('walls'), wallList);
@@ -968,6 +1071,7 @@ export function serializeMap(map: GameMap): LPropList {
     dl.addProp(sym('right'), d.right);
     dl.addProp(sym('bottom'), d.bottom);
     dl.addProp(sym('color'), d.color);
+    if (d.rotation) dl.addProp(sym('rotation'), d.rotation);
     decalList.append(dl);
   }
   pl.addProp(sym('decals'), decalList);
@@ -1057,6 +1161,15 @@ export function serializeMap(map: GameMap): LPropList {
     pl.addProp(sym('floorPieces'), pieceList);
   }
   if (map.trackFloor) pl.addProp(sym('trackFloor'), 1);
+  if (map.laps) pl.addProp(sym('laps'), map.laps);
+  if (map.lapLine) {
+    const ll = new LPropList();
+    ll.addProp(sym('h'), map.lapLine.h);
+    ll.addProp(sym('v'), map.lapLine.v);
+    ll.addProp(sym('rotation'), map.lapLine.rotation);
+    ll.addProp(sym('length'), map.lapLine.length);
+    pl.addProp(sym('lapLine'), ll);
+  }
   return pl;
 }
 
@@ -1075,7 +1188,17 @@ export function deserializeMap(pl: LPropList): GameMap | undefined {
     if (wallList && wallList.count > 0) {
       for (let i = 1; i <= wallList.count; i++) {
         const wl = wallList.getAt(i) as LPropList;
-        map.walls.push({ left: num(wl.getaProp(sym('left'))), top: num(wl.getaProp(sym('top'))), right: num(wl.getaProp(sym('right'))), bottom: num(wl.getaProp(sym('bottom'))), height: num(wl.getaProp(sym('height'))) });
+        const wRot = num(wl.getaProp(sym('rotation')));
+        const wColor = lingoString(wl.getaProp(sym('color')));
+        map.walls.push({
+          left: num(wl.getaProp(sym('left'))),
+          top: num(wl.getaProp(sym('top'))),
+          right: num(wl.getaProp(sym('right'))),
+          bottom: num(wl.getaProp(sym('bottom'))),
+          height: num(wl.getaProp(sym('height'))),
+          ...(wRot ? { rotation: wRot } : {}),
+          ...(wColor ? { color: wColor } : {}),
+        });
       }
     }
 
@@ -1144,7 +1267,15 @@ export function deserializeMap(pl: LPropList): GameMap | undefined {
     if (decalList && decalList.count > 0) {
       for (let i = 1; i <= decalList.count; i++) {
         const dl = decalList.getAt(i) as LPropList;
-        map.decals.push({ left: num(dl.getaProp(sym('left'))), top: num(dl.getaProp(sym('top'))), right: num(dl.getaProp(sym('right'))), bottom: num(dl.getaProp(sym('bottom'))), color: lingoString(dl.getaProp(sym('color'))) });
+        const dRot = num(dl.getaProp(sym('rotation')));
+        map.decals.push({
+          left: num(dl.getaProp(sym('left'))),
+          top: num(dl.getaProp(sym('top'))),
+          right: num(dl.getaProp(sym('right'))),
+          bottom: num(dl.getaProp(sym('bottom'))),
+          color: lingoString(dl.getaProp(sym('color'))),
+          ...(dRot ? { rotation: dRot } : {}),
+        });
       }
     }
 
@@ -1248,6 +1379,17 @@ export function deserializeMap(pl: LPropList): GameMap | undefined {
       }
     }
     if (num(pl.getaProp(sym('trackFloor'))) !== 0) map.trackFloor = true;
+    const laps = num(pl.getaProp(sym('laps')));
+    if (laps > 0) map.laps = laps;
+    const ll = pl.getaProp(sym('lapLine')) as LPropList | undefined;
+    if (ll) {
+      map.lapLine = {
+        h: num(ll.getaProp(sym('h'))),
+        v: num(ll.getaProp(sym('v'))),
+        rotation: num(ll.getaProp(sym('rotation'))),
+        length: num(ll.getaProp(sym('length'))),
+      };
+    }
 
     return map;
   } catch {

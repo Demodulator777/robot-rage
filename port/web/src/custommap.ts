@@ -45,6 +45,7 @@ export function resetCustomMap() {
   installedMapName = undefined;
   setFallBounds(mapExtents(map));
   setFallFloor(mapFloorRects(map));
+  resetLapRace();
 }
 
 /** Choose the map to build: call before the movie starts. */
@@ -53,6 +54,7 @@ export function useMap(data: GameMap) {
   // Robots fall off where the map's floor ends, which an extension moves outward.
   setFallBounds(mapExtents(map));
   setFallFloor(mapFloorRects(map));
+  resetLapRace();
 }
 
 /** The map being played. */
@@ -213,6 +215,140 @@ function applyArenaTextures(world: Shockwave3dMember) {
 
 /** The traps of the current world, if buildCustomMapWorld has run. */
 let traps: Trap[] = [];
+
+// ---------------------------------------------------------------- lap race
+
+interface LapRaceState {
+  key: string;
+  target: number;
+  done: number;
+  lapStart: number;
+  last: number | null;
+  best: number | null;
+  prevH: number | null;
+  prevV: number | null;
+  finished: boolean;
+  shown: number;
+}
+
+let lapRace: LapRaceState | null = null;
+let lapHud: HTMLDivElement | null = null;
+
+/** Clear the lap count (a new map or a new match). The saved best lap stays. */
+export function resetLapRace() {
+  lapRace = null;
+  if (lapHud) lapHud.style.display = 'none';
+}
+
+const bestLapKey = (name: string) => 'robotrage.bestLap.' + name.toLowerCase();
+
+function formatLapTime(ms: number): string {
+  const total = Math.max(0, Math.round(ms));
+  const m = Math.floor(total / 60000);
+  const s = Math.floor((total % 60000) / 1000);
+  const cs = Math.floor((total % 1000) / 10);
+  return `${m}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
+
+/**
+ * One tick of the lap race (the map's laps and lap line): count each forward crossing
+ * of the line by the player robot, time the laps, keep the best lap, and finish after
+ * the target number of laps. The HUD sits at the top of the screen.
+ */
+export function updateLapRace() {
+  const line = map.lapLine;
+  const target = map.laps ?? 0;
+  if (!line || target <= 0) {
+    if (lapHud) lapHud.style.display = 'none';
+    return;
+  }
+  if (!lapHud) {
+    lapHud = document.createElement('div');
+    lapHud.id = 'lap-race-hud';
+    lapHud.style.cssText =
+      'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:9999;padding:6px 14px;' +
+      'background:rgba(8,10,14,0.72);border:1px solid rgba(255,255,255,0.22);border-radius:6px;' +
+      'color:#fff;font:600 15px ui-monospace,Consolas,monospace;white-space:nowrap;pointer-events:none;text-align:center;';
+    document.body.append(lapHud);
+  }
+  lapHud.style.display = '';
+  const sp = sprite(10);
+  const h = Number(sp?.locH);
+  const v = Number(sp?.locV);
+  const now = the.milliSeconds;
+  const key = `${map.name.toLowerCase()}|${line.h},${line.v},${line.rotation},${line.length}`;
+  if (!lapRace || lapRace.key !== key) {
+    let best: number | null = null;
+    try {
+      const raw = localStorage.getItem(bestLapKey(map.name));
+      if (raw) {
+        const n = Number(raw);
+        if (Number.isFinite(n) && n > 0) best = n;
+      }
+    } catch { /* ignore */ }
+    lapRace = {
+      key,
+      target,
+      done: 0,
+      lapStart: now,
+      last: null,
+      best,
+      prevH: Number.isFinite(h) ? h : null,
+      prevV: Number.isFinite(v) ? v : null,
+      finished: false,
+      shown: 0,
+    };
+  }
+  const st = lapRace;
+  if (Number.isFinite(h) && Number.isFinite(v)) {
+    if (st.prevH === null || st.prevV === null) {
+      st.prevH = h;
+      st.prevV = v;
+    } else if (!st.finished) {
+      const a = (line.rotation * Math.PI) / 180;
+      const dx = Math.cos(a);
+      const dy = Math.sin(a);
+      // The forward direction across the line (the track's direction at the start).
+      const fx = dy;
+      const fy = -dx;
+      const p0 = (st.prevH - line.h) * fx + (st.prevV - line.v) * fy;
+      const p1 = (h - line.h) * fx + (v - line.v) * fy;
+      if (p0 <= 0 && p1 > 0) {
+        const t = p0 / (p0 - p1);
+        const ch = st.prevH + (h - st.prevH) * t;
+        const cv = st.prevV + (v - st.prevV) * t;
+        const lat = (ch - line.h) * dx + (cv - line.v) * dy;
+        if (Math.abs(lat) <= line.length / 2 + 8) {
+          const lapTime = now - st.lapStart;
+          if (lapTime > 1000) {
+            st.last = lapTime;
+            st.lapStart = now;
+            st.done++;
+            if (st.best === null || lapTime < st.best) {
+              st.best = lapTime;
+              try { localStorage.setItem(bestLapKey(map.name), String(lapTime)); } catch { /* ignore */ }
+            }
+            if (st.done >= st.target) st.finished = true;
+          }
+        }
+      }
+    }
+    st.prevH = h;
+    st.prevV = v;
+  }
+  if (now - st.shown > 90) {
+    st.shown = now;
+    if (st.finished) {
+      lapHud.textContent = `Race complete!  Best ${formatLapTime(st.best ?? 0)}  (${st.target} laps)`;
+    } else {
+      const lapNum = Math.min(st.done + 1, st.target);
+      lapHud.textContent =
+        `Lap ${lapNum}/${st.target}   Time ${formatLapTime(now - st.lapStart)}   ` +
+        `Last ${st.last !== null ? formatLapTime(st.last) : '-:--.--'}   ` +
+        `Best ${st.best !== null ? formatLapTime(st.best) : '-:--.--'}`;
+    }
+  }
+}
 
 const onPlate = (r: Rect, s: { locH: number; locV: number }) =>
   s.locH >= r.left && s.locH <= r.right && s.locV >= r.top && s.locV <= r.bottom;

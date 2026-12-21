@@ -2033,12 +2033,22 @@ export async function openMapEditor() {
       ctx.restore();
     }
 
-    // Decals, under everything else.
-    for (const d of map.decals) {
-      ctx.globalAlpha = 0.55;
-      fillRect(d, d.color);
+    // Decals, under everything else. Decals can be rotated (track edge lines).
+    map.decals.forEach((d, di) => {
+      const corners = rectCorners(d);
+      ctx.beginPath();
+      corners.forEach(([hh, vv], i) => (i === 0 ? ctx.moveTo(px(hh), py(vv)) : ctx.lineTo(px(hh), py(vv))));
+      ctx.closePath();
+      ctx.globalAlpha = 0.7;
+      ctx.fillStyle = d.color;
+      ctx.fill();
       ctx.globalAlpha = 1;
-    }
+      if (selectedPiece?.kind === 'decal' && selectedPiece.index === di) {
+        ctx.strokeStyle = '#ffd76a';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    });
 
     // Floor holes: cut clean through the floor, so show the dark below.
     for (const hole of map.floorHoles ?? []) {
@@ -2219,7 +2229,7 @@ export async function openMapEditor() {
       const wl = map.walls[wi];
       const selected = selectedPiece?.kind === 'wall' && selectedPiece.index === wi;
       const rot = (wl.rotation ?? 0) * Math.PI / 180;
-      const color = wl.height <= KERB_HEIGHT ? '#8e97a6' : '#4aa09a';
+      const color = wl.color ?? (wl.height <= KERB_HEIGHT ? '#8e97a6' : '#4aa09a');
       ctx.save();
       ctx.translate(px((wl.left + wl.right) / 2), py((wl.top + wl.bottom) / 2));
       ctx.rotate(rot);
@@ -2403,7 +2413,7 @@ export async function openMapEditor() {
   /** Take out whatever piece is under p; true when something went. */
   function eraseAt(p: Point): boolean {
     for (let i = map.decals.length - 1; i >= 0; i--) {
-      if (inside(map.decals[i], p)) {
+      if (insideRotated(map.decals[i], p)) {
         pushHistory();
         map.decals.splice(i, 1);
         return true;
@@ -2667,7 +2677,7 @@ export async function openMapEditor() {
     }
     // Decals (paint).
     for (let i = (map.decals ?? []).length - 1; i >= 0; i--) {
-      if (inside(map.decals[i], p)) return { kind: 'decal', index: i };
+      if (insideRotated(map.decals[i], p)) return { kind: 'decal', index: i };
     }
     // Fences (possibly rotated lines).
     for (let i = (map.fences ?? []).length - 1; i >= 0; i--) {
@@ -3499,7 +3509,7 @@ export async function openMapEditor() {
         ? [numberField('Wall height', r.height ?? WALL_HEIGHT, 1, (n) => (r.height = n)),
            numberField('Rotation (deg)', r.rotation ?? 0, 1, (n) => (r.rotation = n))]
         : []),
-      ...(sp.kind === 'floor' ? [numberField('Rotation (deg)', r.rotation ?? 0, 1, (n) => (r.rotation = n))] : []),
+      ...(sp.kind === 'floor' || sp.kind === 'decal' ? [numberField('Rotation (deg)', r.rotation ?? 0, 1, (n) => (r.rotation = n))] : []),
       ...(sp.kind === 'pit' ? pitStyleControls(obj as Pit) : []),
       ...(sp.kind === 'trap' ? spikeStyleControls(obj as SpikeTrap) : []),
       el('div', { className: 'bar' }, remove),

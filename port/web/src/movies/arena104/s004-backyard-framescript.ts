@@ -5,7 +5,7 @@
 // opponent: sprite 20 is empty.
 
 import { G, dot, go, intersects, member, puppetSprite, sendSprite, sprite, the } from '../../director';
-import { floorHoleAt, resetCustomMap, updateSpikeTrap } from '../../custommap';
+import { floorHoleAt, resetCustomMap, updateLapRace, updateSpikeTrap } from '../../custommap';
 import { type Group3D, type Shockwave3dMember } from '../../director/s3d';
 import { LList, LPoint, LPropList, add, lineCount, mod, point, sym, type LSymbol, type LValue } from '../../lingo';
 import { playsound } from '../robotwars/s030-soundscript';
@@ -194,6 +194,7 @@ export class BackyardFramescript {
       if (G.gCustomMap) {
         updateHouseRobot();
         updateSpikeTrap();
+        updateLapRace();
       }
       this.checkKeys();
       this.checkCollision();

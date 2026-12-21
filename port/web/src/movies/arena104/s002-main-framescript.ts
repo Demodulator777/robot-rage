@@ -20,7 +20,7 @@ import { RobotWarsReceive, RobotWarsSend } from '../robotwars/s019-net-lingo';
 import { playsound } from '../robotwars/s030-soundscript';
 import { CameraScript } from './s007-camera-script';
 import { UpdateBatteryHeight, UpdatePansarWidth, VectorToPoint, rankatspel, theOVerlay } from './s006-arena-3d';
-import { floorHoleAt, updateSpikeTrap } from '../../custommap';
+import { floorHoleAt, updateLapRace, updateSpikeTrap } from '../../custommap';
 import { eq, n, pget, pset, setSp, sp, world } from './util';
 import { clearLobbyBot, updateBattleBots, updateLobbyBot, recordBattleOutcome } from '../../houserobot';
 import { endLobbyBotMatch, updateLobbyBotStats } from '../../lobbybots';
@@ -706,7 +706,10 @@ export class MainFramescript {
       this.state = s('idle');
       this.pCounter = 1;
     } else if (st === s('idle')) {
-      if (G.gCustomMap) updateSpikeTrap();
+      if (G.gCustomMap) {
+        updateSpikeTrap();
+        updateLapRace();
+      }
       if (G.gBattle4 === 1) {
         // The battle is on: drive the bots and check for the last survivor.
         G.gBattleStarted = 1;

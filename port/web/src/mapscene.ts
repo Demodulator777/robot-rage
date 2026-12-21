@@ -271,16 +271,23 @@ export function buildMapScene(map: GameMap): MapScene {
     group.add(slab);
   }
 
-  // Paint on the floor (decals): drawn just above it, never collided with.
+  // Paint on the floor (decals): drawn just above it, never collided with. A decal can
+  // be rotated (track edge lines), so it is built from its rotated corners.
   map.decals.forEach((d, di) => {
-    const w = (d.right - d.left) * 20;
-    const dd = (d.bottom - d.top) * 20;
+    const shape = new THREE.Shape();
+    rectCorners(d).forEach(([hh, vv], i) => {
+      const x = stageX(hh);
+      const y = -stageZ(vv);
+      if (i === 0) shape.moveTo(x, y);
+      else shape.lineTo(x, y);
+    });
+    shape.closePath();
     const paint = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, dd),
+      new THREE.ShapeGeometry(shape),
       new THREE.MeshBasicMaterial({ color: new THREE.Color(d.color), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     );
     paint.rotation.x = -Math.PI / 2;
-    paint.position.set(stageX((d.left + d.right) / 2), GROUND + 2 + di * 0.5, stageZ((d.top + d.bottom) / 2));
+    paint.position.y = GROUND + 2 + di * 0.5;
     group.add(paint);
   });
 
@@ -309,12 +316,14 @@ export function buildMapScene(map: GameMap): MapScene {
       // UVs run 0..1 per face; scale them so one tile is skin.width/height map pixels.
       tileBox(geometry, w, s.height, d, Math.max(1, skin.width) * 20, Math.max(1, skin.height) * 20);
     } else {
-      material = new THREE.MeshBasicMaterial({ color: wallColor(s.height), side: THREE.DoubleSide });
+      material = new THREE.MeshBasicMaterial({ color: s.color ?? wallColor(s.height), side: THREE.DoubleSide });
     }
     const box = new THREE.Mesh(geometry, material);
     box.name = `map-${isKerb ? 'kerb' : 'wall'}-${index + 1}`;
     box.userData.skinMode = skin?.mode ?? null;
-    const rot = THREE.MathUtils.degToRad(s.rotation ?? 0);
+    // Match the 2D editor and the collision test: a positive map rotation turns a local
+    // +x axis towards +v, which is a negative turn about the 3D Y axis (z = +v).
+    const rot = -THREE.MathUtils.degToRad(s.rotation ?? 0);
     box.position.set(stageX((s.left + s.right) / 2), GROUND + s.height / 2, stageZ((s.top + s.bottom) / 2));
     box.rotation.y = rot;
     group.add(box);
