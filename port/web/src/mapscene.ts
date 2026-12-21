@@ -1404,8 +1404,8 @@ function buildImageLayers(group: THREE.Group, map: GameMap) {
     if (layer.mode === 'walls' || layer.mode === 'kerbs') return;
     const opacity = Math.max(0, Math.min(1, layer.opacity));
     // On a track map a floor texture covers each floor piece instead of one big square.
-    const trackPieces = map.trackFloor ? (map.floorPieces ?? []).filter((p) => p.right > p.left && p.bottom > p.top) : [];
-    const areas = (map.trackFloor && layer.mode === 'floor' && trackPieces.length)
+    const trackPieces = (map.trackFloor || map.racetrack) ? (map.floorPieces ?? []).filter((p) => p.right > p.left && p.bottom > p.top) : [];
+    const areas = ((map.trackFloor || map.racetrack) && layer.mode === 'floor' && trackPieces.length)
       ? trackPieces.map((p) => ({
           h: (p.left + p.right) / 2,
           v: (p.top + p.bottom) / 2,
