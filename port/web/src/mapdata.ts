@@ -400,82 +400,111 @@ export function arenaMap(): GameMap {
 }
 
 /**
- * The built-in racing track: a closed loop of four floor pieces around the arena, with
- * the middle cut out (robots fall there). Use Extend in the map builder to add more
- * floor pieces with their own width and rotation, for turns and chicanes.
- */
-/**
- * Build the racing circuit from a centreline: every segment becomes a floor piece,
- * two low kerbs (red and white) and two white edge lines. The circuit runs in a frame
- * turned 45 degrees, so its start straight lies on the diagonal through both start
- * points: robot 1 at (1500, 500) and robot 2 at (900, -100).
+ * Build the racing circuit from a centreline with corners of many angles (not just
+ * 90 degrees). Every segment becomes a floor piece, and the kerbs and white edge lines
+ * follow the mitered outline of the track, so they sit on the edge and never cross the
+ * driving lane. Yellow chevrons show the direction of travel. The circuit runs in a
+ * frame turned 45 degrees, so its start straight lies on the diagonal through both
+ * start points: robot 1 at (1500, 500) and robot 2 at (900, -100).
  */
 export function trackMap(): GameMap {
   const W = 150; // track width in map pixels
-  const KERB = 14;
-  const LINE = 6;
+  const KERB = 12; // race kerb width, inside the track edge
+  const LINE = 5; // white edge line width, just inside the kerb
   const A = { h: 700, v: -300 };
   const r2 = Math.SQRT1_2;
-  // Centreline points (u along the start straight, w to the left of it).
+  // Centreline points (u along the start straight, w to the left of it): 27 turns,
+  // with angled corners, chicanes and hairpin-like bends.
   const uv: [number, number][] = [
-    // Start/finish straight (u 0..1600), then the right side with three notches,
-    // the far side with two notches, and the left side with two notches.
-    [0, 0],
-    [1600, 0],
-    [1600, 350], [1900, 350], [1900, 650], [1600, 650],
-    [1600, 950], [1900, 950], [1900, 1250], [1600, 1250],
-    [1600, 2000],
-    [1200, 2000], [1200, 2350], [850, 2350], [850, 2000],
-    [500, 2000], [500, 2350], [150, 2350], [150, 2000], [0, 2000],
-    [0, 1650], [-300, 1650], [-300, 1350], [0, 1350],
-    [0, 1000], [-300, 1000], [-300, 700], [0, 700], [0, 350],
+    [0, 0], [1600, 0],
+    [1650, 380], [1400, 520], [1420, 820], [1700, 900], [1680, 1250],
+    [1950, 1480], [1900, 2050], [1500, 2200], [1500, 2450], [1200, 2520],
+    [1100, 2280], [800, 2350], [650, 2600], [350, 2500], [350, 2150],
+    [50, 2050], [-250, 2150], [-320, 1700], [-50, 1500], [-100, 1150],
+    [-350, 1000], [-350, 650], [-120, 520], [-40, 280], [0, 80],
   ];
-  const pts = uv.map(([u, w]) => ({
-    h: A.h + (u - w) * r2,
-    v: A.v + (u + w) * r2,
-  }));
+  const pts = uv.map(([u, w]) => ({ h: A.h + (u - w) * r2, v: A.v + (u + w) * r2 }));
+  const n = pts.length;
+  const seg = pts.map((a, i) => {
+    const b = pts[(i + 1) % n];
+    const dh = b.h - a.h;
+    const dv = b.v - a.v;
+    const len = Math.hypot(dh, dv);
+    const dx = dh / len;
+    const dy = dv / len;
+    return { a, b, len, dx, dy, ang: (Math.atan2(dy, dx) * 180) / Math.PI, nx: -dy, ny: dx };
+  });
+  // Signed turn at each vertex and the miter extension each segment needs there.
+  const turn = pts.map((_, i) => {
+    const p = seg[(i - 1 + n) % n];
+    const q = seg[i];
+    return Math.atan2(p.dx * q.dy - p.dy * q.dx, p.dx * q.dx + p.dy * q.dy);
+  });
+  const extAt = turn.map((t) => Math.min(180, (W / 2) * Math.tan(Math.abs(t) / 2)));
+  // Mitered point on the offset line of segment i at vertex i, side +1 left / -1 right.
+  const miter = (i: number, side: number, off: number) => {
+    const prev = seg[(i - 1 + n) % n];
+    const cur = seg[i];
+    const a1 = { h: pts[i].h + side * off * prev.nx, v: pts[i].v + side * off * prev.ny };
+    const a2 = { h: pts[i].h + side * off * cur.nx, v: pts[i].v + side * off * cur.ny };
+    const cross = prev.dx * cur.dy - prev.dy * cur.dx;
+    if (Math.abs(cross) < 1e-6) return a2;
+    const t = ((a2.h - a1.h) * cur.dy - (a2.v - a1.v) * cur.dx) / cross;
+    return { h: a1.h + prev.dx * t, v: a1.v + prev.dy * t };
+  };
+  const bar = (p: { h: number; v: number }, q: { h: number; v: number }, width: number, color: string): Decal => {
+    const dh = q.h - p.h;
+    const dv = q.v - p.v;
+    const len = Math.hypot(dh, dv);
+    const cx = (p.h + q.h) / 2;
+    const cy = (p.v + q.v) / 2;
+    return {
+      left: cx - len / 2,
+      right: cx + len / 2,
+      top: cy - width / 2,
+      bottom: cy + width / 2,
+      rotation: (Math.atan2(dv, dh) * 180) / Math.PI,
+      color,
+    };
+  };
   const floorPieces: FloorPiece[] = [];
   const walls: Wall[] = [];
   const decals: Decal[] = [];
-  const ext = W * 0.6;
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[i];
-    const b = pts[(i + 1) % pts.length];
-    const dx = b.h - a.h;
-    const dy = b.v - a.v;
-    const len = Math.hypot(dx, dy);
-    if (len < 1) continue;
-    const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
-    const rad = (ang * Math.PI) / 180;
-    const nx = -Math.sin(rad);
-    const ny = Math.cos(rad);
-    const cx = (a.h + b.h) / 2;
-    const cy = (a.v + b.v) / 2;
-    floorPieces.push({ left: cx - (len + ext * 2) / 2, right: cx + (len + ext * 2) / 2, top: cy - W / 2, bottom: cy + W / 2, rotation: ang });
+  for (let i = 0; i < n; i++) {
+    const s = seg[i];
+    const e0 = extAt[i];
+    const e1 = extAt[(i + 1) % n];
+    const L = s.len + e0 + e1;
+    const shift = (e1 - e0) / 2;
+    const cx = (s.a.h + s.b.h) / 2 + s.dx * shift;
+    const cy = (s.a.v + s.b.v) / 2 + s.dy * shift;
+    floorPieces.push({ left: cx - L / 2, right: cx + L / 2, top: cy - W / 2, bottom: cy + W / 2, rotation: s.ang });
     for (const side of [-1, 1]) {
-      const ko = side * (W / 2 - KERB / 2);
-      const kx = cx + nx * ko;
-      const ky = cy + ny * ko;
-      walls.push({
-        left: kx - (len + ext * 2) / 2,
-        right: kx + (len + ext * 2) / 2,
-        top: ky - KERB / 2,
-        bottom: ky + KERB / 2,
-        height: KERB_HEIGHT,
-        rotation: ang,
-        color: (i + (side > 0 ? 1 : 0)) % 2 === 0 ? '#e8e8e8' : '#c0392b',
-      });
-      const lo = side * (W / 2 - KERB - LINE / 2 - 2);
-      const lx = cx + nx * lo;
-      const ly = cy + ny * lo;
-      decals.push({
-        left: lx - len / 2,
-        right: lx + len / 2,
-        top: ly - LINE / 2,
-        bottom: ly + LINE / 2,
-        color: '#f5f5f5',
-        rotation: ang,
-      });
+      const k0 = miter(i, side, W / 2 - KERB / 2);
+      const k1 = miter((i + 1) % n, side, W / 2 - KERB / 2);
+      const kerb = bar(k0, k1, KERB, (i + (side > 0 ? 1 : 0)) % 2 === 0 ? '#e8e8e8' : '#c0392b');
+      walls.push({ ...kerb, height: KERB_HEIGHT, color: kerb.color });
+      const l0 = miter(i, side, W / 2 - KERB - 3 - LINE / 2);
+      const l1 = miter((i + 1) % n, side, W / 2 - KERB - 3 - LINE / 2);
+      decals.push(bar(l0, l1, LINE, '#f5f5f5'));
+    }
+  }
+  // Yellow chevrons along the longer straights show the direction of travel.
+  for (const s of seg) {
+    if (s.len < 280) continue;
+    const count = Math.max(1, Math.floor(s.len / 620));
+    for (let k = 0; k < count; k++) {
+      const d = s.len * ((k + 0.5) / count);
+      const P = { h: s.a.h + s.dx * d, v: s.a.v + s.dy * d };
+      const dir = { h: s.dx, v: s.dy };
+      const nrm = { h: s.nx, v: s.ny };
+      const backL = { h: P.h - dir.h * 58 + nrm.h * 40, v: P.v - dir.v * 58 + nrm.v * 40 };
+      const backR = { h: P.h - dir.h * 58 - nrm.h * 40, v: P.v - dir.v * 58 - nrm.v * 40 };
+      const shaftA = { h: P.h - dir.h * 118, v: P.v - dir.v * 118 };
+      const shaftB = { h: P.h - dir.h * 62, v: P.v - dir.v * 62 };
+      decals.push(bar(P, backL, 13, '#ffd23f'));
+      decals.push(bar(P, backR, 13, '#ffd23f'));
+      decals.push(bar(shaftA, shaftB, 11, '#ffd23f'));
     }
   }
   // The finish line: a thick white line across the start straight at (1200, 200).
