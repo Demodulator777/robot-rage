@@ -3,7 +3,7 @@
 import type { Player } from './director';
 import { onTouchMode } from './mobile';
 import { changeSetting, savedSetting } from './settings';
-import { getHourlyRace, getLapTimes, getMyRobots, getRaceTimes, RACE_LEAGUES, type HourlyRace, type LapEntry, type RaceLeague } from './mapdata';
+import { getHourlyRace, getLapTimes, getMyRobots, getRaceTimes, RACE_LEAGUES, racetrackNames, type HourlyRace, type LapEntry, type RaceLeague } from './mapdata';
 import { sym } from './lingo/values';
 
 const CSS = `
@@ -38,6 +38,7 @@ html.touch.in-arena #race-link { display: none; }
   clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); }
 #racing .league:hover { border-color: #6ffcff; color: #fff; box-shadow: 0 0 14px rgba(0, 255, 255, 0.3); }
 #racing .league.on { background: linear-gradient(135deg, #ffe45c, #ffb300); color: #1a1200; border-color: #fff3a0; font-weight: 900; box-shadow: 0 0 18px rgba(255, 210, 60, 0.65); }
+#racing select { padding: 6px 10px; background: rgba(0, 30, 45, 0.85); color: #d8f6ff; border: 1px solid rgba(0, 255, 255, 0.4); border-radius: 2px; font: 600 13px/1.3 ui-monospace, Consolas, monospace; }
 #racing .start-row { display: flex; align-items: center; gap: 14px; margin: 12px 0 4px; flex-wrap: wrap; }
 #racing .start { padding: 10px 34px; background: linear-gradient(135deg, #ffe45c 0%, #ffb300 55%, #ff5a00 100%); color: #140e00; border: 0; border-radius: 2px;
   font: 900 16px/1 ui-monospace, Consolas, monospace; letter-spacing: 0.2em; text-transform: uppercase; cursor: pointer;
@@ -150,6 +151,7 @@ export function installRacing(player: Player) {
 
   let league: RaceLeague = 'Beginner';
   let info: HourlyRace | null = null;
+  let selectedTrack = '';
   let seq = 0;
   let timer: number | undefined;
 
@@ -197,6 +199,26 @@ export function installRacing(player: Player) {
       leagues.append(b);
     }
 
+    const trackRow = document.createElement('div');
+    trackRow.className = 'start-row';
+    const trackLabel = document.createElement('span');
+    trackLabel.className = 'hint';
+    trackLabel.textContent = 'Track:';
+    const trackSelect = document.createElement('select');
+    trackSelect.id = 'race-track-select';
+    for (const name of racetrackNames()) {
+      const opt = document.createElement('option');
+      opt.value = name;
+      opt.textContent = name;
+      if (name === selectedTrack) opt.selected = true;
+      trackSelect.append(opt);
+    }
+    trackSelect.addEventListener('change', () => {
+      selectedTrack = trackSelect.value;
+      void loadRecords();
+    });
+    trackRow.append(trackLabel, trackSelect);
+
     const startRow = document.createElement('div');
     startRow.className = 'start-row';
     const startBtn = document.createElement('button');
@@ -212,8 +234,27 @@ export function installRacing(player: Player) {
     const boards = document.createElement('div');
     boards.className = 'boards';
     boards.id = 'race-boards';
-    boards.append(board('Hourly top 10', `${info?.track || '…'} (${league})`, info?.entries || [], 'No race times yet this hour.'));
-    dialog.replaceChildren(header, trackLine, hint, leagues, startRow, boards);
+    dialog.replaceChildren(header, trackLine, hint, leagues, trackRow, startRow, boards);
+  };
+
+  const loadRecords = async () => {
+    const my = seq;
+    const trackName = selectedTrack || info?.currentTrack || info?.track || racetrackNames()[0] || 'track';
+    selectedTrack = trackName;
+    const syncSelect = dialog.querySelector('#race-track-select') as HTMLSelectElement | null;
+    if (syncSelect) syncSelect.value = trackName;
+    const [races, laps] = await Promise.all([getRaceTimes(trackName, league), getLapTimes(trackName, league)]);
+    if (my !== seq) return;
+    const boards = dialog.querySelector('#race-boards');
+    if (!boards) return;
+    const hourlyTrack = (info?.currentTrack || info?.track || '').toLowerCase();
+    const list: HTMLElement[] = [];
+    if (trackName.toLowerCase() === hourlyTrack) {
+      list.push(board('Hourly top 10', `${trackName} (${league})`, info?.entries || [], 'No race times yet this hour.'));
+    }
+    list.push(board('All-time race times', `${trackName} (${league})`, races, 'No race times yet.'));
+    list.push(board('All-time laps', `${trackName} (${league})`, laps, 'No lap times yet.'));
+    boards.replaceChildren(...list);
   };
 
   const load = async () => {
@@ -221,23 +262,15 @@ export function installRacing(player: Player) {
     const got = await getHourlyRace(league);
     if (my !== seq) return;
     info = got;
+    if (!selectedTrack) selectedTrack = got?.currentTrack || got?.track || racetrackNames()[0] || 'track';
     render();
-    if (!got) return;
-    const [races, laps] = await Promise.all([getRaceTimes(got.track, league), getLapTimes(got.track, league)]);
-    if (my !== seq) return;
-    const boards = dialog.querySelector('#race-boards');
-    if (boards) {
-      boards.replaceChildren(
-        board('Hourly top 10', `${got.track} (${league})`, got.entries, 'No race times yet this hour.'),
-        board('All-time race times', `${got.track} (${league})`, races, 'No race times yet.'),
-        board('All-time laps', `${got.track} (${league})`, laps, 'No lap times yet.'),
-      );
-    }
+    await loadRecords();
   };
 
   const startRace = async () => {
     if (!info) info = await getHourlyRace(league);
-    const track = info?.currentTrack || info?.track || racetrackFallback();
+    if (!selectedTrack) selectedTrack = info?.currentTrack || info?.track || racetrackNames()[0] || 'track';
+    const track = selectedTrack || info?.currentTrack || info?.track || racetrackFallback();
     if (!track) return;
     changeSetting('gameMode', 'race');
     changeSetting('raceTrack', track);
