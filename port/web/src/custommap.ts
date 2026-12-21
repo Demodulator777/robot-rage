@@ -23,7 +23,7 @@ import { sym, vector } from './lingo';
 import { DImage } from './director/image';
 import { newMember, type BitmapMember } from './director/members';
 import type { Model, Shockwave3dMember } from './director/s3d';
-import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, submitRaceTime, engineLeague, FENCE_OFFSET, FENCE_WIDTH, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague } from './mapdata';
+import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, submitRaceTime, raceIdentity, engineLeague, FENCE_OFFSET, FENCE_WIDTH, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague } from './mapdata';
 import { setFallBounds, setFallFloor } from './robot';
 import { GROUND, buildMapScene, stageX, stageZ, type Trap } from './mapscene';
 import { ARENA_MODELS } from './arenaworld';
@@ -377,7 +377,10 @@ async function sendLapTime(name: string, time: number, racer?: string, league?: 
 
 /** Send a finished race's total time to the server. */
 async function sendRaceTime(name: string, time: number, racer?: string, league?: RaceLeague) {
-  try { await submitRaceTime(name, time, racer, league); } catch { /* ignore */ }
+  try {
+    const id = raceIdentity();
+    await submitRaceTime(name, time, racer, league, id.session, id.robotid);
+  } catch { /* ignore */ }
 }
 
 /**

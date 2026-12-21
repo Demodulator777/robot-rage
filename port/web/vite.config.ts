@@ -65,6 +65,7 @@ export default defineConfig({
       '/maps': { target: server, changeOrigin: false },
       '/laps': { target: server, changeOrigin: false },
       '/races': { target: server, changeOrigin: false },
+      '/race': { target: server, changeOrigin: false },
       '/props': { target: server, changeOrigin: false },
       '/prop-model': { target: server, changeOrigin: false },
       '/asset-textures': { target: server, changeOrigin: false },

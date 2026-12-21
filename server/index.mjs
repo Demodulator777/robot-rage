@@ -31,6 +31,7 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { Store } from "./store.mjs";
 import { createApi } from "./api.mjs";
+import { queueCredit } from "./economy.mjs";
 import { IrcServer, robotNameOfNick } from "./irc.mjs";
 import { Relay } from "./relay.mjs";
 import { LIMITS, SocketGuard, clientAddress } from "./limits.mjs";
@@ -71,6 +72,11 @@ const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
 const MAPS_FILE = join(DATA_DIR, "maps.json");
 const LAPS_FILE = join(DATA_DIR, "laptimes.json");
 const RACES_FILE = join(DATA_DIR, "racetimes.json");
+const HOURLY_FILE = join(DATA_DIR, "racehourly.json");
+const HOURLY_PRIZE = 100;
+const HOUR_MS = 60 * 60 * 1000;
+// Built-in tracks in the hourly rotation. Add more names here as new built-in tracks ship.
+const BUILTIN_RACE_TRACKS = ["track"];
 
 /** Read the all-time lap times store: { [map]: { [league]: [{ time, at, name?, league? }] } }. */
 function readLapsStore() {
@@ -110,6 +116,7 @@ function topLaps(list) {
       at: Number.isFinite(e.at) ? e.at : 0,
       ...(typeof e.name === "string" && e.name ? { name: e.name.slice(0, 40) } : {}),
       ...(typeof e.league === "string" && e.league ? { league: e.league.slice(0, 32) } : {}),
+      ...(Number.isFinite(e.robotid) && e.robotid > 0 ? { robotid: Math.round(e.robotid) } : {}),
     }))
     .sort((a, b) => a.time - b.time)
     .slice(0, 10);
@@ -140,6 +147,110 @@ function readRacesStore() {
 function writeRacesStore(store) {
   mkdirSync(DATA_DIR, { recursive: true });
   writeFileSync(RACES_FILE, JSON.stringify(store, null, 1), "utf8");
+}
+
+/** Hourly race store: { hours: { [hourStart]: { [map]: { [league]: entries } } }, paid: { [key]: true } }. */
+function readHourlyStore() {
+  try {
+    const raw = JSON.parse(readFileSync(HOURLY_FILE, "utf8"));
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      return { hours: raw.hours && typeof raw.hours === "object" ? raw.hours : {}, paid: raw.paid && typeof raw.paid === "object" ? raw.paid : {} };
+    }
+  } catch { /* no file yet */ }
+  return { hours: {}, paid: {} };
+}
+
+function writeHourlyStore(store) {
+  mkdirSync(DATA_DIR, { recursive: true });
+  writeFileSync(HOURLY_FILE, JSON.stringify(store, null, 1), "utf8");
+}
+
+const hourStartOf = (ms = Date.now()) => Math.floor(ms / HOUR_MS) * HOUR_MS;
+
+/** The race tracks in rotation: the built-in track plus saved maps marked as racetracks. */
+function raceTracks() {
+  const out = [...BUILTIN_RACE_TRACKS];
+  const seen = new Set(out.map((n) => n.toLowerCase()));
+  const names = [];
+  try {
+    const ms = readMapsStore();
+    for (const rec of Object.values(ms.maps || {})) {
+      if (!rec || !rec.map || !rec.map.racetrack || rec.public === false) continue;
+      const name = String(rec.name || rec.map.name || "").trim();
+      if (!name || seen.has(name.toLowerCase())) continue;
+      seen.add(name.toLowerCase());
+      names.push(name);
+    }
+  } catch { /* no maps store */ }
+  names.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+  return out.concat(names);
+}
+
+/** The track raced this hour: the list rotates once every hour. */
+function currentRaceTrack(tracks = raceTracks(), now = Date.now()) {
+  const list = tracks.length ? tracks : ["track"];
+  const hourIndex = Math.floor(hourStartOf(now) / HOUR_MS);
+  return list[((hourIndex % list.length) + list.length) % list.length];
+}
+
+function hourlyEntries(store, hourStart, track, league) {
+  const bucket = store.hours?.[hourStart]?.[String(track).toLowerCase()]?.[league];
+  return Array.isArray(bucket) ? topLaps(bucket) : [];
+}
+
+/** Keep the current hour's fastest 10 race times, with the robot that set them. */
+function addHourlyEntry(entry, hourStart, track, league) {
+  const store = readHourlyStore();
+  const mapKey = String(track).toLowerCase();
+  const hours = (store.hours[hourStart] ||= {});
+  const maps = (hours[mapKey] ||= {});
+  const list = (maps[league] ||= []);
+  list.push(entry);
+  maps[league] = topLaps(list);
+  writeHourlyStore(store);
+}
+
+/** Pay 100 credits to each league's fastest race time once its hour has ended. */
+function settleRaceHours(dbStore, now = Date.now()) {
+  const store = readHourlyStore();
+  let changed = false;
+  const hourKeys = Object.keys(store.hours).map(Number).filter((n) => Number.isFinite(n));
+  for (const h of hourKeys) {
+    if (h + HOUR_MS > now) continue;
+    const maps = store.hours[h];
+    for (const [mapKey, leagues] of Object.entries(maps || {})) {
+      if (!leagues || typeof leagues !== "object") continue;
+      for (const [league, list] of Object.entries(leagues)) {
+        if (!Array.isArray(list)) continue;
+        const key = `${h}|${mapKey}|${league}`;
+        if (store.paid[key]) continue;
+        const winner = list
+          .filter((e) => e && Number.isFinite(e.time) && Number.isFinite(e.robotid) && e.robotid > 0)
+          .sort((a, b) => a.time - b.time || (Number(a.at) || 0) - (Number(b.at) || 0))[0];
+        if (winner) {
+          const target = dbStore.robot(winner.robotid);
+          if (target) {
+            queueCredit(target, HOURLY_PRIZE, `hourly race winner: ${mapKey} ${league}`);
+            log(`economy: hourly race ${mapKey} ${league} winner ${target.robotname} queued ${HOURLY_PRIZE} credits`);
+            changed = true;
+          }
+        }
+        store.paid[key] = true;
+        changed = true;
+      }
+    }
+  }
+  // Keep two days of hourly boards.
+  const oldest = hourStartOf(now) - 48 * HOUR_MS;
+  for (const h of hourKeys) {
+    if (h < oldest) {
+      delete store.hours[h];
+      for (const key of Object.keys(store.paid)) if (key.startsWith(`${h}|`)) delete store.paid[key];
+      changed = true;
+    }
+  }
+  if (changed) writeHourlyStore(store);
+  return changed;
 }
 
 /** Read the map store, migrating the old flat {name: GameMap} format. */
@@ -270,6 +381,9 @@ const handleMainAsp = createApi(store, log, {
   adminToken: process.env.ADMIN_TOKEN || "",
   kick: (who) => irc.kick(who) + relay.kick(who),
 });
+// Settle finished hourly race prizes once a minute (and on startup after a restart).
+if (settleRaceHours(store)) store.save();
+setInterval(() => { if (settleRaceHours(store)) store.save(); }, 60_000).unref();
 const clientErrors = createClientErrors(log, { perMinute: LIMITS.clientErrorsPerMinute });
 const irc = new IrcServer({ log, motd: ["Welcome to your own Robot Rage server."] });
 // STUN servers the page uses to connect a match's players directly (WebRTC); the
@@ -768,6 +882,31 @@ const server = createServer(async (req, res) => {
       return send(res, 200, JSON.stringify(buckets[bucketName]), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
 
+    // The current hourly race: track in rotation, hours left, and each league's top 10.
+    if (pathname === "/race/hourly" || pathname === "/race/current") {
+      if (req.method !== "GET") return send(res, 405, "method not allowed");
+      if (settleRaceHours(store)) store.save();
+      const tracks = raceTracks();
+      const now = Date.now();
+      const hourStart = hourStartOf(now);
+      const currentTrack = currentRaceTrack(tracks, now);
+      const askedTrack = String(url.searchParams.get("map") || "").trim();
+      const track = tracks.find((t) => t.toLowerCase() === askedTrack.toLowerCase()) || currentTrack;
+      const league = String(url.searchParams.get("league") || "Beginner").trim() || "Beginner";
+      const storeH = readHourlyStore();
+      const entries = hourlyEntries(storeH, hourStart, track, league).map(({ robotid, ...rest }) => rest);
+      return send(res, 200, JSON.stringify({
+        track,
+        currentTrack,
+        tracks,
+        league,
+        hourStart,
+        endsAt: hourStart + HOUR_MS,
+        prize: HOURLY_PRIZE,
+        entries,
+      }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    }
+
     // All-time race times per track/league: total time for a full race.
     if (pathname === "/races" || pathname === "/races/get") {
       if (req.method !== "GET") return send(res, 405, "method not allowed");
@@ -799,19 +938,34 @@ const server = createServer(async (req, res) => {
       if (!Number.isFinite(time) || time < 1000 || time > 36000000) return send(res, 400, "bad time");
       const league = typeof data.league === "string" ? data.league.trim().slice(0, 32) : '';
       const bucketName = league || 'Beginner';
-      const store = readRacesStore();
-      if (!store[mapName] || Array.isArray(store[mapName])) {
-        const old = Array.isArray(store[mapName]) ? store[mapName] : [];
-        store[mapName] = old.length ? { Beginner: topLaps(old) } : {};
+      const races = readRacesStore();
+      if (!races[mapName] || Array.isArray(races[mapName])) {
+        const old = Array.isArray(races[mapName]) ? races[mapName] : [];
+        races[mapName] = old.length ? { Beginner: topLaps(old) } : {};
       }
-      const buckets = store[mapName];
+      const buckets = races[mapName];
       buckets[bucketName] = buckets[bucketName] || [];
       const entry = { time: Math.round(time), at: Date.now() };
       if (typeof data.racer === "string" && data.racer.trim()) entry.name = data.racer.trim().slice(0, 40);
       if (league) entry.league = league;
       buckets[bucketName] = topLaps([...buckets[bucketName], entry]);
-      writeRacesStore(store);
-      return send(res, 200, JSON.stringify(buckets[bucketName]), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      writeRacesStore(races);
+      // The hourly prize counts race time on the track in rotation, per league.
+      const hourlyTrack = currentRaceTrack();
+      if (mapName === hourlyTrack.toLowerCase()) {
+        let robotid = 0;
+        const sid = typeof data.session === "string" ? data.session : "";
+        const claimed = Number(data.robotid);
+        if (sid && Number.isFinite(claimed) && claimed > 0) {
+          const member = mapMember(sid);
+          const robot = store.robot(claimed);
+          if (member && robot && robot.memberId === member.id) robotid = robot.robotid;
+        }
+        const hourlyEntry = { ...entry, league: bucketName };
+        if (robotid > 0) hourlyEntry.robotid = robotid;
+        addHourlyEntry(hourlyEntry, hourStartOf(entry.at), hourlyTrack, bucketName);
+      }
+      return send(res, 200, JSON.stringify(buckets[bucketName].map(({ robotid, ...rest }) => rest)), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
 
     // Weapon texture overrides (asset editor): GET the saved document, POST the whole

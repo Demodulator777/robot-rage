@@ -1121,18 +1121,65 @@ export async function getRaceTimes(name: string, league?: RaceLeague): Promise<L
 }
 
 /** Send a finished race time to the server; returns the new top 10. */
-export async function submitRaceTime(name: string, time: number, racer?: string, league?: RaceLeague): Promise<LapEntry[]> {
+export async function submitRaceTime(name: string, time: number, racer?: string, league?: RaceLeague, session?: string, robotid?: number): Promise<LapEntry[]> {
   try {
     const res = await fetch('/races/submit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ map: name, time, racer, league }),
+      body: JSON.stringify({ map: name, time, racer, league, session, robotid }),
     });
     if (!res.ok) return getRaceTimes(name, league);
     const data: unknown = await res.json();
     return Array.isArray(data) ? (data as LapEntry[]).filter((e) => e && typeof e.time === 'number') : [];
   } catch {
     return getRaceTimes(name, league);
+  }
+}
+
+/** The session and robot chosen for racing (kept out of the URL). */
+export function raceIdentity(): { session: string; robotid: number } {
+  try {
+    return {
+      session: sessionStorage.getItem('rr_race_session') || '',
+      robotid: Number(sessionStorage.getItem('rr_race_robotid') || 0) || 0,
+    };
+  } catch {
+    return { session: '', robotid: 0 };
+  }
+}
+
+/** The hourly race: current track in rotation and the selected league's top 10. */
+export interface HourlyRace {
+  track: string;
+  currentTrack: string;
+  tracks: string[];
+  league: RaceLeague;
+  hourStart: number;
+  endsAt: number;
+  prize: number;
+  entries: LapEntry[];
+}
+
+export async function getHourlyRace(league: RaceLeague, track?: string): Promise<HourlyRace | null> {
+  try {
+    const url = `/race/hourly?league=${encodeURIComponent(league)}${track ? `&map=${encodeURIComponent(track)}` : ''}`;
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const data: unknown = await res.json();
+    if (!data || typeof data !== 'object') return null;
+    const d = data as Partial<HourlyRace>;
+    return {
+      track: typeof d.track === 'string' ? d.track : '',
+      currentTrack: typeof d.currentTrack === 'string' ? d.currentTrack : (typeof d.track === 'string' ? d.track : ''),
+      tracks: Array.isArray(d.tracks) ? d.tracks.filter((n): n is string => typeof n === 'string') : [],
+      league: (d.league === 'Beginner' || d.league === 'Advanced' || d.league === 'Expert' ? d.league : league),
+      hourStart: Number(d.hourStart) || 0,
+      endsAt: Number(d.endsAt) || 0,
+      prize: Number(d.prize) || 100,
+      entries: Array.isArray(d.entries) ? (d.entries as LapEntry[]).filter((e) => e && typeof e.time === 'number') : [],
+    };
+  } catch {
+    return null;
   }
 }
 
