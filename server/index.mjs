@@ -70,6 +70,7 @@ const GAME_FILES = new Set(["badlanguage.txt"]);
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
 const MAPS_FILE = join(DATA_DIR, "maps.json");
 const LAPS_FILE = join(DATA_DIR, "laptimes.json");
+const RACES_FILE = join(DATA_DIR, "racetimes.json");
 
 /** Read the all-time lap times store: { [map]: { [league]: [{ time, at, name?, league? }] } }. */
 function readLapsStore() {
@@ -112,6 +113,33 @@ function topLaps(list) {
     }))
     .sort((a, b) => a.time - b.time)
     .slice(0, 10);
+}
+
+/** Read race-time store: { [map]: { [league]: [{ time, at, name?, league? }] } }. */
+function readRacesStore() {
+  try {
+    const raw = JSON.parse(readFileSync(RACES_FILE, "utf8"));
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      const out = {};
+      for (const [key, value] of Object.entries(raw)) {
+        if (Array.isArray(value)) out[key] = { Beginner: topLaps(value) };
+        else if (value && typeof value === "object") {
+          const buckets = {};
+          for (const [league, list] of Object.entries(value)) {
+            if (Array.isArray(list)) buckets[league] = topLaps(list);
+          }
+          out[key] = buckets;
+        }
+      }
+      return out;
+    }
+  } catch { /* no file yet */ }
+  return {};
+}
+
+function writeRacesStore(store) {
+  mkdirSync(DATA_DIR, { recursive: true });
+  writeFileSync(RACES_FILE, JSON.stringify(store, null, 1), "utf8");
 }
 
 /** Read the map store, migrating the old flat {name: GameMap} format. */
@@ -737,6 +765,52 @@ const server = createServer(async (req, res) => {
       if (league) entry.league = league;
       buckets[bucketName] = topLaps([...buckets[bucketName], entry]);
       writeLapsStore(store);
+      return send(res, 200, JSON.stringify(buckets[bucketName]), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    }
+
+    // All-time race times per track/league: total time for a full race.
+    if (pathname === "/races" || pathname === "/races/get") {
+      if (req.method !== "GET") return send(res, 405, "method not allowed");
+      const mapName = String(url.searchParams.get("map") || "").trim().toLowerCase();
+      if (!mapName) return send(res, 400, "missing map");
+      const league = String(url.searchParams.get("league") || "").trim();
+      const store = readRacesStore();
+      const entry = store[mapName];
+      let list = [];
+      if (Array.isArray(entry)) list = entry;
+      else if (entry && typeof entry === "object") {
+        if (league) list = entry[league] || [];
+        else list = Object.values(entry).flat();
+      }
+      return send(res, 200, JSON.stringify(topLaps(list)), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    }
+    if (pathname === "/races/submit") {
+      if (req.method !== "POST") return send(res, 405, "method not allowed");
+      let body = "";
+      try { body = Buffer.from(await readBody(req, 8 * 1024), "latin1").toString("utf8"); } catch (err) {
+        if (err instanceof TooLarge) { res.setHeader("Connection", "close"); return send(res, 413, "too large"); }
+        throw err;
+      }
+      let data = {};
+      try { data = body ? JSON.parse(body) : {}; } catch { return send(res, 400, "bad json"); }
+      const mapName = String(data.map || "").trim().toLowerCase();
+      const time = Number(data.time);
+      if (!mapName || mapName.length > 64) return send(res, 400, "bad map");
+      if (!Number.isFinite(time) || time < 1000 || time > 36000000) return send(res, 400, "bad time");
+      const league = typeof data.league === "string" ? data.league.trim().slice(0, 32) : '';
+      const bucketName = league || 'Beginner';
+      const store = readRacesStore();
+      if (!store[mapName] || Array.isArray(store[mapName])) {
+        const old = Array.isArray(store[mapName]) ? store[mapName] : [];
+        store[mapName] = old.length ? { Beginner: topLaps(old) } : {};
+      }
+      const buckets = store[mapName];
+      buckets[bucketName] = buckets[bucketName] || [];
+      const entry = { time: Math.round(time), at: Date.now() };
+      if (typeof data.racer === "string" && data.racer.trim()) entry.name = data.racer.trim().slice(0, 40);
+      if (league) entry.league = league;
+      buckets[bucketName] = topLaps([...buckets[bucketName], entry]);
+      writeRacesStore(store);
       return send(res, 200, JSON.stringify(buckets[bucketName]), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
 

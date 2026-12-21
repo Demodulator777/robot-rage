@@ -546,7 +546,7 @@ export function trackMap(): GameMap {
     decals,
     images: [],
     floorPieces,
-    laps: 10,
+    laps: 4,
     racetrack: true,
     lapLine: { h: finish.h, v: finish.v, rotation: 135, length: W },
     checkpoint: { h: checkpoint.h, v: checkpoint.v, rotation: checkpoint.rotation, length: W },
@@ -1104,6 +1104,35 @@ export async function submitLapTime(name: string, time: number, racer?: string, 
     return Array.isArray(data) ? (data as LapEntry[]).filter((e) => e && typeof e.time === 'number') : [];
   } catch {
     return getLapTimes(name, league);
+  }
+}
+
+/** The all-time top 10 race times of a track, fastest first. */
+export async function getRaceTimes(name: string, league?: RaceLeague): Promise<LapEntry[]> {
+  try {
+    const url = `/races?map=${encodeURIComponent(name)}${league ? `&league=${encodeURIComponent(league)}` : ''}`;
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    const data: unknown = await res.json();
+    return Array.isArray(data) ? (data as LapEntry[]).filter((e) => e && typeof e.time === 'number') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Send a finished race time to the server; returns the new top 10. */
+export async function submitRaceTime(name: string, time: number, racer?: string, league?: RaceLeague): Promise<LapEntry[]> {
+  try {
+    const res = await fetch('/races/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ map: name, time, racer, league }),
+    });
+    if (!res.ok) return getRaceTimes(name, league);
+    const data: unknown = await res.json();
+    return Array.isArray(data) ? (data as LapEntry[]).filter((e) => e && typeof e.time === 'number') : [];
+  } catch {
+    return getRaceTimes(name, league);
   }
 }
 

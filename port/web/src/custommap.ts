@@ -23,7 +23,7 @@ import { sym, vector } from './lingo';
 import { DImage } from './director/image';
 import { newMember, type BitmapMember } from './director/members';
 import type { Model, Shockwave3dMember } from './director/s3d';
-import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, engineLeague, FENCE_OFFSET, FENCE_WIDTH, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague } from './mapdata';
+import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, submitRaceTime, engineLeague, FENCE_OFFSET, FENCE_WIDTH, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague } from './mapdata';
 import { setFallBounds, setFallFloor } from './robot';
 import { GROUND, buildMapScene, stageX, stageZ, type Trap } from './mapscene';
 import { ARENA_MODELS } from './arenaworld';
@@ -225,7 +225,11 @@ interface LapRaceState {
   done: number;
   /** True after the first forward crossing of the line: lap 1 timing has started. */
   started: boolean;
+  /** milliSeconds value until which the 3,2,1,RAGE countdown is shown. */
+  countdownUntil: number;
   lapStart: number;
+  /** milliSeconds value when the race timer started (after countdown). */
+  raceStart: number;
   last: number | null;
   best: number | null;
   prevH: number | null;
@@ -349,6 +353,11 @@ async function sendLapTime(name: string, time: number, racer?: string, league?: 
   renderLapBoard();
 }
 
+/** Send a finished race's total time to the server. */
+async function sendRaceTime(name: string, time: number, racer?: string, league?: RaceLeague) {
+  try { await submitRaceTime(name, time, racer, league); } catch { /* ignore */ }
+}
+
 /**
  * One tick of the lap race (the map's laps and lap line): count each forward crossing
  * of the line by the player robot, time the laps, keep the best lap, and finish after
@@ -393,7 +402,9 @@ export function updateLapRace() {
       target,
       done: 0,
       started: false,
+      countdownUntil: now + 4000,
       lapStart: now,
+      raceStart: now,
       last: null,
       best,
       prevH: Number.isFinite(h) ? h : null,
@@ -406,6 +417,21 @@ export function updateLapRace() {
     if (lapTopMap !== map.name.toLowerCase() || lapTopLeague !== raceLeague) void loadLapTop(map.name, raceLeague);
   }
   const st = lapRace;
+  if (!st.started) {
+    if (now < st.countdownUntil) {
+      const remaining = st.countdownUntil - now;
+      let text = 'RAGE';
+      if (remaining > 3000) text = '3';
+      else if (remaining > 2000) text = '2';
+      else if (remaining > 1000) text = '1';
+      if (lapHud) lapHud.textContent = text;
+      if (Number.isFinite(h) && Number.isFinite(v)) { st.prevH = h; st.prevV = v; }
+      return;
+    }
+    st.started = true;
+    st.lapStart = now;
+    st.raceStart = now;
+  }
   if (Number.isFinite(h) && Number.isFinite(v)) {
     if (st.prevH === null || st.prevV === null) {
       st.prevH = h;
@@ -443,11 +469,7 @@ export function updateLapRace() {
         const cv = st.prevV + (v - st.prevV) * t;
         const lat = (ch - line.h) * dx + (cv - line.v) * dy;
         if (Math.abs(lat) <= line.length / 2 + 8) {
-          if (!st.started) {
-            // The first crossing starts the race: it does not count as a lap.
-            st.started = true;
-            st.lapStart = now;
-          } else if (st.checkpointReached) {
+          if (st.checkpointReached) {
             const lapTime = now - st.lapStart;
             if (lapTime > 1000) {
               st.last = lapTime;
@@ -458,7 +480,10 @@ export function updateLapRace() {
                 try { localStorage.setItem(bestLapKey(map.name), String(lapTime)); } catch { /* ignore */ }
               }
               void sendLapTime(map.name, lapTime, racerName(), currentLeague());
-              if (st.done >= st.target) st.finished = true;
+              if (st.done >= st.target) {
+                st.finished = true;
+                void sendRaceTime(map.name, now - st.raceStart, racerName(), currentLeague());
+              }
             }
             st.checkpointReached = !map.checkpoint;
           }

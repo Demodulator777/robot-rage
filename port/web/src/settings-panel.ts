@@ -12,7 +12,7 @@
 import type { Player } from './director';
 import { onTouchMode, touchMode } from './mobile';
 import { anySettingChanged, changeSetting, resetSettings, savedSetting, setByAddress, setting, type SettingKey } from './settings';
-import { getLapTimes, getMyRobots, racetrackNames, RACE_LEAGUES, type LapEntry, type RaceLeague } from './mapdata';
+import { getLapTimes, getRaceTimes, getMyRobots, racetrackNames, RACE_LEAGUES, type LapEntry, type RaceLeague } from './mapdata';
 import { isPaintshop, uploadPaintshopImage } from './paintshop-upload';
 import { sym } from './lingo/values';
 
@@ -282,6 +282,8 @@ export function installSettings(player: Player) {
     raceRow.append(trackSelect, leagueSelect, startBtn);
     const board = document.createElement('div');
     board.style.cssText = 'margin-top:8px;color:#ddd;font:12px/1.45 ui-monospace,Consolas,monospace;';
+    const raceBoard = document.createElement('div');
+    raceBoard.style.cssText = 'margin-top:8px;color:#ddd;font:12px/1.45 ui-monospace,Consolas,monospace;';
     const formatLap = (timeMs: number) => {
       const total = Math.max(0, Math.round(timeMs));
       const m = Math.floor(total / 60000);
@@ -294,7 +296,7 @@ export function installSettings(player: Player) {
       board.replaceChildren();
       const title = document.createElement('div');
       title.style.color = '#ffd24a';
-      title.textContent = `Top 10 all-time — ${trackSelect.value} (${leagueSelect.value})`;
+      title.textContent = `Top 10 laps — ${trackSelect.value} (${leagueSelect.value})`;
       board.append(title);
       if (!list.length) {
         const empty = document.createElement('div');
@@ -315,12 +317,40 @@ export function installSettings(player: Player) {
       const list = await getLapTimes(trackSelect.value, leagueSelect.value as RaceLeague);
       if (seq === boardSeq) showBoard(list);
     };
+    let raceBoardSeq = 0;
+    const showRaceBoard = (list: LapEntry[]) => {
+      raceBoard.replaceChildren();
+      const title = document.createElement('div');
+      title.style.color = '#ffd24a';
+      title.textContent = `Top 10 race times — ${trackSelect.value} (${leagueSelect.value})`;
+      raceBoard.append(title);
+      if (!list.length) {
+        const empty = document.createElement('div');
+        empty.style.color = '#888';
+        empty.textContent = 'No race times yet.';
+        raceBoard.append(empty);
+        return;
+      }
+      list.slice(0, 10).forEach((e, i) => {
+        const row = document.createElement('div');
+        row.textContent = `${String(i + 1).padStart(2, ' ')}. ${formatLap(e.time)}${e.name ? '  ' + e.name : ''}`;
+        raceBoard.append(row);
+      });
+    };
+    const loadRaceBoard = async () => {
+      const seq = ++raceBoardSeq;
+      raceBoard.textContent = 'Loading top 10…';
+      const list = await getRaceTimes(trackSelect.value, leagueSelect.value as RaceLeague);
+      if (seq === raceBoardSeq) showRaceBoard(list);
+    };
     trackSelect.addEventListener('change', () => {
       changed('raceTrack', trackSelect.value);
       void loadBoard();
+      void loadRaceBoard();
     });
     leagueSelect.addEventListener('change', () => {
       void loadBoard();
+      void loadRaceBoard();
     });
     startBtn.addEventListener('click', async () => {
       changed('gameMode', 'race');
@@ -389,9 +419,10 @@ export function installSettings(player: Player) {
       overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
       document.body.append(overlay);
     });
-    raceSection.append(raceHeading, raceHint, raceRow, board);
+    raceSection.append(raceHeading, raceHint, raceRow, board, raceBoard);
     dialog.append(raceSection);
     void loadBoard();
+    void loadRaceBoard();
 
     // Free credits: queue 10,000 credits for the robot that is selected or loaded.
     const credits = document.createElement('section');
