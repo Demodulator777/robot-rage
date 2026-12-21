@@ -75,8 +75,17 @@ html.touch.in-arena #race-link { display: none; }
   background: linear-gradient(90deg, #ffffff 0%, #6ffcff 45%, #ff4ad8 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
   filter: drop-shadow(0 0 8px rgba(0, 255, 255, 0.5)) drop-shadow(0 0 16px rgba(255, 60, 220, 0.22)); }
 .race-chooser-box p { margin: 0 0 12px; color: #7f9fb0; font-size: 12px; }
-.race-chooser-box select { width: 100%; box-sizing: border-box; padding: 8px 10px; background: rgba(0, 30, 45, 0.85); color: #d8f6ff; border: 1px solid rgba(0, 255, 255, 0.4); border-radius: 2px; font: 600 13px/1.3 ui-monospace, Consolas, monospace; outline: none; }
-.race-chooser-box select:focus { border-color: #6ffcff; box-shadow: 0 0 14px rgba(0, 255, 255, 0.35); }
+.race-select { position: relative; width: 100%; }
+.race-select-button { display: flex; align-items: center; justify-content: space-between; width: 100%; box-sizing: border-box; padding: 8px 10px; background: rgba(0, 30, 45, 0.85); color: #d8f6ff; border: 1px solid rgba(0, 255, 255, 0.4); border-radius: 2px; font: 600 13px/1.3 ui-monospace, Consolas, monospace; text-align: left; cursor: pointer; }
+.race-select-button:hover, .race-select.open .race-select-button { border-color: #6ffcff; box-shadow: 0 0 14px rgba(0, 255, 255, 0.35); }
+.race-select-arrow { color: #6ffcff; font-size: 11px; margin-left: 8px; transition: transform 0.18s ease; }
+.race-select.open .race-select-arrow { transform: rotate(180deg); }
+.race-select-menu { display: none; margin-top: 6px; max-height: 190px; overflow-y: auto; background: rgba(3, 18, 28, 0.97); border: 1px solid rgba(0, 255, 255, 0.35); border-radius: 2px; box-shadow: inset 0 0 22px rgba(0, 255, 255, 0.05), 0 8px 22px rgba(0, 0, 0, 0.45); }
+.race-select.open .race-select-menu { display: block; }
+.race-select-option { display: block; width: 100%; box-sizing: border-box; padding: 8px 10px; background: none; border: 0; border-bottom: 1px solid rgba(0, 255, 255, 0.08); color: #bfeef8; font: 600 13px/1.3 ui-monospace, Consolas, monospace; text-align: left; cursor: pointer; }
+.race-select-option:last-child { border-bottom: 0; }
+.race-select-option:hover { background: rgba(0, 255, 255, 0.12); color: #fff; text-shadow: 0 0 8px rgba(0, 255, 255, 0.55); }
+.race-select-option.on { background: linear-gradient(135deg, #ffe45c, #ffb300); color: #1a1200; font-weight: 900; }
 .race-chooser-row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
 .race-chooser-row button { padding: 7px 18px; border-radius: 2px; font: 700 12px/1 ui-monospace, Consolas, monospace; letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer; transition: all 0.18s ease; }
 .race-chooser-cancel { background: rgba(0, 255, 255, 0.08); color: #aff; border: 1px solid rgba(0, 255, 255, 0.45); }
@@ -246,17 +255,46 @@ export function installRacing(player: Player) {
     h.textContent = robots.length
       ? 'Pick one of your robots to race with.'
       : 'You are not logged in, so the test robot is used. Log in to race with your own robot.';
-    const select = document.createElement('select');
-    const testOpt = document.createElement('option');
-    testOpt.value = '';
-    testOpt.textContent = 'Test robot (Crusher)';
-    select.append(testOpt);
-    for (const r of robots) {
-      const opt = document.createElement('option');
-      opt.value = String(r.robotid);
-      opt.textContent = r.robotname;
-      select.append(opt);
+    const choices = [{ value: '', label: 'Test robot (Crusher)' }, ...robots.map((r) => ({ value: String(r.robotid), label: r.robotname }))];
+    let robotId = '';
+    const dropdown = document.createElement('div');
+    dropdown.className = 'race-select';
+    const picker = document.createElement('button');
+    picker.type = 'button';
+    picker.className = 'race-select-button';
+    const pickerLabel = document.createElement('span');
+    const pickerArrow = document.createElement('span');
+    pickerArrow.className = 'race-select-arrow';
+    pickerArrow.textContent = '\u25BE';
+    picker.append(pickerLabel, pickerArrow);
+    const menu = document.createElement('div');
+    menu.className = 'race-select-menu';
+    const closeMenu = () => dropdown.classList.remove('open');
+    const showChoice = () => {
+      pickerLabel.textContent = choices.find((c) => c.value === robotId)?.label ?? choices[0].label;
+      for (const el of menu.children) el.classList.toggle('on', (el as HTMLElement).dataset.value === robotId);
+    };
+    for (const c of choices) {
+      const opt = document.createElement('button');
+      opt.type = 'button';
+      opt.className = 'race-select-option';
+      opt.dataset.value = c.value;
+      opt.textContent = c.label;
+      opt.addEventListener('click', (e) => {
+        e.stopPropagation();
+        robotId = c.value;
+        showChoice();
+        closeMenu();
+      });
+      menu.append(opt);
     }
+    picker.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dropdown.classList.toggle('open');
+    });
+    box.addEventListener('click', (e) => { if (!dropdown.contains(e.target as Node)) closeMenu(); });
+    dropdown.append(picker, menu);
+    showChoice();
     const row = document.createElement('div');
     row.className = 'race-chooser-row';
     const cancel = document.createElement('button');
@@ -272,7 +310,6 @@ export function installRacing(player: Player) {
       const p = new URLSearchParams();
       p.set('map', track);
       p.set('mode', 'race');
-      const robotId = select.value;
       try { sessionStorage.removeItem('rr_race_session'); sessionStorage.removeItem('rr_race_robotid'); } catch { /* ignore */ }
       if (robotId) {
         try {
@@ -287,7 +324,7 @@ export function installRacing(player: Player) {
       location.href = `index?${p.toString()}`;
     });
     row.append(cancel, go);
-    box.append(t, h, select, row);
+    box.append(t, h, dropdown, row);
     overlay.append(box);
     overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
     document.body.append(overlay);
