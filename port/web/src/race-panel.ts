@@ -60,6 +60,29 @@ html.touch.in-arena #race-link { display: none; }
 #racing::-webkit-scrollbar { width: 8px; }
 #racing::-webkit-scrollbar-track { background: rgba(0, 255, 255, 0.04); }
 #racing::-webkit-scrollbar-thumb { background: linear-gradient(#00f0ff, #ff4ad8); border-radius: 4px; }
+.race-chooser { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at center, rgba(0, 40, 60, 0.6), rgba(0, 0, 0, 0.88)); backdrop-filter: blur(3px); }
+.race-chooser-box { width: min(430px, calc(100vw - 32px)); box-sizing: border-box; padding: 20px 24px 22px; color: #d8f6ff;
+  background:
+    radial-gradient(circle at 12% 0%, rgba(0, 240, 255, 0.16), transparent 38%),
+    radial-gradient(circle at 88% 100%, rgba(255, 0, 180, 0.13), transparent 40%),
+    repeating-linear-gradient(0deg, rgba(0, 255, 255, 0.035) 0 1px, transparent 1px 4px),
+    linear-gradient(145deg, #05080f 0%, #0a1020 48%, #070a14 100%);
+  border: 1px solid rgba(0, 255, 255, 0.55);
+  clip-path: polygon(0 14px, 14px 0, calc(100% - 14px) 0, 100% 14px, 100% calc(100% - 14px), calc(100% - 14px) 100%, 14px 100%, 0 calc(100% - 14px));
+  box-shadow: 0 0 0 1px rgba(0, 255, 255, 0.12), 0 0 34px rgba(0, 220, 255, 0.35), inset 0 0 70px rgba(0, 180, 255, 0.08);
+  font: 13px/1.45 'Segoe UI', sans-serif; }
+.race-chooser-box h3 { margin: 0 0 6px; font: 900 18px/1.1 ui-monospace, Consolas, monospace; letter-spacing: 0.14em; text-transform: uppercase;
+  background: linear-gradient(90deg, #ffffff 0%, #6ffcff 45%, #ff4ad8 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 0 8px rgba(0, 255, 255, 0.5)) drop-shadow(0 0 16px rgba(255, 60, 220, 0.22)); }
+.race-chooser-box p { margin: 0 0 12px; color: #7f9fb0; font-size: 12px; }
+.race-chooser-box select { width: 100%; box-sizing: border-box; padding: 8px 10px; background: rgba(0, 30, 45, 0.85); color: #d8f6ff; border: 1px solid rgba(0, 255, 255, 0.4); border-radius: 2px; font: 600 13px/1.3 ui-monospace, Consolas, monospace; outline: none; }
+.race-chooser-box select:focus { border-color: #6ffcff; box-shadow: 0 0 14px rgba(0, 255, 255, 0.35); }
+.race-chooser-row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
+.race-chooser-row button { padding: 7px 18px; border-radius: 2px; font: 700 12px/1 ui-monospace, Consolas, monospace; letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer; transition: all 0.18s ease; }
+.race-chooser-cancel { background: rgba(0, 255, 255, 0.08); color: #aff; border: 1px solid rgba(0, 255, 255, 0.45); }
+.race-chooser-cancel:hover { background: #6ffcff; color: #061018; box-shadow: 0 0 14px rgba(0, 255, 255, 0.6); }
+.race-chooser-go { background: linear-gradient(135deg, #ffe45c 0%, #ffb300 55%, #ff5a00 100%); color: #140e00; border: 0; box-shadow: 0 0 16px rgba(255, 190, 30, 0.55); }
+.race-chooser-go:hover { transform: translateY(-1px); box-shadow: 0 0 24px rgba(255, 220, 80, 0.85), 0 0 44px rgba(255, 90, 0, 0.35); }
 `;
 
 function formatTime(timeMs: number): string {
@@ -214,19 +237,16 @@ export function installRacing(player: Player) {
     try { dialog.close(); } catch { /* ignore */ }
 
     const overlay = document.createElement('div');
-    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:10000;';
+    overlay.className = 'race-chooser';
     const box = document.createElement('div');
-    box.style.cssText = 'background:#000;border:2px solid #ff0;border-radius:6px;padding:16px;min-width:280px;max-width:90vw;color:#ff0;';
+    box.className = 'race-chooser-box';
     const t = document.createElement('h3');
     t.textContent = 'Choose a robot';
-    t.style.margin = '0 0 8px';
     const h = document.createElement('p');
-    h.style.cssText = 'margin:0 0 10px;color:#888;font-size:12px;';
     h.textContent = robots.length
       ? 'Pick one of your robots to race with.'
       : 'You are not logged in, so the test robot is used. Log in to race with your own robot.';
     const select = document.createElement('select');
-    select.style.cssText = 'width:100%;background:#222;color:#ddd;border:1px solid #444;border-radius:3px;font:inherit;padding:4px;';
     const testOpt = document.createElement('option');
     testOpt.value = '';
     testOpt.textContent = 'Test robot (Crusher)';
@@ -238,15 +258,15 @@ export function installRacing(player: Player) {
       select.append(opt);
     }
     const row = document.createElement('div');
-    row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;margin-top:12px;';
+    row.className = 'race-chooser-row';
     const cancel = document.createElement('button');
     cancel.type = 'button';
+    cancel.className = 'race-chooser-cancel';
     cancel.textContent = 'Cancel';
-    cancel.style.cssText = 'padding:4px 14px;background:#2a2a2a;color:#eee;border:1px solid #555;border-radius:4px;font:inherit;cursor:pointer;';
     const go = document.createElement('button');
     go.type = 'button';
+    go.className = 'race-chooser-go';
     go.textContent = 'Start';
-    go.style.cssText = 'padding:4px 14px;background:#c33;color:#fff;border:1px solid #555;border-radius:4px;font:inherit;cursor:pointer;';
     cancel.addEventListener('click', () => overlay.remove());
     go.addEventListener('click', () => {
       const p = new URLSearchParams();
