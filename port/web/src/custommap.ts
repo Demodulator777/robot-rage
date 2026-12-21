@@ -22,7 +22,7 @@ import { sym, vector } from './lingo';
 import { DImage } from './director/image';
 import { newMember, type BitmapMember } from './director/members';
 import type { Model, Shockwave3dMember } from './director/s3d';
-import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, FENCE_OFFSET, FENCE_WIDTH, type GameMap, type LapEntry, type Rect, type Fence } from './mapdata';
+import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, engineLeague, FENCE_OFFSET, FENCE_WIDTH, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague } from './mapdata';
 import { setFallBounds, setFallFloor } from './robot';
 import { GROUND, buildMapScene, stageX, stageZ, type Trap } from './mapscene';
 import { ARENA_MODELS } from './arenaworld';
@@ -240,6 +240,7 @@ let lapHud: HTMLDivElement | null = null;
 let lapBoard: HTMLDivElement | null = null;
 let lapTop: LapEntry[] = [];
 let lapTopMap = '';
+let lapTopLeague: RaceLeague | null = null;
 let lapTopSeq = 0;
 
 /** Clear the lap count (a new map or a new match). The saved best lap stays. */
@@ -265,6 +266,24 @@ function racerName(): string {
   return 'Crusher';
 }
 
+function currentMotor(): string {
+  try {
+    const ud = G.gUserData as any;
+    const rd = ud?.propertyList?.robotDescription ?? ud?.getaProp?.(sym('robotDescription'));
+    const motor = rd?.getaProp?.(sym('motor')) ?? rd?.prop?.(sym('motor'));
+    if (motor && typeof motor.getAt === 'function') {
+      const v = motor.getAt(1);
+      return typeof v === 'string' ? v : String(v);
+    }
+    if (typeof motor === 'string') return motor;
+  } catch { /* ignore */ }
+  return 'ma1';
+}
+
+function currentLeague(): RaceLeague {
+  return engineLeague(currentMotor());
+}
+
 function formatLapTime(timeMs: number): string {
   const total = Math.max(0, Math.round(timeMs));
   const m = Math.floor(total / 60000);
@@ -288,7 +307,7 @@ function renderLapBoard() {
   lapBoard.replaceChildren();
   const heading = document.createElement('div');
   heading.style.cssText = 'color:#ffd24a;margin-bottom:2px;';
-  heading.textContent = `Top 10 all-time — ${map.name}`;
+  heading.textContent = `Top 10 all-time — ${map.name}${lapTopLeague ? ' (' + lapTopLeague + ')' : ''}`;
   lapBoard.append(heading);
   if (!lapTop.length) {
     const empty = document.createElement('div');
@@ -305,22 +324,24 @@ function renderLapBoard() {
 }
 
 /** Load the all-time top 10 of a track from the server. */
-async function loadLapTop(name: string) {
+async function loadLapTop(name: string, league?: RaceLeague) {
   const seq = ++lapTopSeq;
   lapTopMap = name.toLowerCase();
+  lapTopLeague = league ?? null;
   lapTop = [];
   renderLapBoard();
-  const list = await getLapTimes(name);
+  const list = await getLapTimes(name, league);
   if (seq !== lapTopSeq || map.name.toLowerCase() !== lapTopMap) return;
   lapTop = list;
   renderLapBoard();
 }
 
 /** Send a finished lap to the server and show the new top 10. */
-async function sendLapTime(name: string, time: number, racer?: string) {
+async function sendLapTime(name: string, time: number, racer?: string, league?: RaceLeague) {
   const seq = ++lapTopSeq;
   lapTopMap = name.toLowerCase();
-        const list = await submitLapTime(name, time, racer);
+  lapTopLeague = league ?? null;
+        const list = await submitLapTime(name, time, racer, league);
   if (seq !== lapTopSeq || map.name.toLowerCase() !== lapTopMap) return;
   lapTop = list;
   renderLapBoard();
@@ -379,7 +400,8 @@ export function updateLapRace() {
       shown: 0,
       checkpointReached: !map.checkpoint,
     };
-    if (lapTopMap !== map.name.toLowerCase()) void loadLapTop(map.name);
+    const raceLeague = currentLeague();
+    if (lapTopMap !== map.name.toLowerCase() || lapTopLeague !== raceLeague) void loadLapTop(map.name, raceLeague);
   }
   const st = lapRace;
   if (Number.isFinite(h) && Number.isFinite(v)) {
@@ -433,7 +455,7 @@ export function updateLapRace() {
                 st.best = lapTime;
                 try { localStorage.setItem(bestLapKey(map.name), String(lapTime)); } catch { /* ignore */ }
               }
-              void sendLapTime(map.name, lapTime, racerName());
+              void sendLapTime(map.name, lapTime, racerName(), currentLeague());
               if (st.done >= st.target) st.finished = true;
             }
             st.checkpointReached = !map.checkpoint;

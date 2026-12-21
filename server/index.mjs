@@ -71,14 +71,23 @@ const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
 const MAPS_FILE = join(DATA_DIR, "maps.json");
 const LAPS_FILE = join(DATA_DIR, "laptimes.json");
 
-/** Read the all-time lap times store: { [map name lower case]: [{ time, at }] }. */
+/** Read the all-time lap times store: { [map]: { [league]: [{ time, at, name?, league? }] } }. */
 function readLapsStore() {
+  const LEAGUES = ['Beginner', 'Advanced', 'Expert'];
   try {
     const raw = JSON.parse(readFileSync(LAPS_FILE, "utf8"));
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
       const out = {};
-      for (const [key, list] of Object.entries(raw)) {
-        if (Array.isArray(list)) out[key] = topLaps(list);
+      for (const [key, value] of Object.entries(raw)) {
+        if (Array.isArray(value)) {
+          out[key] = { Beginner: topLaps(value) };
+        } else if (value && typeof value === "object") {
+          const buckets = {};
+          for (const [league, list] of Object.entries(value)) {
+            if (Array.isArray(list)) buckets[league] = topLaps(list);
+          }
+          out[key] = buckets;
+        }
       }
       return out;
     }
@@ -95,7 +104,12 @@ function writeLapsStore(store) {
 function topLaps(list) {
   return list
     .filter((e) => e && typeof e === "object" && Number.isFinite(e.time) && e.time > 0)
-    .map((e) => ({ time: Math.round(e.time), at: Number.isFinite(e.at) ? e.at : 0, ...(typeof e.name === "string" && e.name ? { name: e.name.slice(0, 40) } : {}) }))
+    .map((e) => ({
+      time: Math.round(e.time),
+      at: Number.isFinite(e.at) ? e.at : 0,
+      ...(typeof e.name === "string" && e.name ? { name: e.name.slice(0, 40) } : {}),
+      ...(typeof e.league === "string" && e.league ? { league: e.league.slice(0, 32) } : {}),
+    }))
     .sort((a, b) => a.time - b.time)
     .slice(0, 10);
 }
@@ -685,8 +699,16 @@ const server = createServer(async (req, res) => {
       if (req.method !== "GET") return send(res, 405, "method not allowed");
       const mapName = String(url.searchParams.get("map") || "").trim().toLowerCase();
       if (!mapName) return send(res, 400, "missing map");
+      const league = String(url.searchParams.get("league") || "").trim();
       const store = readLapsStore();
-      return send(res, 200, JSON.stringify(store[mapName] || []), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      const entry = store[mapName];
+      let list = [];
+      if (Array.isArray(entry)) list = entry;
+      else if (entry && typeof entry === "object") {
+        if (league) list = entry[league] || [];
+        else list = Object.values(entry).flat();
+      }
+      return send(res, 200, JSON.stringify(topLaps(list)), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
     if (pathname === "/laps/submit") {
       if (req.method !== "POST") return send(res, 405, "method not allowed");
@@ -701,12 +723,21 @@ const server = createServer(async (req, res) => {
       const time = Number(data.time);
       if (!mapName || mapName.length > 64) return send(res, 400, "bad map");
       if (!Number.isFinite(time) || time < 1000 || time > 3600000) return send(res, 400, "bad time");
+      const league = typeof data.league === "string" ? data.league.trim().slice(0, 32) : '';
+      const bucketName = league || 'Beginner';
       const store = readLapsStore();
+      if (!store[mapName] || Array.isArray(store[mapName])) {
+        const old = Array.isArray(store[mapName]) ? store[mapName] : [];
+        store[mapName] = old.length ? { Beginner: topLaps(old) } : {};
+      }
+      const buckets = store[mapName];
+      buckets[bucketName] = buckets[bucketName] || [];
       const entry = { time: Math.round(time), at: Date.now() };
       if (typeof data.racer === "string" && data.racer.trim()) entry.name = data.racer.trim().slice(0, 40);
-      store[mapName] = topLaps([...(store[mapName] || []), entry]);
+      if (league) entry.league = league;
+      buckets[bucketName] = topLaps([...buckets[bucketName], entry]);
       writeLapsStore(store);
-      return send(res, 200, JSON.stringify(store[mapName]), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      return send(res, 200, JSON.stringify(buckets[bucketName]), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
 
     // Weapon texture overrides (asset editor): GET the saved document, POST the whole

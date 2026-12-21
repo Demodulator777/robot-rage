@@ -12,7 +12,7 @@
 import type { Player } from './director';
 import { onTouchMode, touchMode } from './mobile';
 import { anySettingChanged, changeSetting, resetSettings, savedSetting, setByAddress, setting, type SettingKey } from './settings';
-import { getLapTimes, getMyRobots, racetrackNames, type LapEntry } from './mapdata';
+import { getLapTimes, getMyRobots, racetrackNames, RACE_LEAGUES, type LapEntry, type RaceLeague } from './mapdata';
 import { isPaintshop, uploadPaintshopImage } from './paintshop-upload';
 import { sym } from './lingo/values';
 
@@ -269,13 +269,17 @@ export function installSettings(player: Player) {
     trackSelect.style.cssText = 'background:#222;color:#ddd;border:1px solid #444;border-radius:3px;font:inherit;padding:1px 4px;max-width:220px;';
     for (const n of tracks) trackSelect.add(new Option(n, n));
     trackSelect.value = savedTrack;
+    const leagueSelect = document.createElement('select');
+    leagueSelect.style.cssText = 'background:#222;color:#ddd;border:1px solid #444;border-radius:3px;font:inherit;padding:1px 4px;';
+    for (const n of RACE_LEAGUES) leagueSelect.add(new Option(n, n));
+    leagueSelect.value = 'Beginner';
     const startBtn = document.createElement('button');
     startBtn.type = 'button';
     startBtn.className = 'done';
     startBtn.textContent = 'Start race';
     const raceRow = document.createElement('div');
     raceRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;';
-    raceRow.append(trackSelect, startBtn);
+    raceRow.append(trackSelect, leagueSelect, startBtn);
     const board = document.createElement('div');
     board.style.cssText = 'margin-top:8px;color:#ddd;font:12px/1.45 ui-monospace,Consolas,monospace;';
     const formatLap = (timeMs: number) => {
@@ -290,7 +294,7 @@ export function installSettings(player: Player) {
       board.replaceChildren();
       const title = document.createElement('div');
       title.style.color = '#ffd24a';
-      title.textContent = `Top 10 all-time — ${trackSelect.value}`;
+      title.textContent = `Top 10 all-time — ${trackSelect.value} (${leagueSelect.value})`;
       board.append(title);
       if (!list.length) {
         const empty = document.createElement('div');
@@ -308,11 +312,14 @@ export function installSettings(player: Player) {
     const loadBoard = async () => {
       const seq = ++boardSeq;
       board.textContent = 'Loading top 10…';
-      const list = await getLapTimes(trackSelect.value);
+      const list = await getLapTimes(trackSelect.value, leagueSelect.value as RaceLeague);
       if (seq === boardSeq) showBoard(list);
     };
     trackSelect.addEventListener('change', () => {
       changed('raceTrack', trackSelect.value);
+      void loadBoard();
+    });
+    leagueSelect.addEventListener('change', () => {
       void loadBoard();
     });
     startBtn.addEventListener('click', async () => {

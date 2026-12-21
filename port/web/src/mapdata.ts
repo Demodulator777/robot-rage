@@ -1061,16 +1061,28 @@ export function racetrackNames(): string[] {
 }
 
 /** One all-time lap entry of a track's top 10. */
+export type RaceLeague = 'Beginner' | 'Advanced' | 'Expert';
+export const RACE_LEAGUES: RaceLeague[] = ['Beginner', 'Advanced', 'Expert'];
+
+/** Map an engine part id to one of the three race leagues. */
+export function engineLeague(motor: string): RaceLeague {
+  if (motor === 'mb3') return 'Expert';
+  if (motor === 'mb2') return 'Advanced';
+  return 'Beginner';
+}
+
 export interface LapEntry {
   time: number;
   at?: number;
   name?: string;
+  league?: RaceLeague;
 }
 
 /** The all-time top 10 lap times of a track, fastest first (from the server). */
-export async function getLapTimes(name: string): Promise<LapEntry[]> {
+export async function getLapTimes(name: string, league?: RaceLeague): Promise<LapEntry[]> {
   try {
-    const res = await fetch(`/laps?map=${encodeURIComponent(name)}`);
+    const url = `/laps?map=${encodeURIComponent(name)}${league ? `&league=${encodeURIComponent(league)}` : ''}`;
+    const res = await fetch(url);
     if (!res.ok) return [];
     const data: unknown = await res.json();
     return Array.isArray(data) ? (data as LapEntry[]).filter((e) => e && typeof e.time === 'number') : [];
@@ -1080,18 +1092,18 @@ export async function getLapTimes(name: string): Promise<LapEntry[]> {
 }
 
 /** Send a completed lap time to the server; returns the new all-time top 10. */
-export async function submitLapTime(name: string, time: number, racer?: string): Promise<LapEntry[]> {
+export async function submitLapTime(name: string, time: number, racer?: string, league?: RaceLeague): Promise<LapEntry[]> {
   try {
     const res = await fetch('/laps/submit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ map: name, time, racer }),
+      body: JSON.stringify({ map: name, time, racer, league }),
     });
-    if (!res.ok) return getLapTimes(name);
+    if (!res.ok) return getLapTimes(name, league);
     const data: unknown = await res.json();
     return Array.isArray(data) ? (data as LapEntry[]).filter((e) => e && typeof e.time === 'number') : [];
   } catch {
-    return getLapTimes(name);
+    return getLapTimes(name, league);
   }
 }
 
