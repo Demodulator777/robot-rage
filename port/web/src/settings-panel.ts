@@ -276,9 +276,10 @@ export function installSettings(player: Player) {
     const startBtn = document.createElement('button');
     startBtn.type = 'button';
     startBtn.className = 'done';
-    startBtn.textContent = 'Start race';
+    startBtn.textContent = 'RACE';
+    startBtn.style.cssText = 'background:#000;color:#ff0;border:2px solid #ff0;border-radius:4px;padding:6px 18px;font-weight:900;cursor:pointer;';
     const raceRow = document.createElement('div');
-    raceRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;';
+    raceRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;';
     raceRow.append(trackSelect, leagueSelect, startBtn);
     const board = document.createElement('div');
     board.style.cssText = 'margin-top:8px;color:#ddd;font:12px/1.45 ui-monospace,Consolas,monospace;';
@@ -361,10 +362,11 @@ export function installSettings(player: Player) {
       try { sid = String(g?.gLobby?.getaProp?.(sym('session')) ?? ''); } catch { sid = ''; }
       const robots = sid ? await getMyRobots(sid) : [];
 
+      try { dialog.close(); } catch { /* ignore */ }
       const overlay = document.createElement('div');
       overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:10000;';
       const box = document.createElement('div');
-      box.style.cssText = 'background:#14171b;border:1px solid #333c47;border-radius:8px;padding:16px;min-width:280px;max-width:90vw;';
+      box.style.cssText = 'background:#000;border:2px solid #ff0;border-radius:6px;padding:16px;min-width:280px;max-width:90vw;color:#ff0;';
       const title = document.createElement('h3');
       title.textContent = 'Choose a robot';
       title.style.margin = '0 0 8px';

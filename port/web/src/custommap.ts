@@ -243,6 +243,7 @@ interface LapRaceState {
 let lapRace: LapRaceState | null = null;
 let lapHud: HTMLDivElement | null = null;
 let lapBoard: HTMLDivElement | null = null;
+let countdownEl: HTMLDivElement | null = null;
 let lapTop: LapEntry[] = [];
 let lapTopMap = '';
 let lapTopLeague: RaceLeague | null = null;
@@ -256,6 +257,11 @@ export function resetLapRace() {
   lapTopSeq++;
   if (lapHud) lapHud.style.display = 'none';
   if (lapBoard) lapBoard.style.display = 'none';
+}
+
+/** True while the 3, 2, 1, RAGE countdown is running. */
+export function raceCountdownActive(): boolean {
+  return !!lapRace && !lapRace.started;
 }
 
 /** Reset lap state after a crash respawn on a racetrack: the robot returns to the
@@ -435,10 +441,18 @@ export function updateLapRace() {
       if (remaining > 3000) text = '3';
       else if (remaining > 2000) text = '2';
       else if (remaining > 1000) text = '1';
-      if (lapHud) lapHud.textContent = text;
+      if (!countdownEl) {
+        countdownEl = document.createElement('div');
+        countdownEl.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:10000;padding:28px 56px;background:#000;color:#ff0;border:4px solid #ff0;border-radius:6px;font:900 64px/1 ui-monospace,Consolas,monospace;text-align:center;box-shadow:0 0 0 4px #000;';
+        document.body.append(countdownEl);
+      }
+      countdownEl.style.display = '';
+      countdownEl.textContent = text;
+      if (lapHud) lapHud.style.display = 'none';
       if (Number.isFinite(h) && Number.isFinite(v)) { st.prevH = h; st.prevV = v; }
       return;
     }
+    if (countdownEl) countdownEl.style.display = 'none';
     st.started = true;
     st.lapStart = now;
     st.raceStart = now;
