@@ -44,6 +44,7 @@ import {
   FENCE_OFFSET,
   FENCE_WIDTH,
   rectCorners,
+  adminToken,
 } from './mapdata';
 import {
   FIRE_PIT_PRESETS,
@@ -142,7 +143,8 @@ const BUILT_INS: [name: string, note: string][] = [
 function copyName(name: string): string {
   const lower = name.toLowerCase();
   if (lower === 'arena') return 'arena copy';
-  if (lower === 'track') return 'track copy';
+  // Admins edit the built-in racing track in place; other users get a copy.
+  if (lower === 'track' && !adminToken()) return 'track copy';
   return name;
 }
 
@@ -1412,7 +1414,7 @@ export async function openMapEditor() {
       return false;
     }
     // The test arena can be saved over; the local arena cannot (its own world is not a map).
-    if (isBuiltInMap(name) && !isTestMap(name)) {
+    if (isBuiltInMap(name) && !isTestMap(name) && !(name.trim().toLowerCase() === 'track' && adminToken())) {
       say(`"${name}" is a built-in map: pick another name`);
       return false;
     }
