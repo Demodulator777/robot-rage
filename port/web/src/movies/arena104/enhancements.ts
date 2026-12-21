@@ -70,6 +70,7 @@
 import { BitmapMember, STAGE_H, STAGE_W, bootHooks, member, mutedSounds, sound, type Player, type Sprite } from '../../director';
 import { install3d, Shockwave3dMember, type ViewRect } from '../../director/s3d';
 import { changeSetting, onSettingChange, setByAddress, setting } from '../../settings';
+import { touchMode } from '../../mobile';
 
 const query = new URLSearchParams(location.search);
 
@@ -149,6 +150,10 @@ export const PANEL_TOP = 457;
 
 const inArena = (p: Player) => p.movie?.name === 'arena104';
 
+/** Race mode on a phone: the 3D view fills the screen and the game panel is hidden. */
+const raceMode = () => setting('gameMode') === 'race' || query.get('mode') === 'race';
+const raceFull = (p: Player) => raceMode() && touchMode() && inArena(p);
+
 /** Widescreen applies in the arena, on a window wider than 4:3. */
 const wideNow = (p: Player) => arenaView.wide && inArena(p) && innerWidth / innerHeight > STAGE_W / STAGE_H;
 
@@ -157,7 +162,12 @@ function layout(p: Player) {
   document.documentElement.classList.toggle('in-arena', inArena(p));
   const W = innerWidth;
   const H = innerHeight;
-  if (wideNow(p)) {
+  if (raceFull(p)) {
+    // Scale the arena part to the window height: the panel falls below the screen.
+    p.scale = H / PANEL_TOP;
+    p.left = Math.round((W - STAGE_W * p.scale) / 2);
+    p.top = 0;
+  } else if (wideNow(p)) {
     // The stage at the window's height, its panel at the bottom, centred.
     p.scale = H / STAGE_H;
     p.left = Math.round((W - STAGE_W * p.scale) / 2);
@@ -173,6 +183,9 @@ function layout(p: Player) {
 
 /** The arena's 3D view in widescreen: the whole width above the panel. */
 function viewRect(s: Sprite, p: Player): ViewRect {
+  if (s.memberRef instanceof Shockwave3dMember && s.memberRef.name.toLowerCase() === 'arena') {
+    if (raceFull(p)) return { x: 0, y: 0, w: innerWidth, h: innerHeight };
+  }
   if (wideNow(p) && s.memberRef instanceof Shockwave3dMember && s.memberRef.name.toLowerCase() === 'arena') {
     return { x: 0, y: 0, w: innerWidth, h: p.top + PANEL_TOP * p.scale };
   }
@@ -182,7 +195,7 @@ function viewRect(s: Sprite, p: Player): ViewRect {
 
 /** Widescreen: the panel's strip of the frame art ("arena1"), repeated beside the stage. */
 function drawPanelSides(ctx: CanvasRenderingContext2D, p: Player) {
-  if (!wideNow(p)) return;
+  if (raceFull(p) || !wideNow(p)) return;
   const art = member('arena1');
   if (!(art instanceof BitmapMember) || !art.image.width) return;
   const img = art.image.canvas();
