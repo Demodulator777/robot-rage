@@ -8,11 +8,67 @@
       html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
       #stage { position: absolute; inset: 0; touch-action: none; user-select: none; }
       #info { position: fixed; left: 8px; top: 6px; color: #8a8; font: 12px monospace; pointer-events: none; }
+      #race-loading { position: fixed; inset: 0; z-index: 100000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; overflow: hidden;
+        color: #d8f6ff; font-family: ui-monospace, Consolas, monospace; text-align: center; user-select: none;
+        background:
+          radial-gradient(circle at 18% 8%, rgba(0, 240, 255, 0.18), transparent 38%),
+          radial-gradient(circle at 84% 92%, rgba(255, 0, 180, 0.14), transparent 40%),
+          repeating-linear-gradient(0deg, rgba(0, 255, 255, 0.035) 0 1px, transparent 1px 4px),
+          linear-gradient(145deg, #05080f 0%, #0a1020 48%, #070a14 100%); }
+      #race-loading[hidden] { display: none; }
+      #race-loading::before { content: ''; position: absolute; inset: 0; pointer-events: none;
+        background: linear-gradient(180deg, transparent 0%, rgba(0, 255, 255, 0.09) 50%, transparent 100%);
+        background-size: 100% 240px; background-repeat: no-repeat; animation: raceScan 2.6s linear infinite; }
+      #race-loading::after { content: ''; position: absolute; inset: 18px; pointer-events: none; border: 1px solid rgba(0, 255, 255, 0.22);
+        clip-path: polygon(0 22px, 22px 0, calc(100% - 22px) 0, 100% 22px, 100% calc(100% - 22px), calc(100% - 22px) 100%, 22px 100%, 0 calc(100% - 22px)); }
+      #race-loading.done { opacity: 0; transition: opacity 0.45s ease; pointer-events: none; }
+      .rl-ring { width: 74px; height: 74px; border-radius: 50%; border: 3px solid rgba(0, 255, 255, 0.18); border-top-color: #00f0ff; border-right-color: #ff4ad8;
+        box-shadow: 0 0 24px rgba(0, 220, 255, 0.35), inset 0 0 18px rgba(0, 180, 255, 0.12); animation: rlSpin 0.9s linear infinite; }
+      .rl-title { font-size: clamp(22px, 5vw, 42px); font-weight: 900; letter-spacing: 0.22em; text-transform: uppercase;
+        background: linear-gradient(90deg, #ffffff 0%, #6ffcff 45%, #ff4ad8 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+        filter: drop-shadow(0 0 10px rgba(0, 255, 255, 0.55)) drop-shadow(0 0 22px rgba(255, 60, 220, 0.28)); animation: rlGlow 1.8s ease-in-out infinite; }
+      .rl-track { padding: 7px 22px; color: #ffe66d; font-size: clamp(14px, 3vw, 20px); font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase;
+        border: 1px solid rgba(255, 220, 60, 0.45); background: rgba(30, 22, 0, 0.45); clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+        text-shadow: 0 0 10px rgba(255, 220, 60, 0.5); box-shadow: 0 0 20px rgba(255, 200, 40, 0.18); }
+      .rl-status { color: #7f9fb0; font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase; }
+      .rl-dots::after { content: ''; animation: rlDots 1.2s steps(4, end) infinite; }
+      .rl-bar { width: min(340px, 70vw); height: 6px; background: rgba(0, 255, 255, 0.12); border: 1px solid rgba(0, 255, 255, 0.3); overflow: hidden; clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%); }
+      .rl-bar i { display: block; width: 38%; height: 100%; background: linear-gradient(90deg, #00f0ff, #ff4ad8); box-shadow: 0 0 14px rgba(0, 255, 255, 0.65); animation: rlBar 1.25s ease-in-out infinite; }
+      @keyframes rlSpin { to { transform: rotate(360deg); } }
+      @keyframes rlGlow { 0%, 100% { opacity: 1; } 50% { opacity: 0.78; } }
+      @keyframes rlDots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } 100% { content: ''; } }
+      @keyframes rlBar { 0% { transform: translateX(-110%); } 100% { transform: translateX(300%); } }
+      @keyframes raceScan { 0% { background-position: 0 -240px; } 100% { background-position: 0 100vh; } }
     </style>
   </head>
   <body>
     <div id="stage"></div>
     <div id="info"></div>
+    <div id="race-loading" hidden>
+      <div class="rl-ring"></div>
+      <div class="rl-title">RACE CONTROL</div>
+      <div class="rl-track" id="race-loading-track">TRACK</div>
+      <div class="rl-status">LOADING TRACK<span class="rl-dots"></span></div>
+      <div class="rl-bar"><i></i></div>
+    </div>
+    <script>
+      (function () {
+        try {
+          var q = new URLSearchParams(location.search);
+          var race = q.get('mode') === 'race';
+          if (!race && q.has('map')) {
+            var saved = JSON.parse(localStorage.getItem('rr-settings') || '{}');
+            race = !!(saved && saved.gameMode === 'race');
+          }
+          if (!race) return;
+          var el = document.getElementById('race-loading');
+          if (!el) return;
+          document.getElementById('race-loading-track').textContent = (q.get('map') || 'TRACK').toUpperCase();
+          el.hidden = false;
+          document.documentElement.classList.add('race-loading');
+        } catch (e) {}
+      })();
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

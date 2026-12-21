@@ -366,6 +366,25 @@ async function main() {
   G.gDoktor = rocket_encrypt(G.gUserData);
   player.paused = false;
   document.title += ' (ready)';
+
+  // Keep the futuristic race loading screen up until the arena starts its countdown/HUD,
+  // covering both the black boot time and the original loading screen.
+  const raceLoading = document.getElementById('race-loading');
+  if (raceLoading && !(raceLoading as HTMLElement).hidden) {
+    const reveal = () => {
+      if (!document.getElementById('race-countdown') && !document.getElementById('lap-race-hud')) return false;
+      raceLoading.classList.add('done');
+      setTimeout(() => raceLoading.remove(), 450);
+      return true;
+    };
+    if (!reveal()) {
+      const poll = window.setInterval(() => { if (reveal()) clearInterval(poll); }, 100);
+      window.setTimeout(() => {
+        clearInterval(poll);
+        if (raceLoading.isConnected) { raceLoading.classList.add('done'); setTimeout(() => raceLoading.remove(), 450); }
+      }, 60000);
+    }
+  }
 }
 
 /** A spectator's connection: the relay sends it both players' match messages. */
@@ -406,6 +425,7 @@ function connect(host: boolean, name: string): Promise<MultiuserXtra> {
 }
 
 main().catch((e) => {
+  document.getElementById('race-loading')?.remove();
   document.getElementById('info')!.textContent = String(e);
   document.title = `error: ${e}`;
   console.error(e);
