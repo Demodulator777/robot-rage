@@ -76,7 +76,7 @@ const HOURLY_FILE = join(DATA_DIR, "racehourly.json");
 const HOURLY_PRIZE = 100;
 const HOUR_MS = 60 * 60 * 1000;
 // Built-in tracks in the hourly rotation. Add more names here as new built-in tracks ship.
-const BUILTIN_RACE_TRACKS = ["track"];
+const BUILTIN_RACE_TRACKS = ["track", "speedway", "neon", "canyon", "harbor", "alpine", "desert", "volcano", "arctic", "metro", "industrial", "zenith"];
 
 /** Read the all-time lap times store: { [map]: { [league]: [{ time, at, name?, league? }] } }. */
 function readLapsStore() {

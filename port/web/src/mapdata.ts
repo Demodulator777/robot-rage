@@ -558,8 +558,210 @@ export function trackMap(): GameMap {
   };
 }
 
-/** The maps that ship with the port: the test arena, the local arena's layout and the track. */
-export const BUILT_IN_MAPS: readonly string[] = ['test', 'arena', 'track'];
+/** Build a race circuit from a centreline, in the same 45-degree frame as trackMap. */
+function buildTrack(name: string, uv: [number, number][]): GameMap {
+  const W = 150; // track width in map pixels
+  const KERB = 12; // race kerb width, inside the track edge
+  const LINE = 5; // white edge line width, just inside the kerb
+  const A = { h: 700, v: -300 };
+  const r2 = Math.SQRT1_2;
+  const pts = uv.map(([u, w]) => ({ h: A.h + (u - w) * r2, v: A.v + (u + w) * r2 }));
+  const n = pts.length;
+  const seg = pts.map((a, i) => {
+    const b = pts[(i + 1) % n];
+    const dh = b.h - a.h;
+    const dv = b.v - a.v;
+    const len = Math.hypot(dh, dv);
+    const dx = dh / len;
+    const dy = dv / len;
+    return { a, b, len, dx, dy, ang: (Math.atan2(dy, dx) * 180) / Math.PI, nx: -dy, ny: dx };
+  });
+  const turn = pts.map((_, i) => {
+    const p = seg[(i - 1 + n) % n];
+    const q = seg[i];
+    return Math.atan2(p.dx * q.dy - p.dy * q.dx, p.dx * q.dx + p.dy * q.dy);
+  });
+  const extAt = turn.map((t) => Math.min(180, (W / 2) * Math.tan(Math.abs(t) / 2)));
+  const miter = (i: number, side: number, off: number) => {
+    const prev = seg[(i - 1 + n) % n];
+    const cur = seg[i];
+    const a1 = { h: pts[i].h + side * off * prev.nx, v: pts[i].v + side * off * prev.ny };
+    const a2 = { h: pts[i].h + side * off * cur.nx, v: pts[i].v + side * off * cur.ny };
+    const cross = prev.dx * cur.dy - prev.dy * cur.dx;
+    if (Math.abs(cross) < 1e-6) return a2;
+    const t = ((a2.h - a1.h) * cur.dy - (a2.v - a1.v) * cur.dx) / cross;
+    return { h: a1.h + prev.dx * t, v: a1.v + prev.dy * t };
+  };
+  const bar = (p: { h: number; v: number }, q: { h: number; v: number }, width: number, color: string): Decal => {
+    const dh = q.h - p.h;
+    const dv = q.v - p.v;
+    const len = Math.hypot(dh, dv);
+    const cx = (p.h + q.h) / 2;
+    const cy = (p.v + q.v) / 2;
+    return {
+      left: cx - len / 2,
+      right: cx + len / 2,
+      top: cy - width / 2,
+      bottom: cy + width / 2,
+      rotation: (Math.atan2(dv, dh) * 180) / Math.PI,
+      color,
+    };
+  };
+  const floorPieces: FloorPiece[] = [];
+  const walls: Wall[] = [];
+  const decals: Decal[] = [];
+  for (let i = 0; i < n; i++) {
+    const s = seg[i];
+    const e0 = extAt[i];
+    const e1 = extAt[(i + 1) % n];
+    const L = s.len + e0 + e1;
+    const shift = (e1 - e0) / 2;
+    const cx = (s.a.h + s.b.h) / 2 + s.dx * shift;
+    const cy = (s.a.v + s.b.v) / 2 + s.dy * shift;
+    floorPieces.push({ left: cx - L / 2, right: cx + L / 2, top: cy - W / 2, bottom: cy + W / 2, rotation: s.ang });
+    for (const side of [-1, 1]) {
+      const k0 = miter(i, side, W / 2 - KERB / 2);
+      const k1 = miter((i + 1) % n, side, W / 2 - KERB / 2);
+      const kerb = bar(k0, k1, KERB, (i + (side > 0 ? 1 : 0)) % 2 === 0 ? '#e8e8e8' : '#c0392b');
+      walls.push({ ...kerb, height: KERB_HEIGHT, color: kerb.color });
+      const l0 = miter(i, side, W / 2 - KERB - 3 - LINE / 2);
+      const l1 = miter((i + 1) % n, side, W / 2 - KERB - 3 - LINE / 2);
+      decals.push(bar(l0, l1, LINE, '#f5f5f5'));
+    }
+  }
+  for (const s of seg) {
+    if (s.len < 280) continue;
+    const count = Math.max(1, Math.floor(s.len / 620));
+    for (let k = 0; k < count; k++) {
+      const d = s.len * ((k + 0.5) / count);
+      const P = { h: s.a.h + s.dx * d, v: s.a.v + s.dy * d };
+      const dir = { h: s.dx, v: s.dy };
+      const nrm = { h: s.nx, v: s.ny };
+      const backL = { h: P.h - dir.h * 58 + nrm.h * 40, v: P.v - dir.v * 58 + nrm.v * 40 };
+      const backR = { h: P.h - dir.h * 58 - nrm.h * 40, v: P.v - dir.v * 58 - nrm.v * 40 };
+      const shaftA = { h: P.h - dir.h * 118, v: P.v - dir.v * 118 };
+      const shaftB = { h: P.h - dir.h * 62, v: P.v - dir.v * 62 };
+      decals.push(bar(P, backL, 13, '#ffd23f'));
+      decals.push(bar(P, backR, 13, '#ffd23f'));
+      decals.push(bar(shaftA, shaftB, 11, '#ffd23f'));
+    }
+  }
+  // Finish line: 500*sqrt(2) along the start straight (same spot as trackMap's (1200, 200)).
+  const finishD = Math.min(500 * Math.SQRT2, seg[0].len - 180);
+  const finish = { h: seg[0].a.h + seg[0].dx * finishD, v: seg[0].a.v + seg[0].dy * finishD };
+  // Mid-track checkpoint: half way around the lap.
+  const total = seg.reduce((sum, s) => sum + s.len, 0);
+  let acc = 0;
+  let cp = { h: finish.h, v: finish.v, ang: seg[0].ang };
+  for (const s of seg) {
+    if (acc + s.len >= total / 2) {
+      const d = total / 2 - acc;
+      cp = { h: s.a.h + s.dx * d, v: s.a.v + s.dy * d, ang: s.ang };
+      break;
+    }
+    acc += s.len;
+  }
+  decals.push({ left: finish.h - 14, right: finish.h + 14, top: finish.v - W / 2, bottom: finish.v + W / 2, color: '#ffffff', rotation: seg[0].ang });
+  decals.push({ left: cp.h - 14, right: cp.h + 14, top: cp.v - W / 2, bottom: cp.v + W / 2, color: '#ffd23f', rotation: cp.ang });
+  return {
+    version: 1,
+    name,
+    trackFloor: true,
+    walls,
+    pit: null,
+    floorHoles: [],
+    firePit: null,
+    traps: [],
+    fences: [],
+    decals,
+    images: [],
+    floorPieces,
+    laps: 4,
+    racetrack: true,
+    lapLine: { h: finish.h, v: finish.v, rotation: seg[0].ang + 90, length: W },
+    checkpoint: { h: cp.h, v: cp.v, rotation: cp.ang + 90, length: W },
+    starts: [
+      { h: finish.h - seg[0].dx * 55 + seg[0].nx * 30, v: finish.v - seg[0].dy * 55 + seg[0].ny * 30, angle: seg[0].ang },
+      { h: finish.h - seg[0].dx * 115 - seg[0].nx * 30, v: finish.v - seg[0].dy * 115 - seg[0].ny * 30, angle: seg[0].ang },
+    ],
+  };
+}
+
+/** Centreline layouts of the extra built-in race tracks (u along the start straight, w left). */
+const TRACK_LAYOUTS: Record<string, [number, number][]> = {
+  speedway: [
+    [0, 0], [1200, 0], [1450, 150], [1600, 400], [1600, 650], [1450, 900],
+    [1180, 1050], [1000, 880], [820, 1060], [560, 1050], [300, 900],
+    [150, 650], [150, 450], [350, 250],
+  ],
+  neon: [
+    [0, 0], [900, 0], [1100, 120], [1150, 380], [980, 560], [1150, 760],
+    [1120, 1050], [850, 1180], [560, 1100], [430, 850], [620, 660],
+    [450, 500], [280, 660], [120, 500], [0, 300],
+  ],
+  canyon: [
+    [0, 0], [1400, 0], [1700, 200], [1950, 550], [2250, 600], [2400, 900],
+    [2300, 1300], [2000, 1500], [1750, 1350], [1550, 1600], [1200, 1800],
+    [750, 1750], [400, 1550], [200, 1250], [300, 950], [500, 750],
+    [350, 500], [200, 350], [120, 180],
+  ],
+  harbor: [
+    [0, 0], [1800, 0], [2000, 200], [2000, 700], [2200, 900], [2200, 1500],
+    [1900, 1800], [1500, 1800], [1500, 1400], [1200, 1300], [1000, 1500],
+    [700, 1600], [500, 1350], [700, 1050], [500, 800], [550, 500],
+    [330, 380], [200, 300], [0, 200],
+  ],
+  alpine: [
+    [0, 0], [1100, 0], [1350, 200], [1350, 550], [1100, 700], [1350, 900],
+    [1300, 1250], [1550, 1450], [1500, 1850], [1150, 2050], [850, 1900],
+    [650, 2150], [400, 2050], [250, 1750], [450, 1500], [300, 1250],
+    [200, 1000], [250, 750], [450, 600], [300, 400], [200, 240],
+  ],
+  desert: [
+    [0, 0], [1500, 0], [1750, -200], [2000, -200], [2250, -500], [2200, -900],
+    [1900, -1200], [1500, -1300], [1100, -1200], [800, -1000], [500, -1000],
+    [250, -750], [120, -480], [220, -300], [0, -240],
+  ],
+  volcano: [
+    [0, 0], [1000, 0], [1200, 180], [1200, 500], [900, 650], [650, 900],
+    [850, 1150], [1150, 1100], [1300, 1350], [1050, 1600], [700, 1500],
+    [500, 1250], [250, 1400], [100, 1150], [250, 900], [100, 650],
+    [150, 350], [0, 200],
+  ],
+  arctic: [
+    [0, 0], [1800, 0], [2100, 250], [2500, 250], [2800, 550], [2800, 1100],
+    [2500, 1400], [2500, 1900], [2100, 2200], [1500, 2200], [1200, 1900],
+    [1400, 1500], [1100, 1300], [700, 1400], [400, 1100], [600, 700],
+    [400, 400], [200, 250],
+  ],
+  metro: [
+    [0, 0], [1000, 0], [1200, 150], [1200, 500], [950, 600], [950, 850],
+    [1200, 950], [1200, 1300], [900, 1450], [600, 1300], [600, 950],
+    [400, 800], [200, 950], [0, 800], [0, 400], [200, 250],
+  ],
+  industrial: [
+    [0, 0], [1600, 0], [1850, 200], [2400, 200], [2600, 400], [2600, 900],
+    [2300, 1100], [1900, 1000], [1600, 1200], [1200, 1200], [1000, 950],
+    [1200, 700], [950, 550], [600, 700], [300, 600], [200, 350],
+  ],
+  zenith: [
+    [0, 0], [1700, 0], [2000, 220], [2300, 220], [2500, 500], [2450, 900],
+    [2700, 1200], [2700, 1700], [2400, 2000], [1900, 2000], [1600, 2300],
+    [1100, 2350], [750, 2150], [700, 1800], [950, 1600], [800, 1300],
+    [450, 1250], [200, 1000], [150, 650], [300, 450], [200, 250],
+  ],
+};
+
+/** Every built-in race track name, in rotation order. */
+export const BUILT_IN_TRACKS: readonly string[] = ['track', ...Object.keys(TRACK_LAYOUTS)];
+
+/** Whether a name is a built-in race track. */
+export function isBuiltInTrack(name: string): boolean {
+  return BUILT_IN_TRACKS.includes(name.trim().toLowerCase());
+}
+
+/** The maps that ship with the port: the test arena, the local arena's layout and the tracks. */
+export const BUILT_IN_MAPS: readonly string[] = ['test', 'arena', ...BUILT_IN_TRACKS];
 
 /** Whether a name is one of the built-in maps (a saved map cannot take it). */
 export function isBuiltInMap(name: string): boolean {
@@ -909,6 +1111,7 @@ export function findMap(name: string): GameMap | undefined {
   if (saved) return saved;
   if (lower === 'test') return defaultMap();
   if (lower === 'track') return trackMap();
+  if (Object.prototype.hasOwnProperty.call(TRACK_LAYOUTS, lower)) return buildTrack(lower, TRACK_LAYOUTS[lower]);
   return undefined;
 }
 
@@ -1049,9 +1252,9 @@ export function getRandomMapName(): string {
   return maps[Math.floor(Math.random() * maps.length)];
 }
 
-/** Every map marked as a race track: the built-in track plus saved racetracks. */
+/** Every map marked as a race track: the built-in tracks plus saved racetracks. */
 export function racetrackNames(): string[] {
-  const out: string[] = ['track'];
+  const out: string[] = [...BUILT_IN_TRACKS];
   for (const m of savedMaps()) {
     if (!m.racetrack) continue;
     if (out.some((n) => n.toLowerCase() === m.name.toLowerCase())) continue;

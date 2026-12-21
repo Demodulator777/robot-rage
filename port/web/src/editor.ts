@@ -12,6 +12,7 @@
 
 import {
   ARENA_LAYOUT,
+  BUILT_IN_TRACKS,
   FLOOR,
   KERB_HEIGHT,
   MAP,
@@ -20,6 +21,7 @@ import {
   deleteMap,
   findMap,
   isBuiltInMap,
+  isBuiltInTrack,
   mapsReady,
   saveMap,
   shareMap,
@@ -132,7 +134,12 @@ const isSkin = (mode: ImageLayerMode) => mode === 'walls' || mode === 'kerbs';
 const BUILT_INS: [name: string, note: string][] = [
   ['test', 'test arena (Save writes over it)'],
   ['arena', 'the local arena (edits make a copy)'],
-  ['track', 'racing track loop: use Extend to add floor pieces with their own width and angle'],
+  ...BUILT_IN_TRACKS.map((n): [string, string] => [
+    n,
+    n === 'track'
+      ? 'racing track loop: use Extend to add floor pieces with their own width and angle'
+      : 'built-in race track (edits make a copy; admins edit in place)',
+  ]),
 ];
 
 /**
@@ -143,8 +150,8 @@ const BUILT_INS: [name: string, note: string][] = [
 function copyName(name: string): string {
   const lower = name.toLowerCase();
   if (lower === 'arena') return 'arena copy';
-  // Admins edit the built-in racing track in place; other users get a copy.
-  if (lower === 'track' && !adminToken()) return 'track copy';
+  // Admins edit built-in race tracks in place; other users get a copy.
+  if (isBuiltInTrack(lower) && !adminToken()) return `${name} copy`;
   return name;
 }
 
@@ -1414,7 +1421,7 @@ export async function openMapEditor() {
       return false;
     }
     // The test arena can be saved over; the local arena cannot (its own world is not a map).
-    if (isBuiltInMap(name) && !isTestMap(name) && !(name.trim().toLowerCase() === 'track' && adminToken())) {
+    if (isBuiltInMap(name) && !isTestMap(name) && !(isBuiltInTrack(name) && adminToken())) {
       say(`"${name}" is a built-in map: pick another name`);
       return false;
     }
