@@ -231,6 +231,8 @@ interface LapRaceState {
   prevV: number | null;
   finished: boolean;
   shown: number;
+  /** True once the mid-track checkpoint has been crossed this lap. */
+  checkpointReached: boolean;
 }
 
 let lapRace: LapRaceState | null = null;
@@ -341,7 +343,8 @@ export function updateLapRace() {
   const h = Number(sp?.locH);
   const v = Number(sp?.locV);
   const now = the.milliSeconds;
-  const key = `${map.name.toLowerCase()}|${line.h},${line.v},${line.rotation},${line.length}`;
+      const cp = map.checkpoint;
+    const key = `${map.name.toLowerCase()}|${line.h},${line.v},${line.rotation},${line.length}|${cp ? `${cp.h},${cp.v},${cp.rotation},${cp.length}` : ''}`;
   if (!lapRace || lapRace.key !== key) {
     let best: number | null = null;
     try {
@@ -351,7 +354,7 @@ export function updateLapRace() {
         if (Number.isFinite(n) && n > 0) best = n;
       }
     } catch { /* ignore */ }
-    lapRace = {
+          lapRace = {
       key,
       target,
       done: 0,
@@ -363,6 +366,7 @@ export function updateLapRace() {
       prevV: Number.isFinite(v) ? v : null,
       finished: false,
       shown: 0,
+      checkpointReached: !map.checkpoint,
     };
     if (lapTopMap !== map.name.toLowerCase()) void loadLapTop(map.name);
   }
@@ -372,6 +376,24 @@ export function updateLapRace() {
       st.prevH = h;
       st.prevV = v;
     } else if (!st.finished) {
+      // Mid-track checkpoint: a lap only counts if it has been crossed since the last finish.
+      const cp = map.checkpoint;
+      if (cp) {
+        const acp = (cp.rotation * Math.PI) / 180;
+        const dxcp = Math.cos(acp);
+        const dycp = Math.sin(acp);
+        const fxcp = dycp;
+        const fycp = -dxcp;
+        const p0cp = (st.prevH - cp.h) * fxcp + (st.prevV - cp.v) * fycp;
+        const p1cp = (h - cp.h) * fxcp + (v - cp.v) * fycp;
+        if (p0cp <= 0 && p1cp > 0) {
+          const tcp = p0cp / (p0cp - p1cp);
+          const chcp = st.prevH + (h - st.prevH) * tcp;
+          const cvcp = st.prevV + (v - st.prevV) * tcp;
+          const latcp = (chcp - cp.h) * dxcp + (cvcp - cp.v) * dycp;
+          if (Math.abs(latcp) <= cp.length / 2 + 8) st.checkpointReached = true;
+        }
+      }
       const a = (line.rotation * Math.PI) / 180;
       const dx = Math.cos(a);
       const dy = Math.sin(a);
@@ -390,7 +412,7 @@ export function updateLapRace() {
             // The first crossing starts the race: it does not count as a lap.
             st.started = true;
             st.lapStart = now;
-          } else {
+          } else if (st.checkpointReached) {
             const lapTime = now - st.lapStart;
             if (lapTime > 1000) {
               st.last = lapTime;
@@ -403,6 +425,7 @@ export function updateLapRace() {
               void sendLapTime(map.name, lapTime);
               if (st.done >= st.target) st.finished = true;
             }
+            st.checkpointReached = !map.checkpoint;
           }
         }
       }

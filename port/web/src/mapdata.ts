@@ -305,6 +305,8 @@ export interface GameMap {
   laps?: number;
   /** Lap race: the line a robot must cross forward to complete a lap. */
   lapLine?: LapLine;
+  /** Lap race: a mid-track line that must be crossed before a lap counts. */
+  checkpoint?: LapLine;
   /** Start grid positions in map pixels, robot 1 first (absent means the arena start points). */
   starts?: { h: number; v: number; angle?: number }[];
   /** Whether an admin has promoted this shared map into the game's map rotation. */
@@ -513,6 +515,8 @@ export function trackMap(): GameMap {
   }
   // The finish line: a thick white line across the start straight at (1200, 200).
   const finish = { h: 1200, v: 200 };
+  // A mid-track checkpoint: a lap only counts after it has been crossed.
+  const checkpoint = { h: -72.7, v: 2430.3, rotation: -58.1 };
   decals.push({
     left: finish.h - 14,
     right: finish.h + 14,
@@ -520,6 +524,14 @@ export function trackMap(): GameMap {
     bottom: finish.v + W / 2,
     color: '#ffffff',
     rotation: 45,
+  });
+  decals.push({
+    left: checkpoint.h - 14,
+    right: checkpoint.h + 14,
+    top: checkpoint.v - W / 2,
+    bottom: checkpoint.v + W / 2,
+    color: '#ffd23f',
+    rotation: checkpoint.rotation,
   });
   return {
     version: 1,
@@ -537,6 +549,7 @@ export function trackMap(): GameMap {
     laps: 10,
     racetrack: true,
     lapLine: { h: finish.h, v: finish.v, rotation: 135, length: W },
+    checkpoint: { h: checkpoint.h, v: checkpoint.v, rotation: checkpoint.rotation, length: W },
     // Two grid slots just behind the start/finish line, facing along the track.
     starts: [
       { h: finish.h - r2 * 55 - r2 * 30, v: finish.v - r2 * 55 + r2 * 30, angle: 45 },
@@ -859,6 +872,9 @@ function isMap(v: unknown): v is GameMap {
     (m.lapLine === undefined ||
       (typeof m.lapLine === 'object' &&
         [m.lapLine.h, m.lapLine.v, m.lapLine.rotation, m.lapLine.length].every((n) => typeof n === 'number' && Number.isFinite(n)))) &&
+    (m.checkpoint === undefined ||
+      (typeof m.checkpoint === 'object' &&
+        [m.checkpoint.h, m.checkpoint.v, m.checkpoint.rotation, m.checkpoint.length].every((n) => typeof n === 'number' && Number.isFinite(n)))) &&
     (m.starts === undefined ||
       (Array.isArray(m.starts) &&
         m.starts.every(
@@ -1274,6 +1290,14 @@ export function serializeMap(map: GameMap): LPropList {
     ll.addProp(sym('length'), map.lapLine.length);
     pl.addProp(sym('lapLine'), ll);
   }
+  if (map.checkpoint) {
+    const cl = new LPropList();
+    cl.addProp(sym('h'), map.checkpoint.h);
+    cl.addProp(sym('v'), map.checkpoint.v);
+    cl.addProp(sym('rotation'), map.checkpoint.rotation);
+    cl.addProp(sym('length'), map.checkpoint.length);
+    pl.addProp(sym('checkpoint'), cl);
+  }
   if (map.starts?.length) {
     const startList = new LList();
     for (const s of map.starts) {
@@ -1504,6 +1528,15 @@ export function deserializeMap(pl: LPropList): GameMap | undefined {
         v: num(ll.getaProp(sym('v'))),
         rotation: num(ll.getaProp(sym('rotation'))),
         length: num(ll.getaProp(sym('length'))),
+      };
+    }
+    const cl = pl.getaProp(sym('checkpoint')) as LPropList | undefined;
+    if (cl) {
+      map.checkpoint = {
+        h: num(cl.getaProp(sym('h'))),
+        v: num(cl.getaProp(sym('v'))),
+        rotation: num(cl.getaProp(sym('rotation'))),
+        length: num(cl.getaProp(sym('length'))),
       };
     }
     const startList = pl.getaProp(sym('starts')) as LList | undefined;
