@@ -12,6 +12,7 @@
 import type { Player } from './director';
 import { onTouchMode, touchMode } from './mobile';
 import { anySettingChanged, changeSetting, resetSettings, savedSetting, setByAddress, setting, type SettingKey } from './settings';
+import { getLapTimes, racetrackNames, type LapEntry } from './mapdata';
 import { isPaintshop, uploadPaintshopImage } from './paintshop-upload';
 import { sym } from './lingo/values';
 
@@ -33,6 +34,20 @@ const SECTIONS: [string, Row[]][] = [
     ],
   ],
   ['Sound', [{ key: 'ambient', label: 'Wind in matches', hint: "The original's ambient wind loop." }]],
+  [
+    'Game mode',
+    [
+      {
+        key: 'gameMode',
+        label: 'Game mode',
+        hint: 'Battle: normal matches, where racetracks stay out of the PvP map rotation. Racing: test a racetrack against the lap timer.',
+        options: [
+          ['battle', 'Battle'],
+          ['race', 'Racing (time attack)'],
+        ],
+      },
+    ],
+  ],
   [
     'Matches',
     [
@@ -236,6 +251,82 @@ export function installSettings(player: Player) {
       cols.append(section);
     }
     dialog.replaceChildren(header, note, cols);
+
+    // Racing: pick which racetrack to test, start it, and see its all-time top 10.
+    const raceSection = document.createElement('section');
+    raceSection.style.paddingTop = '10px';
+    const raceHeading = document.createElement('h3');
+    raceHeading.textContent = 'Racing';
+    raceHeading.style.cssText = 'margin: 0 0 2px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8a8a8a;';
+    const raceHint = document.createElement('p');
+    raceHint.className = 'hint';
+    raceHint.style.cssText = 'margin: 0 0 6px;';
+    raceHint.textContent = 'Choose a track to test. Racetracks are not used in the PvP map rotation. Each track keeps its own all-time top 10 lap times.';
+    const tracks = racetrackNames();
+    let savedTrack = String(savedSetting('raceTrack') || '');
+    if (!tracks.some((n) => n.toLowerCase() === savedTrack.toLowerCase())) savedTrack = tracks[0];
+    const trackSelect = document.createElement('select');
+    trackSelect.style.cssText = 'background:#222;color:#ddd;border:1px solid #444;border-radius:3px;font:inherit;padding:1px 4px;max-width:220px;';
+    for (const n of tracks) trackSelect.add(new Option(n, n));
+    trackSelect.value = savedTrack;
+    const startBtn = document.createElement('button');
+    startBtn.type = 'button';
+    startBtn.className = 'done';
+    startBtn.textContent = 'Start race';
+    const raceRow = document.createElement('div');
+    raceRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;';
+    raceRow.append(trackSelect, startBtn);
+    const board = document.createElement('div');
+    board.style.cssText = 'margin-top:8px;color:#ddd;font:12px/1.45 ui-monospace,Consolas,monospace;';
+    const formatLap = (ms: number) => {
+      const total = Math.max(0, Math.round(ms));
+      const m = Math.floor(total / 60000);
+      const s = Math.floor((total % 60000) / 1000);
+      const cs = Math.floor((total % 1000) / 10);
+      return `${m}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+    };
+    let boardSeq = 0;
+    const showBoard = (list: LapEntry[]) => {
+      board.replaceChildren();
+      const title = document.createElement('div');
+      title.style.color = '#ffd24a';
+      title.textContent = `Top 10 all-time — ${trackSelect.value}`;
+      board.append(title);
+      if (!list.length) {
+        const empty = document.createElement('div');
+        empty.style.color = '#888';
+        empty.textContent = 'No lap times yet.';
+        board.append(empty);
+        return;
+      }
+      list.slice(0, 10).forEach((e, i) => {
+        const row = document.createElement('div');
+        row.textContent = `${String(i + 1).padStart(2, ' ')}. ${formatLap(e.time)}`;
+        board.append(row);
+      });
+    };
+    const loadBoard = async () => {
+      const seq = ++boardSeq;
+      board.textContent = 'Loading top 10…';
+      const list = await getLapTimes(trackSelect.value);
+      if (seq === boardSeq) showBoard(list);
+    };
+    trackSelect.addEventListener('change', () => {
+      changed('raceTrack', trackSelect.value);
+      void loadBoard();
+    });
+    startBtn.addEventListener('click', () => {
+      changed('gameMode', 'race');
+      changed('raceTrack', trackSelect.value);
+      const p = new URLSearchParams();
+      p.set('map', trackSelect.value);
+      p.set('parts', 'r1,h2,ma1,b1,v6');
+      p.set('pos', 'f');
+      location.href = `index?${p.toString()}`;
+    });
+    raceSection.append(raceHeading, raceHint, raceRow, board);
+    dialog.append(raceSection);
+    void loadBoard();
 
     // Free credits: queue 10,000 credits for the robot that is selected or loaded.
     const credits = document.createElement('section');

@@ -22,7 +22,7 @@ import { sym, vector } from './lingo';
 import { DImage } from './director/image';
 import { newMember, type BitmapMember } from './director/members';
 import type { Model, Shockwave3dMember } from './director/s3d';
-import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, FENCE_OFFSET, FENCE_WIDTH, type GameMap, type Rect, type Fence } from './mapdata';
+import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, FENCE_OFFSET, FENCE_WIDTH, type GameMap, type LapEntry, type Rect, type Fence } from './mapdata';
 import { setFallBounds, setFallFloor } from './robot';
 import { GROUND, buildMapScene, stageX, stageZ, type Trap } from './mapscene';
 import { ARENA_MODELS } from './arenaworld';
@@ -235,11 +235,19 @@ interface LapRaceState {
 
 let lapRace: LapRaceState | null = null;
 let lapHud: HTMLDivElement | null = null;
+let lapBoard: HTMLDivElement | null = null;
+let lapTop: LapEntry[] = [];
+let lapTopMap = '';
+let lapTopSeq = 0;
 
 /** Clear the lap count (a new map or a new match). The saved best lap stays. */
 export function resetLapRace() {
   lapRace = null;
+  lapTop = [];
+  lapTopMap = '';
+  lapTopSeq++;
   if (lapHud) lapHud.style.display = 'none';
+  if (lapBoard) lapBoard.style.display = 'none';
 }
 
 const bestLapKey = (name: string) => 'robotrage.bestLap.v2.' + name.toLowerCase();
@@ -250,6 +258,59 @@ function formatLapTime(ms: number): string {
   const s = Math.floor((total % 60000) / 1000);
   const cs = Math.floor((total % 1000) / 10);
   return `${m}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
+
+/** Draw the track's all-time top 10 board at the top right. */
+function renderLapBoard() {
+  if (!lapBoard) {
+    lapBoard = document.createElement('div');
+    lapBoard.id = 'lap-race-top10';
+    lapBoard.style.cssText =
+      'position:fixed;top:10px;right:10px;z-index:9999;padding:7px 12px;min-width:170px;' +
+      'background:rgba(8,10,14,0.72);border:1px solid rgba(255,255,255,0.22);border-radius:6px;' +
+      'color:#fff;font:600 12px/1.45 ui-monospace,Consolas,monospace;white-space:nowrap;pointer-events:none;';
+    document.body.append(lapBoard);
+  }
+  lapBoard.style.display = '';
+  lapBoard.replaceChildren();
+  const heading = document.createElement('div');
+  heading.style.cssText = 'color:#ffd24a;margin-bottom:2px;';
+  heading.textContent = `Top 10 all-time — ${map.name}`;
+  lapBoard.append(heading);
+  if (!lapTop.length) {
+    const empty = document.createElement('div');
+    empty.style.color = '#9aa4b2';
+    empty.textContent = 'No lap times yet';
+    lapBoard.append(empty);
+    return;
+  }
+  lapTop.slice(0, 10).forEach((entry, i) => {
+    const row = document.createElement('div');
+    row.textContent = `${String(i + 1).padStart(2, ' ')}. ${formatLapTime(entry.time)}`;
+    lapBoard!.append(row);
+  });
+}
+
+/** Load the all-time top 10 of a track from the server. */
+async function loadLapTop(name: string) {
+  const seq = ++lapTopSeq;
+  lapTopMap = name.toLowerCase();
+  lapTop = [];
+  renderLapBoard();
+  const list = await getLapTimes(name);
+  if (seq !== lapTopSeq || map.name.toLowerCase() !== lapTopMap) return;
+  lapTop = list;
+  renderLapBoard();
+}
+
+/** Send a finished lap to the server and show the new top 10. */
+async function sendLapTime(name: string, time: number) {
+  const seq = ++lapTopSeq;
+  lapTopMap = name.toLowerCase();
+  const list = await submitLapTime(name, time);
+  if (seq !== lapTopSeq || map.name.toLowerCase() !== lapTopMap) return;
+  lapTop = list;
+  renderLapBoard();
 }
 
 /**
@@ -274,6 +335,8 @@ export function updateLapRace() {
     document.body.append(lapHud);
   }
   lapHud.style.display = '';
+  if (!lapBoard) renderLapBoard();
+  else lapBoard.style.display = '';
   const sp = sprite(10);
   const h = Number(sp?.locH);
   const v = Number(sp?.locV);
@@ -301,6 +364,7 @@ export function updateLapRace() {
       finished: false,
       shown: 0,
     };
+    if (lapTopMap !== map.name.toLowerCase()) void loadLapTop(map.name);
   }
   const st = lapRace;
   if (Number.isFinite(h) && Number.isFinite(v)) {
@@ -336,6 +400,7 @@ export function updateLapRace() {
                 st.best = lapTime;
                 try { localStorage.setItem(bestLapKey(map.name), String(lapTime)); } catch { /* ignore */ }
               }
+              void sendLapTime(map.name, lapTime);
               if (st.done >= st.target) st.finished = true;
             }
           }

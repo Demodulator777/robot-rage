@@ -309,6 +309,8 @@ export interface GameMap {
   starts?: { h: number; v: number; angle?: number }[];
   /** Whether an admin has promoted this shared map into the game's map rotation. */
   inGame?: boolean;
+  /** A race track (time attack): never used in the PvP map rotation. */
+  racetrack?: boolean;
 }
 
 /** A low kerb: knee height, reads as an edge and still stops the robot. */
@@ -533,6 +535,7 @@ export function trackMap(): GameMap {
     images: [],
     floorPieces,
     laps: 10,
+    racetrack: true,
     lapLine: { h: finish.h, v: finish.v, rotation: 135, length: W },
     // Two grid slots just behind the start/finish line, facing along the track.
     starts: [
@@ -864,7 +867,8 @@ function isMap(v: unknown): v is GameMap {
             [s.h, s.v].every((n) => typeof n === 'number' && Number.isFinite(n)) &&
             (s.angle === undefined || typeof s.angle === 'number'),
         ))) &&
-    (m.inGame === undefined || typeof m.inGame === 'boolean')
+    (m.inGame === undefined || typeof m.inGame === 'boolean') &&
+    (m.racetrack === undefined || typeof m.racetrack === 'boolean')
   );
 }
 
@@ -1011,13 +1015,59 @@ export function blankMap(name: string): GameMap {
   };
 }
 
-/** Return a random map name from the built-in test map and all saved custom maps. */
+/** Return a random map name for PvP: built-ins and saved maps that are not race tracks. */
 export function getRandomMapName(): string {
   const maps: string[] = ['test', 'arena'];
   // A saved map that overrides the test arena is that same choice, so it is not added twice.
   const builtIn = (name: string) => maps.some((s) => s.toLowerCase() === name.toLowerCase());
-  for (const m of savedMaps()) if (!builtIn(m.name) && m.inGame !== false) maps.push(m.name);
+  for (const m of savedMaps()) if (!builtIn(m.name) && m.inGame !== false && !m.racetrack) maps.push(m.name);
   return maps[Math.floor(Math.random() * maps.length)];
+}
+
+/** Every map marked as a race track: the built-in track plus saved racetracks. */
+export function racetrackNames(): string[] {
+  const out: string[] = ['track'];
+  for (const m of savedMaps()) {
+    if (!m.racetrack) continue;
+    if (out.some((n) => n.toLowerCase() === m.name.toLowerCase())) continue;
+    out.push(m.name);
+  }
+  return out;
+}
+
+/** One all-time lap entry of a track's top 10. */
+export interface LapEntry {
+  time: number;
+  at?: number;
+  name?: string;
+}
+
+/** The all-time top 10 lap times of a track, fastest first (from the server). */
+export async function getLapTimes(name: string): Promise<LapEntry[]> {
+  try {
+    const res = await fetch(`/laps?map=${encodeURIComponent(name)}`);
+    if (!res.ok) return [];
+    const data: unknown = await res.json();
+    return Array.isArray(data) ? (data as LapEntry[]).filter((e) => e && typeof e.time === 'number') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Send a completed lap time to the server; returns the new all-time top 10. */
+export async function submitLapTime(name: string, time: number, racer?: string): Promise<LapEntry[]> {
+  try {
+    const res = await fetch('/laps/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ map: name, time, racer }),
+    });
+    if (!res.ok) return getLapTimes(name);
+    const data: unknown = await res.json();
+    return Array.isArray(data) ? (data as LapEntry[]).filter((e) => e && typeof e.time === 'number') : [];
+  } catch {
+    return getLapTimes(name);
+  }
 }
 
 /** A style travels as a JSON string on the piece, so old transfer formats stay readable. */
@@ -1205,6 +1255,7 @@ export function serializeMap(map: GameMap): LPropList {
     pl.addProp(sym('floorPieces'), pieceList);
   }
   if (map.trackFloor) pl.addProp(sym('trackFloor'), 1);
+  if (map.racetrack) pl.addProp(sym('racetrack'), 1);
   if (map.laps) pl.addProp(sym('laps'), map.laps);
   if (map.lapLine) {
     const ll = new LPropList();
@@ -1434,6 +1485,7 @@ export function deserializeMap(pl: LPropList): GameMap | undefined {
       }
     }
     if (num(pl.getaProp(sym('trackFloor'))) !== 0) map.trackFloor = true;
+    if (num(pl.getaProp(sym('racetrack'))) !== 0) map.racetrack = true;
     const laps = num(pl.getaProp(sym('laps')));
     if (laps > 0) map.laps = laps;
     const ll = pl.getaProp(sym('lapLine')) as LPropList | undefined;

@@ -27,6 +27,10 @@ const DEFS = {
   keepLogin: quirk('keeplogin'),
   /** p2p.ts: matches over a direct WebRTC connection when they can (off: always through the relay, no IP shared). */
   direct: { default: true, address: () => (query.get('p2p') === 'relay' || query.get('p2p') === 'fail' ? false : undefined) },
+  /** Game mode: battle (normal matches, PvP map rotation) or racing (time attack on a chosen track). */
+  gameMode: { default: 'battle' as 'battle' | 'race', address: () => (query.get('mode') === 'race' ? ('race' as const) : undefined) },
+  /** The race track chosen for racing mode (empty: the first racetrack). */
+  raceTrack: { default: '' as string, address: () => query.get('track') ?? undefined },
   /** mobile.ts: touch mode on a touch device (auto), always or never; from the next page load. */
   touch: { default: 'auto' as 'auto' | 'on' | 'off', address: () => ({ '1': 'on' as const, '0': 'off' as const })[query.get('touch') ?? ''] },
 };

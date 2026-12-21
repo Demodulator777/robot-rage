@@ -399,6 +399,33 @@ export async function openMapEditor() {
     refresh();
   });
   const selectModeRow = el('div', { className: 'bar' }, selectModeButton);
+  const raceCheck = el('input', { type: 'checkbox' });
+  const lapsInput = el('input', { type: 'number', min: '1', step: '1', value: String(map.laps ?? 10) });
+  lapsInput.style.width = '70px';
+  raceCheck.addEventListener('change', () => {
+    pushHistory();
+    map.racetrack = raceCheck.checked || undefined;
+    refresh();
+  });
+  lapsInput.addEventListener('change', () => {
+    const n = Math.max(1, Math.round(Number(lapsInput.value) || 10));
+    if (n === (map.laps ?? 10)) return;
+    pushHistory();
+    map.laps = n;
+    lapsInput.value = String(n);
+    refresh();
+  });
+  const raceSection = el(
+    'div',
+    {},
+    el('h2', { textContent: 'Race' }),
+    el('label', { className: 'field' }, 'Racetrack (not in PvP rotation)', raceCheck),
+    el('label', { className: 'field' }, 'Laps', lapsInput),
+    el('p', {
+      className: 'viewnote',
+      textContent: 'Racetracks are time attack maps. Each track has its own all-time top 10 lap times. Lap counting needs a finish line in the map (the built-in track shows how it is placed).',
+    }),
+  );
   const paintHeading = el('h2', { textContent: 'Paint colour' });
   const swatchButtons = PALETTE.map((c) => {
     const b = el('button', { title: c });
@@ -1237,6 +1264,7 @@ export async function openMapEditor() {
       piecesHeading,
       toolsRow,
       selectModeRow,
+      raceSection,
       paintHeading,
       swatchesRow,
       el(
@@ -3612,6 +3640,8 @@ export async function openMapEditor() {
     selectModeRow.style.display = is2d ? '' : 'none';
     selectModeButton.classList.toggle('on', selectPiecesOnly);
     selectModeButton.textContent = selectPiecesOnly ? 'Select: pieces only (no props)' : 'Select: props and pieces';
+    raceCheck.checked = !!map.racetrack;
+    lapsInput.value = String(map.laps ?? 10);
     paintHeading.style.display = is2d ? '' : 'none';
     swatchesRow.style.display = is2d ? '' : 'none';
     imageSection.style.display = is2d ? 'none' : '';

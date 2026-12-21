@@ -51,7 +51,9 @@ function openSettings(m: any) {
   const inGameLine = document.createElement('p');
   inGameLine.style.color = '#7c8794';
   inGameLine.style.fontSize = '12px';
-  inGameLine.textContent = m.inGame ? 'This map is in the game rotation.' : 'This map is not in the game rotation.';
+  inGameLine.textContent = m.racetrack
+    ? 'This map is a racetrack: it is not in the PvP map rotation. Players test it in Racing mode.'
+    : m.inGame ? 'This map is in the game rotation.' : 'This map is not in the game rotation.';
   box.append(inGameLine);
 
   const canManageSharing = !!m.isOwner || !!adminToken();
@@ -84,6 +86,7 @@ function openSettings(m: any) {
   const addBtn = document.createElement('button');
   addBtn.textContent = m.inGame ? 'Remove from the game' : 'Add the map to the game';
   addBtn.style.marginRight = '8px';
+  if (m.racetrack) addBtn.style.display = 'none';
   addBtn.addEventListener('click', async () => {
     const token = await ensureAdminToken();
     if (!token) return;
@@ -291,7 +294,7 @@ async function render() {
 
     const meta = document.createElement('div');
     meta.className = 'meta';
-    meta.textContent = `by ${m.ownerName || 'unknown'} \u00b7 ${m.stars} stars${m.public ? ' \u00b7 public' : ''}${m.publicEdit ? ' \u00b7 editable' : ''}${m.inGame ? ' \u00b7 in game' : ''}`;
+          meta.textContent = `by ${m.ownerName || 'unknown'} \u00b7 ${m.stars} stars${m.public ? ' \u00b7 public' : ''}${m.publicEdit ? ' \u00b7 editable' : ''}${m.inGame ? ' \u00b7 in game' : ''}${m.racetrack ? ' \u00b7 racetrack' : ''}`;
 
     const row = document.createElement('div');
     row.className = 'row';
@@ -301,7 +304,7 @@ async function render() {
       const res = await starMap(m.name);
       if (res) {
         starBtn.textContent = res.starred ? '\u2605 Starred' : '\u2606 Star';
-        meta.textContent = `by ${m.ownerName || 'unknown'} \u00b7 ${res.stars} stars${m.public ? ' \u00b7 public' : ''}${m.publicEdit ? ' \u00b7 editable' : ''}${m.inGame ? ' \u00b7 in game' : ''}`;
+        meta.textContent = `by ${m.ownerName || 'unknown'} \u00b7 ${res.stars} stars${m.public ? ' \u00b7 public' : ''}${m.publicEdit ? ' \u00b7 editable' : ''}${m.inGame ? ' \u00b7 in game' : ''}${m.racetrack ? ' \u00b7 racetrack' : ''}`;
       }
     });
 

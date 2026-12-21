@@ -69,6 +69,36 @@ const GAME_FILES = new Set(["badlanguage.txt"]);
 
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
 const MAPS_FILE = join(DATA_DIR, "maps.json");
+const LAPS_FILE = join(DATA_DIR, "laptimes.json");
+
+/** Read the all-time lap times store: { [map name lower case]: [{ time, at }] }. */
+function readLapsStore() {
+  try {
+    const raw = JSON.parse(readFileSync(LAPS_FILE, "utf8"));
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      const out = {};
+      for (const [key, list] of Object.entries(raw)) {
+        if (Array.isArray(list)) out[key] = topLaps(list);
+      }
+      return out;
+    }
+  } catch { /* no file yet */ }
+  return {};
+}
+
+function writeLapsStore(store) {
+  mkdirSync(DATA_DIR, { recursive: true });
+  writeFileSync(LAPS_FILE, JSON.stringify(store, null, 1), "utf8");
+}
+
+/** Keep only valid laps, fastest first, at most 10. */
+function topLaps(list) {
+  return list
+    .filter((e) => e && typeof e === "object" && Number.isFinite(e.time) && e.time > 0)
+    .map((e) => ({ time: Math.round(e.time), at: Number.isFinite(e.at) ? e.at : 0, ...(typeof e.name === "string" && e.name ? { name: e.name.slice(0, 40) } : {}) }))
+    .sort((a, b) => a.time - b.time)
+    .slice(0, 10);
+}
 
 /** Read the map store, migrating the old flat {name: GameMap} format. */
 function readMapsStore() {
@@ -460,6 +490,7 @@ const server = createServer(async (req, res) => {
             stars: (rec.stars || []).length,
             starred: member ? (rec.stars || []).includes(member.id) : false,
             inGame: !!rec.inGame,
+            racetrack: !!(rec.map && rec.map.racetrack),
             canEdit: canEditMap(rec, member, admin),
             isOwner: member ? rec.ownerId === member.id : false,
             updatedAt: rec.updatedAt || 0,
@@ -592,6 +623,7 @@ const server = createServer(async (req, res) => {
         const rec = ms.maps[name.toLowerCase()];
         if (!rec) return send(res, 404, "not found");
         if (!postAdmin) return send(res, 403, "admin token required");
+        if (rec.map && rec.map.racetrack && data.inGame !== false) return send(res, 400, "racetracks are not in the PvP rotation");
         rec.inGame = data.inGame === undefined ? true : !!data.inGame;
         rec.updatedAt = Date.now();
         writeMapsStore(ms);
@@ -646,6 +678,35 @@ const server = createServer(async (req, res) => {
       }
 
       return send(res, 404, "not found");
+    }
+
+    // All-time lap times per track (racetrack mode): top 10 fastest, from any player.
+    if (pathname === "/laps" || pathname === "/laps/get") {
+      if (req.method !== "GET") return send(res, 405, "method not allowed");
+      const mapName = String(url.searchParams.get("map") || "").trim().toLowerCase();
+      if (!mapName) return send(res, 400, "missing map");
+      const store = readLapsStore();
+      return send(res, 200, JSON.stringify(store[mapName] || []), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    }
+    if (pathname === "/laps/submit") {
+      if (req.method !== "POST") return send(res, 405, "method not allowed");
+      let body = "";
+      try { body = Buffer.from(await readBody(req, 8 * 1024), "latin1").toString("utf8"); } catch (err) {
+        if (err instanceof TooLarge) { res.setHeader("Connection", "close"); return send(res, 413, "too large"); }
+        throw err;
+      }
+      let data = {};
+      try { data = body ? JSON.parse(body) : {}; } catch { return send(res, 400, "bad json"); }
+      const mapName = String(data.map || "").trim().toLowerCase();
+      const time = Number(data.time);
+      if (!mapName || mapName.length > 64) return send(res, 400, "bad map");
+      if (!Number.isFinite(time) || time < 1000 || time > 3600000) return send(res, 400, "bad time");
+      const store = readLapsStore();
+      const entry = { time: Math.round(time), at: Date.now() };
+      if (typeof data.racer === "string" && data.racer.trim()) entry.name = data.racer.trim().slice(0, 40);
+      store[mapName] = topLaps([...(store[mapName] || []), entry]);
+      writeLapsStore(store);
+      return send(res, 200, JSON.stringify(store[mapName]), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
 
     // Weapon texture overrides (asset editor): GET the saved document, POST the whole
