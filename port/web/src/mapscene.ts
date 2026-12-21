@@ -1403,66 +1403,61 @@ function buildImageLayers(group: THREE.Group, map: GameMap) {
     // Textures for every wall/kerb are applied to the obstacle boxes, not drawn as panels.
     if (layer.mode === 'walls' || layer.mode === 'kerbs') return;
     const opacity = Math.max(0, Math.min(1, layer.opacity));
-    // A tiled floor layer covers the whole floor instead of one placed rectangle: its
-    // width/height are the size of one repeat, and the pit is still cut out of it.
-    const tiled = layer.mode === 'floor' && layer.tile === true;
-    const area = tiled
-      ? {
-          h: (FLOOR.left + FLOOR.right) / 2,
-          v: (FLOOR.top + FLOOR.bottom) / 2,
-          width: FLOOR.right - FLOOR.left,
-          height: FLOOR.bottom - FLOOR.top,
-        }
-      : { h: layer.h, v: layer.v, width: layer.width, height: layer.height };
-    const height = Math.max(1, area.height) * 20;
-    // The tiled floor's grid: how many tiles across and down. Without one, the tile's own
-    // map-pixel size decides how often it repeats.
-    const cols = Math.max(1, Math.round(layer.tileCols ?? area.width / Math.max(1, layer.width)));
-    const rows = Math.max(1, Math.round(layer.tileRows ?? area.height / Math.max(1, layer.height)));
-    const geometry = imageGeometry(map, { ...layer, ...area });
-    if (tiled) tileImageUvs(geometry, cols, rows);
-    const isFloor = layer.mode === 'floor';
-    const material = new THREE.MeshBasicMaterial({
-      map: tiled ? tiledImageTexture(layer.src) : imageTexture(layer.src),
-      transparent: true,
-      opacity,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      // Floor textures must not pull themselves over the arena's models and
-      // projectiles (beams, nails, shields): polygonOffset would draw the
-      // transparent floor on top of them. Upright layers keep the offset so
-      // they stay readable on the floor.
-      polygonOffset: !isFloor,
-      polygonOffsetFactor: isFloor ? 0 : -1,
-      polygonOffsetUnits: isFloor ? 0 : -1,
+    // On a track map a floor texture covers each floor piece instead of one big square.
+    const trackPieces = map.trackFloor ? (map.floorPieces ?? []).filter((p) => p.right > p.left && p.bottom > p.top) : [];
+    const areas = (map.trackFloor && layer.mode === 'floor' && trackPieces.length)
+      ? trackPieces.map((p) => ({
+          h: (p.left + p.right) / 2,
+          v: (p.top + p.bottom) / 2,
+          width: p.right - p.left,
+          height: p.bottom - p.top,
+          rotation: (p.rotation || 0) + (layer.rotation || 0),
+        }))
+      : (layer.mode === 'floor' && layer.tile === true)
+        ? [{
+            h: (FLOOR.left + FLOOR.right) / 2,
+            v: (FLOOR.top + FLOOR.bottom) / 2,
+            width: FLOOR.right - FLOOR.left,
+            height: FLOOR.bottom - FLOOR.top,
+            rotation: layer.rotation || 0,
+          }]
+        : [{ h: layer.h, v: layer.v, width: layer.width, height: layer.height, rotation: layer.rotation || 0 }];
+    areas.forEach((area, ai) => {
+      const height = Math.max(1, area.height) * 20;
+      const cols = Math.max(1, Math.round(layer.tileCols ?? area.width / Math.max(1, layer.width)));
+      const rows = Math.max(1, Math.round(layer.tileRows ?? area.height / Math.max(1, layer.height)));
+      const geometry = imageGeometry(map, { ...layer, ...area });
+      if (layer.mode === 'floor' && layer.tile === true) tileImageUvs(geometry, cols, rows);
+      const isFloor = layer.mode === 'floor';
+      const material = new THREE.MeshBasicMaterial({
+        map: (layer.mode === 'floor' && layer.tile === true) ? tiledImageTexture(layer.src) : imageTexture(layer.src),
+        transparent: true,
+        opacity,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        polygonOffset: !isFloor,
+        polygonOffsetFactor: isFloor ? 0 : -1,
+        polygonOffsetUnits: isFloor ? 0 : -1,
+      });
+      const mesh = new THREE.Mesh(geometry, material);
+      const x = stageX(area.h);
+      const z = stageZ(area.v);
+      const rotation = THREE.MathUtils.degToRad(area.rotation || 0);
+      if (layer.mode === 'floor') {
+        mesh.position.set(x, GROUND + layer.elevation + 1 + index * 2, z);
+        mesh.rotation.y = rotation;
+      } else {
+        mesh.position.set(x, GROUND + layer.elevation + height / 2, z);
+        mesh.rotation.y = rotation;
+      }
+      mesh.name = `image-layer-${index + 1}-${ai + 1}`;
+      mesh.renderOrder = layer.mode === 'floor' ? -11 : 20 + index;
+      group.add(mesh);
     });
-    const mesh = new THREE.Mesh(geometry, material);
-    const x = stageX(area.h);
-    const z = stageZ(area.v);
-    const rotation = THREE.MathUtils.degToRad(layer.rotation || 0);
-    if (layer.mode === 'floor') {
-      // A hair above the slab, under the paint, decals and hazard bars (those sit at
-      // GROUND + 1 to +4), and one small step per layer so floor textures stack.
-      mesh.position.set(x, GROUND + layer.elevation + 1 + index * 2, z);
-      mesh.rotation.y = rotation;
-    } else {
-      mesh.position.set(x, GROUND + layer.elevation + height / 2, z);
-      mesh.rotation.y = rotation;
-    }
-    mesh.name = `image-layer-${index + 1}`;
-    // Floor textures must be drawn before the arena's models and projectiles (beams,
-    // nails, shields), which have the default render order 0, so they do not paint
-    // over them. Upright layers stay on top (20+). Decals and hazard bars (0) still
-    // draw over the floor.
-    // Floor layers use a bounded negative order so they never creep above beams or
-    // upright layers as more images are added; upright layers stack deterministically
-    // at 20+index. Beams render at 20, above all floor textures.
-    mesh.renderOrder = layer.mode === 'floor' ? -11 : 20 + index;
-    group.add(mesh);
   });
 }
 
-/** Repeat a plane's 0..1 UVs so the image tiles across it. */
+
 function tileImageUvs(geometry: THREE.BufferGeometry, repeatU: number, repeatV: number) {
   const uv = geometry.getAttribute('uv');
   if (!uv || !Number.isFinite(repeatU) || !Number.isFinite(repeatV)) return;
