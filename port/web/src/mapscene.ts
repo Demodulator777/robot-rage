@@ -1411,7 +1411,7 @@ function buildImageLayers(group: THREE.Group, map: GameMap) {
           v: (p.top + p.bottom) / 2,
           width: p.right - p.left,
           height: p.bottom - p.top,
-          rotation: (p.rotation || 0) + (layer.rotation || 0),
+          rotation: -(p.rotation || 0) + (layer.rotation || 0),
         }))
       : (layer.mode === 'floor' && layer.tile === true)
         ? [{
