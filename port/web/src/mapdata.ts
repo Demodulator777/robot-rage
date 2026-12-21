@@ -18,9 +18,24 @@ export const MAP = { left: 822, top: -180, right: 1582, bottom: 578, width: 488,
 /** The arena floor's edge: the behavior's own fall bounds (robots fall off past these). */
 export const FLOOR = { left: 820, top: -200, right: 1580, bottom: 600 };
 
-/** The area a map is played on: the arena's floor, or the bigger area it is extended to. */
+/** The bounding box of a map's drivable floor (used for cameras, collision maps and previews). */
 export function mapExtents(map: GameMap): Rect {
-  return map.extents ?? FLOOR;
+  const base = map.trackFloor ? null : map.extents ?? FLOOR;
+  const pieces = map.floorPieces ?? [];
+  if (!pieces.length) return base ?? map.extents ?? FLOOR;
+  let left = base ? base.left : Infinity;
+  let top = base ? base.top : Infinity;
+  let right = base ? base.right : -Infinity;
+  let bottom = base ? base.bottom : -Infinity;
+  for (const p of pieces) {
+    for (const [h, v] of rectCorners(p)) {
+      left = Math.min(left, h);
+      top = Math.min(top, v);
+      right = Math.max(right, h);
+      bottom = Math.max(bottom, v);
+    }
+  }
+  return { left, top, right, bottom };
 }
 
 export interface Rect {
@@ -29,6 +44,59 @@ export interface Rect {
   right: number;
   bottom: number;
 }
+
+/** A piece of drivable floor: a rectangle that can be rotated about its centre. */
+export interface FloorPiece extends Rect {
+  /** Rotation about the vertical axis, in degrees. */
+  rotation?: number;
+}
+
+/** The four corners of a (possibly rotated) rect in map pixels. */
+export function rectCorners(r: Rect & { rotation?: number }): [number, number][] {
+  const rot = r.rotation ?? 0;
+  const cx = (r.left + r.right) / 2;
+  const cy = (r.top + r.bottom) / 2;
+  const hw = (r.right - r.left) / 2;
+  const hh = (r.bottom - r.top) / 2;
+  if (!rot) return [[r.left, r.top], [r.right, r.top], [r.right, r.bottom], [r.left, r.bottom]];
+  const rad = (rot * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return [
+    [-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh],
+  ].map(([x, y]) => [cx + x * cos - y * sin, cy + x * sin + y * cos] as [number, number]);
+}
+
+/** Whether a map point is inside a rect that may be rotated about its centre. */
+export function insideRotatedRect(r: Rect & { rotation?: number }, h: number, v: number): boolean {
+  const rot = r.rotation ?? 0;
+  if (!rot) return h >= r.left && h <= r.right && v >= r.top && v <= r.bottom;
+  const cx = (r.left + r.right) / 2;
+  const cy = (r.top + r.bottom) / 2;
+  const rad = (-rot * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = h - cx;
+  const dy = v - cy;
+  const lx = dx * cos - dy * sin;
+  const ly = dx * sin + dy * cos;
+  return Math.abs(lx) <= (r.right - r.left) / 2 && Math.abs(ly) <= (r.bottom - r.top) / 2;
+}
+
+/** Every drivable floor rect of a map: the arena/base floor plus added floor pieces. */
+export function mapFloorRects(map: GameMap): (Rect & { rotation?: number })[] {
+  const rects: (Rect & { rotation?: number })[] = [];
+  if (!map.trackFloor) rects.push(map.extents ?? FLOOR);
+  for (const p of map.floorPieces ?? []) rects.push(p);
+  return rects;
+}
+
+/** Whether a map point is on the drivable floor of the map. */
+export function pointOnFloor(map: GameMap, h: number, v: number): boolean {
+  return mapFloorRects(map).some((r) => insideRotatedRect(r, h, v));
+}
+
+/** The extra floor-image openings for floor pieces: none, pieces are built as solid slabs. */
 
 /** An obstacle. A kerb is low enough to see over; a wall stops the robot as well. */
 export interface Wall extends Rect {
@@ -215,6 +283,10 @@ export interface GameMap {
   belowTextures?: BelowTextures;
   /** The drivable area, when the arena has been extended: default FLOOR. */
   extents?: Rect;
+  /** Extra drivable floor rectangles (rotatable), e.g. track segments built with Extend. */
+  floorPieces?: FloorPiece[];
+  /** When true, only the floor pieces are drivable (the base FLOOR rectangle is not). */
+  trackFloor?: boolean;
   /** Whether an admin has promoted this shared map into the game's map rotation. */
   inGame?: boolean;
 }
@@ -309,8 +381,36 @@ export function arenaMap(): GameMap {
   };
 }
 
-/** The maps that ship with the port: the test arena and the local arena's layout. */
-export const BUILT_IN_MAPS: readonly string[] = ['test', 'arena'];
+/**
+ * The built-in racing track: a closed loop of four floor pieces around the arena, with
+ * the middle cut out (robots fall there). Use Extend in the map builder to add more
+ * floor pieces with their own width and rotation, for turns and chicanes.
+ */
+export function trackMap(): GameMap {
+  return {
+    version: 1,
+    name: 'track',
+    trackFloor: true,
+    walls: [],
+    pit: null,
+    floorHoles: [],
+    firePit: null,
+    traps: [],
+    fences: [],
+    decals: [{ left: 1150, top: 450, right: 1220, bottom: 600, color: '#e6e6e6' }],
+    images: [],
+    floorPieces: [
+      // Top straight, bottom straight, left side, right side: corners overlap to close the loop.
+      { left: 800, top: -200, right: 1600, bottom: -40, rotation: 0 },
+      { left: 800, top: 460, right: 1600, bottom: 620, rotation: 0 },
+      { left: 800, top: -40, right: 960, bottom: 460, rotation: 0 },
+      { left: 1440, top: -40, right: 1600, bottom: 460, rotation: 0 },
+    ],
+  };
+}
+
+/** The maps that ship with the port: the test arena, the local arena's layout and the track. */
+export const BUILT_IN_MAPS: readonly string[] = ['test', 'arena', 'track'];
 
 /** Whether a name is one of the built-in maps (a saved map cannot take it). */
 export function isBuiltInMap(name: string): boolean {
@@ -613,6 +713,12 @@ function isMap(v: unknown): v is GameMap {
     (m.extents === undefined ||
       (typeof m.extents === 'object' &&
         [m.extents.left, m.extents.top, m.extents.right, m.extents.bottom].every((n) => typeof n === 'number'))) &&
+    (m.floorPieces === undefined ||
+      (Array.isArray(m.floorPieces) &&
+        m.floorPieces.every((p) =>
+          p && [p.left, p.top, p.right, p.bottom].every((n) => typeof n === 'number') &&
+          (p.rotation === undefined || typeof p.rotation === 'number')))) &&
+    (m.trackFloor === undefined || typeof m.trackFloor === 'boolean') &&
     (m.inGame === undefined || typeof m.inGame === 'boolean')
   );
 }
@@ -637,6 +743,7 @@ export function findMap(name: string): GameMap | undefined {
   const saved = savedMaps().find((m) => m.name.toLowerCase() === lower);
   if (saved) return saved;
   if (lower === 'test') return defaultMap();
+  if (lower === 'track') return trackMap();
   return undefined;
 }
 
@@ -936,6 +1043,20 @@ export function serializeMap(map: GameMap): LPropList {
     el2.addProp(sym('bottom'), map.extents.bottom);
     pl.addProp(sym('extents'), el2);
   }
+  if (map.floorPieces?.length) {
+    const pieceList = new LList();
+    for (const p of map.floorPieces) {
+      const pp = new LPropList();
+      pp.addProp(sym('left'), p.left);
+      pp.addProp(sym('top'), p.top);
+      pp.addProp(sym('right'), p.right);
+      pp.addProp(sym('bottom'), p.bottom);
+      pp.addProp(sym('rotation'), p.rotation ?? 0);
+      pieceList.append(pp);
+    }
+    pl.addProp(sym('floorPieces'), pieceList);
+  }
+  if (map.trackFloor) pl.addProp(sym('trackFloor'), 1);
   return pl;
 }
 
@@ -1111,6 +1232,22 @@ export function deserializeMap(pl: LPropList): GameMap | undefined {
         bottom: num(ex.getaProp(sym('bottom'))),
       };
     }
+
+    const pieceList = pl.getaProp(sym('floorPieces')) as LList | undefined;
+    if (pieceList && pieceList.count > 0) {
+      map.floorPieces = [];
+      for (let i = 1; i <= pieceList.count; i++) {
+        const pp = pieceList.getAt(i) as LPropList;
+        map.floorPieces.push({
+          left: num(pp.getaProp(sym('left'))),
+          top: num(pp.getaProp(sym('top'))),
+          right: num(pp.getaProp(sym('right'))),
+          bottom: num(pp.getaProp(sym('bottom'))),
+          rotation: num(pp.getaProp(sym('rotation'))),
+        });
+      }
+    }
+    if (num(pl.getaProp(sym('trackFloor'))) !== 0) map.trackFloor = true;
 
     return map;
   } catch {

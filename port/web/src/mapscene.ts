@@ -6,7 +6,7 @@
 // (locV - 200) * 20. The floor is at the robot's ground height, z = -530.
 
 import * as THREE from 'three';
-import { ARENA_LAYOUT, FLOOR, KERB_HEIGHT, MAP, mapExtents, type GameMap, type ImageLayer, type Prop, type Rect } from './mapdata';
+import { ARENA_LAYOUT, FLOOR, KERB_HEIGHT, MAP, mapExtents, rectCorners, type GameMap, type ImageLayer, type Prop, type Rect } from './mapdata';
 import { applyPropSkin, buildBackdrop, buildBelow, buildProp, isGeneratedProp, isCustomProp, isGroundProp, type GroundHole } from './props3d';
 import {
   buildWarningTexture,
@@ -175,11 +175,13 @@ export function buildMapScene(map: GameMap): MapScene {
   // the edge: robots fall exactly where the floor stops. A map with its own floor builds
   // the whole extended area as one slab so the floor holes cut through it; an arena map
   // only adds slabs beyond the arena's own floor.
-  const ext = mapExtents(map);
-  const fx0 = stageX(ext.left);
-  const fx1 = stageX(ext.right);
-  const fz0 = stageZ(ext.top);
-  const fz1 = stageZ(ext.bottom);
+  // The base floor rectangle: the arena's floor (plus any old Extend growth), or none on
+  // a track map (there only the floor pieces are solid floor).
+  const baseFloor = map.trackFloor ? null : map.extents ?? FLOOR;
+  const fx0 = baseFloor ? stageX(baseFloor.left) : 0;
+  const fx1 = baseFloor ? stageX(baseFloor.right) : 0;
+  const fz0 = baseFloor ? stageZ(baseFloor.top) : 0;
+  const fz1 = baseFloor ? stageZ(baseFloor.bottom) : 0;
   // Shift shape y to -z, then rotate the extrusion flat and extrude it downward.
   const floorShape = rectShape(fx0, fz0, fx1, fz1);
   const openings = ownFloorOpenings(map);
@@ -204,15 +206,16 @@ export function buildMapScene(map: GameMap): MapScene {
       }
     : null;
 
-  if (ownFloor) {
+  const floorTop = new THREE.MeshBasicMaterial({ map: checkerTexture(), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 0 });
+  // The cut faces: the sides of the slab and the rim of the pit. Mid grey, so the
+  // thickness of the floor reads at the pit and at the arena's edge.
+  const floorSide = new THREE.MeshBasicMaterial({ color: 0x4a545f, side: THREE.DoubleSide });
+  const floorMaterials = [floorTop, floorSide];
+
+  if (ownFloor && baseFloor) {
     const floor = new THREE.Mesh(
       new THREE.ExtrudeGeometry(floorShape, { depth: 200, bevelEnabled: false }),
-      [
-        new THREE.MeshBasicMaterial({ map: checkerTexture(), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 0 }),
-        // The cut faces: the sides of the slab and the rim of the pit. Mid grey, so the
-        // thickness of the floor reads at the pit and at the arena's edge.
-        new THREE.MeshBasicMaterial({ color: 0x4a545f, side: THREE.DoubleSide }),
-      ],
+      floorMaterials,
     );
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = GROUND - 200;
@@ -228,10 +231,32 @@ export function buildMapScene(map: GameMap): MapScene {
     hazardStripes(group, fx1 - edge, fz0 + edge, fx1 - edge, fz1 - edge, 110);
   }
 
-  // An arena map can extend the arena's floor outward (the builder's Extend tool): slabs
-  // fill the extra area, and the fall bounds follow the same rect (custommap.ts). A map
-  // with its own floor already covers the whole extent above.
-  for (const band of ownFloor ? [] : extensionBands(ext)) {
+  // Floor pieces: rotated rectangles added with the Extend tool (a racing track's
+  // straights and turns). Each is its own slab, so its width and angle stay exact.
+  for (const piece of map.floorPieces ?? []) {
+    if (piece.right <= piece.left || piece.bottom <= piece.top) continue;
+    // Use the same rotated corners as the 2D editor and the fall test, so the drawn
+    // floor, the collision test and the visual edge always agree.
+    const corners = rectCorners(piece).map(([h, v]) => [stageX(h), stageZ(v)] as [number, number]);
+    const shape = new THREE.Shape();
+    corners.forEach(([x, z], i) => {
+      if (i === 0) shape.moveTo(x, -z);
+      else shape.lineTo(x, -z);
+    });
+    shape.closePath();
+    const mesh = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(shape, { depth: 200, bevelEnabled: false }),
+      floorMaterials,
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.y = GROUND - 200;
+    group.add(mesh);
+  }
+
+  // An arena map can extend the arena's floor outward (old Extend growth): slabs fill the
+  // extra area, and the fall bounds follow the same rect (custommap.ts). A map with its
+  // own floor already covers the whole extent above.
+  for (const band of ownFloor ? [] : extensionBands(map.extents ?? FLOOR)) {
     const x0 = stageX(band.left);
     const x1 = stageX(band.right);
     const z0 = stageZ(band.top);

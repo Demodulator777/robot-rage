@@ -43,6 +43,7 @@ import {
   type FirePit,
   FENCE_OFFSET,
   FENCE_WIDTH,
+  rectCorners,
 } from './mapdata';
 import {
   FIRE_PIT_PRESETS,
@@ -109,7 +110,7 @@ const TOOLS: [Tool, string, string][] = [
   ['fence', 'Fence', 'Collision line only: robots bounce off it; drag along the line. Place a fence texture prop on it for the visible fence. It is a dashed marker, not 3D geometry.'],
   ['paint', 'Paint', 'Floor paint: looks only. Drag a rectangle.'],
   ['prop', 'Prop', 'Click to place the chosen arena model; drag a prop to move it.'],
-  ['extend', 'Extend', 'Drag out floor beyond the arena: robots can drive there, and the edge moves out. On a map with its own floor; erase any old edge walls that would block the way.'],
+  ['extend', 'Extend', 'Drag out a floor piece: robots can drive on it. Select it to set its exact width, height and rotation (or press Q/E to turn it 15\u00b0), so you can build track straights and turns. Works on a map with its own floor.'],
   ['erase', 'Erase', 'Click a piece to remove it.'],
 ];
 
@@ -130,6 +131,7 @@ const isSkin = (mode: ImageLayerMode) => mode === 'walls' || mode === 'kerbs';
 const BUILT_INS: [name: string, note: string][] = [
   ['test', 'test arena (Save writes over it)'],
   ['arena', 'the local arena (edits make a copy)'],
+  ['track', 'racing track loop: use Extend to add floor pieces with their own width and angle'],
 ];
 
 /**
@@ -138,7 +140,10 @@ const BUILT_INS: [name: string, note: string][] = [
  * arena keeps its own collisions, so it is only ever edited as a copy.
  */
 function copyName(name: string): string {
-  return name.toLowerCase() === 'arena' ? 'arena copy' : name;
+  const lower = name.toLowerCase();
+  if (lower === 'arena') return 'arena copy';
+  if (lower === 'track') return 'track copy';
+  return name;
 }
 
 /** Whether saving under this name replaces the built-in test arena. */
@@ -337,6 +342,7 @@ export async function openMapEditor() {
   map.props ??= [];
   map.textures ??= [];
   map.floorHoles ??= [];
+  map.floorPieces ??= [];
   let tool: Tool = 'kerb';
   let propModel = PROP_CATALOG[0]?.name ?? PROP_MODELS[0] ?? '';
   let selectedProp = -1;
@@ -1357,6 +1363,7 @@ export async function openMapEditor() {
     selectedImage = map.images.length ? 0 : -1;
     selectedProp = -1;
     selectedPiece = null;
+    map.floorPieces ??= [];
     nameInput.value = map.name;
     refresh();
     say('undone');
@@ -1402,6 +1409,7 @@ export async function openMapEditor() {
     map.props ??= [];
     map.textures ??= [];
     map.floorHoles ??= [];
+    map.floorPieces ??= [];
     selectedImage = map.images.length ? 0 : -1;
     selectedProp = -1;
     selectedPiece = null;
@@ -1913,37 +1921,53 @@ export async function openMapEditor() {
 
     if (!fitted) fitView();
 
-    // The floor and its grid: the arena's own rectangle, or the bigger area it has been
-    // extended to with the Extend tool.
+    // The floor and its grid: the arena's own rectangle, unless the map is a track
+    // (then only its floor pieces are solid floor).
     const ext = mapExtents(map);
-    ctx.fillStyle = '#151b22';
-    ctx.fillRect(px(ext.left), py(ext.top), (ext.right - ext.left) * scale, (ext.bottom - ext.top) * scale);
-    const bands: Rect[] = [];
-    if (ext.top < FLOOR.top) bands.push({ left: ext.left, top: ext.top, right: ext.right, bottom: FLOOR.top });
-    if (ext.bottom > FLOOR.bottom) bands.push({ left: ext.left, top: FLOOR.bottom, right: ext.right, bottom: ext.bottom });
-    if (ext.left < FLOOR.left) bands.push({ left: ext.left, top: FLOOR.top, right: FLOOR.left, bottom: FLOOR.bottom });
-    if (ext.right > FLOOR.right) bands.push({ left: FLOOR.right, top: FLOOR.top, right: ext.right, bottom: FLOOR.bottom });
-    for (const band of bands) {
-      ctx.fillStyle = 'rgba(120, 132, 144, 0.18)';
-      ctx.fillRect(px(band.left), py(band.top), (band.right - band.left) * scale, (band.bottom - band.top) * scale);
+    if (!map.trackFloor) {
+      ctx.fillStyle = '#151b22';
+      ctx.fillRect(px(ext.left), py(ext.top), (ext.right - ext.left) * scale, (ext.bottom - ext.top) * scale);
+      const bands: Rect[] = [];
+      if (ext.top < FLOOR.top) bands.push({ left: ext.left, top: ext.top, right: ext.right, bottom: FLOOR.top });
+      if (ext.bottom > FLOOR.bottom) bands.push({ left: ext.left, top: FLOOR.bottom, right: ext.right, bottom: ext.bottom });
+      if (ext.left < FLOOR.left) bands.push({ left: ext.left, top: FLOOR.top, right: FLOOR.left, bottom: FLOOR.bottom });
+      if (ext.right > FLOOR.right) bands.push({ left: FLOOR.right, top: FLOOR.top, right: ext.right, bottom: FLOOR.bottom });
+      for (const band of bands) {
+        ctx.fillStyle = 'rgba(120, 132, 144, 0.18)';
+        ctx.fillRect(px(band.left), py(band.top), (band.right - band.left) * scale, (band.bottom - band.top) * scale);
+      }
+      ctx.strokeStyle = '#2b333d';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(px(ext.left) + 0.5, py(ext.top) + 0.5, (ext.right - ext.left) * scale, (ext.bottom - ext.top) * scale);
+      for (let hh = ext.left; hh <= ext.right; hh += 25) {
+        ctx.strokeStyle = hh % 100 === 0 ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.03)';
+        ctx.beginPath();
+        ctx.moveTo(Math.round(px(hh)) + 0.5, py(ext.top));
+        ctx.lineTo(Math.round(px(hh)) + 0.5, py(ext.bottom));
+        ctx.stroke();
+      }
+      for (let vv = ext.top; vv <= ext.bottom; vv += 25) {
+        ctx.strokeStyle = vv % 100 === 0 ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.03)';
+        ctx.beginPath();
+        ctx.moveTo(px(ext.left), Math.round(py(vv)) + 0.5);
+        ctx.lineTo(px(ext.right), Math.round(py(vv)) + 0.5);
+        ctx.stroke();
+      }
     }
-    ctx.strokeStyle = '#2b333d';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(px(ext.left) + 0.5, py(ext.top) + 0.5, (ext.right - ext.left) * scale, (ext.bottom - ext.top) * scale);
-    for (let hh = ext.left; hh <= ext.right; hh += 25) {
-      ctx.strokeStyle = hh % 100 === 0 ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.03)';
+    // Floor pieces (track straights and turns): rotated rectangles, drawn over the
+    // base floor. The selected one is outlined in yellow.
+    (map.floorPieces ?? []).forEach((piece, pi) => {
+      const selected = selectedPiece?.kind === 'floor' && selectedPiece.index === pi;
+      const corners = rectCorners(piece);
       ctx.beginPath();
-      ctx.moveTo(Math.round(px(hh)) + 0.5, py(ext.top));
-      ctx.lineTo(Math.round(px(hh)) + 0.5, py(ext.bottom));
+      corners.forEach(([hh, vv], i) => (i === 0 ? ctx.moveTo(px(hh), py(vv)) : ctx.lineTo(px(hh), py(vv))));
+      ctx.closePath();
+      ctx.fillStyle = '#151b22';
+      ctx.fill();
+      ctx.strokeStyle = selected ? '#ffd76a' : '#2b333d';
+      ctx.lineWidth = selected ? 2 : 1;
       ctx.stroke();
-    }
-    for (let vv = ext.top; vv <= ext.bottom; vv += 25) {
-      ctx.strokeStyle = vv % 100 === 0 ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.03)';
-      ctx.beginPath();
-      ctx.moveTo(px(ext.left), Math.round(py(vv)) + 0.5);
-      ctx.lineTo(px(ext.right), Math.round(py(vv)) + 0.5);
-      ctx.stroke();
-    }
+    });
 
     const rect = (r: Rect) => [px(r.left), py(r.top), (r.right - r.left) * scale, (r.bottom - r.top) * scale] as const;
     const fillRect = (r: Rect, color: string, stroke?: string) => {
@@ -2317,29 +2341,21 @@ export async function openMapEditor() {
         say('the local arena keeps its own floor: extend needs a map with its own floor');
         return false;
       }
-      const ext = mapExtents(map);
       const raw = rawRect(from, to);
-      if (raw.right - raw.left < 20 || raw.bottom - raw.top < 20) return false;
-      const next: Rect = {
-        left: Math.min(ext.left, raw.left),
-        top: Math.min(ext.top, raw.top),
-        right: Math.max(ext.right, raw.right),
-        bottom: Math.max(ext.bottom, raw.bottom),
-      };
-      // A track can be several arenas across. This cap keeps the 3D preview and the
-      // collision bitmaps sane, and still allows a floor about 5 x 5 arenas.
-      if (next.right - next.left > 4000 || next.bottom - next.top > 4000) {
-        say('that would make the floor too big: keep it under 4000 x 4000 map pixels');
-        return false;
-      }
-      if (next.left === ext.left && next.top === ext.top && next.right === ext.right && next.bottom === ext.bottom) {
-        say('already inside the floor: drag outside the arena edge to extend it');
+      const w = raw.right - raw.left;
+      const hgt = raw.bottom - raw.top;
+      if (w < 10 || hgt < 10) return false;
+      // Keep each piece (and the whole floor) sane for the 3D preview and collisions.
+      if (w > 4000 || hgt > 4000) {
+        say('that floor piece is too big: keep it under 4000 x 4000 map pixels');
         return false;
       }
       pushHistory();
-      map.extents = next;
+      map.floorPieces ??= [];
+      map.floorPieces.push({ ...raw, rotation: 0 });
+      selectedPiece = { kind: 'floor', index: map.floorPieces.length - 1 };
       fitView();
-      say(`floor extended: ${next.left},${next.top} → ${next.right},${next.bottom}`);
+      say(`floor piece added: ${w} x ${hgt}. Set its Rotation or press Q/E to turn it.`);
       return true;
     }
     if (r.right - r.left < 10 || r.bottom - r.top < 10) return false;
@@ -2430,6 +2446,14 @@ export async function openMapEditor() {
       if (inside(map.walls[i], p)) {
         pushHistory();
         map.walls.splice(i, 1);
+        return true;
+      }
+    }
+    const pieces = map.floorPieces ?? [];
+    for (let i = pieces.length - 1; i >= 0; i--) {
+      if (insideRotated(pieces[i], p)) {
+        pushHistory();
+        pieces.splice(i, 1);
         return true;
       }
     }
@@ -2653,6 +2677,10 @@ export async function openMapEditor() {
     if (map.pit && inside(expand(map.pit, 6), p)) return { kind: 'pit', index: 0 };
     // Fire pit.
     if (map.firePit && Math.hypot(map.firePit.h - p.h, map.firePit.v - p.v) <= map.firePit.radius) return { kind: 'firepit', index: 0 };
+    // Floor pieces last: they lie under everything else.
+    for (let i = (map.floorPieces ?? []).length - 1; i >= 0; i--) {
+      if (insideRotated(map.floorPieces![i], p)) return { kind: 'floor', index: i };
+    }
     return null;
   }
 
@@ -2665,6 +2693,7 @@ export async function openMapEditor() {
     if (kind === 'fence') return { ...map.fences[index] };
     if (kind === 'pit') return map.pit ? { ...map.pit } : null;
     if (kind === 'firepit') return map.firePit ? { ...map.firePit } : null;
+    if (kind === 'floor') return { ...(map.floorPieces ?? [])[index] };
     return null;
   }
 
@@ -2675,8 +2704,8 @@ export async function openMapEditor() {
       const prop = map.props![index];
       prop.h = snap(orig.h + dh);
       prop.v = snap(orig.v + dv);
-    } else if (kind === 'wall' || kind === 'trap' || kind === 'hole' || kind === 'decal') {
-      const arr = kind === 'wall' ? map.walls : kind === 'trap' ? map.traps : kind === 'hole' ? (map.floorHoles ?? []) : map.decals;
+    } else if (kind === 'wall' || kind === 'trap' || kind === 'hole' || kind === 'decal' || kind === 'floor') {
+      const arr = kind === 'wall' ? map.walls : kind === 'trap' ? map.traps : kind === 'hole' ? (map.floorHoles ?? []) : kind === 'floor' ? (map.floorPieces ?? []) : map.decals;
       const r = arr[index];
       r.left = snap(orig.left + dh);
       r.top = snap(orig.top + dv);
@@ -2702,7 +2731,7 @@ export async function openMapEditor() {
   /** Turn the selected piece or prop about its vertical axis (Q/E, in either view). */
   function rotateSelected(delta: number) {
     const sp = selectedPiece;
-    if (sp && (sp.kind === 'wall' || sp.kind === 'fence')) {
+    if (sp && (sp.kind === 'wall' || sp.kind === 'fence' || sp.kind === 'floor')) {
       const obj = currentPieceObj();
       if (!obj) return;
       pushHistory();
@@ -2735,7 +2764,7 @@ export async function openMapEditor() {
     } else if (ev.code === 'Space') {
       ev.preventDefault();
       spaceDown = true;
-    } else if ((ev.key === 'q' || ev.key === 'e' || ev.key === 'Q' || ev.key === 'E') && (selectedProp >= 0 || (selectedPiece && (selectedPiece.kind === 'wall' || selectedPiece.kind === 'fence')))) {
+    } else if ((ev.key === 'q' || ev.key === 'e' || ev.key === 'Q' || ev.key === 'E') && (selectedProp >= 0 || (selectedPiece && (selectedPiece.kind === 'wall' || selectedPiece.kind === 'fence' || selectedPiece.kind === 'floor')))) {
       ev.preventDefault();
       rotateSelected(ev.key.toLowerCase() === 'q' ? -15 : 15);
     } else if (view === '2d') {
@@ -3470,6 +3499,7 @@ export async function openMapEditor() {
         ? [numberField('Wall height', r.height ?? WALL_HEIGHT, 1, (n) => (r.height = n)),
            numberField('Rotation (deg)', r.rotation ?? 0, 1, (n) => (r.rotation = n))]
         : []),
+      ...(sp.kind === 'floor' ? [numberField('Rotation (deg)', r.rotation ?? 0, 1, (n) => (r.rotation = n))] : []),
       ...(sp.kind === 'pit' ? pitStyleControls(obj as Pit) : []),
       ...(sp.kind === 'trap' ? spikeStyleControls(obj as SpikeTrap) : []),
       el('div', { className: 'bar' }, remove),
@@ -3487,6 +3517,7 @@ export async function openMapEditor() {
       case 'pit': return map.pit;
       case 'fence': return map.fences[sp.index];
       case 'firepit': return map.firePit;
+      case 'floor': return (map.floorPieces ?? [])[sp.index];
       default: return null;
     }
   }
@@ -3499,6 +3530,7 @@ export async function openMapEditor() {
     else if (kind === 'fence') map.fences.splice(index, 1);
     else if (kind === 'pit') map.pit = null;
     else if (kind === 'firepit') map.firePit = null;
+    else if (kind === 'floor') (map.floorPieces ?? []).splice(index, 1);
   }
 
   function refreshAssets() {

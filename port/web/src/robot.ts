@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { intersects, MapSprite } from './collision';
 import { currentMap } from './custommap';
-import { FENCE_OFFSET, FENCE_WIDTH } from './mapdata';
+import { FENCE_OFFSET, FENCE_WIDTH, insideRotatedRect } from './mapdata';
 import { LightRig, makeDirectorMaterial } from './director/s3d/material';
 import { parts } from './parts';
 import type { W3dMember } from './director/s3d/w3d';
@@ -224,14 +224,26 @@ export interface MapSprites {
  * the map (the arena's own floor, or the area the map extends it to).
  */
 let fallBounds = { left: 820, top: -200, right: 1580, bottom: 600 };
+/** The map's floor rects (rotatable floor pieces): a robot off all of them falls. */
+let fallFloor: { left: number; top: number; right: number; bottom: number; rotation?: number }[] | null = null;
 
 export function setFallBounds(rect: { left: number; top: number; right: number; bottom: number }) {
   fallBounds = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
 }
 
+export function setFallFloor(rects: { left: number; top: number; right: number; bottom: number; rotation?: number }[] | null) {
+  fallFloor = rects ? rects.map((r) => ({ ...r })) : null;
+}
+
 /** The floor the current map's robots may drive on; extended maps move it outward. */
 export function getFallBounds() {
   return fallBounds;
+}
+
+/** Whether a map point is on the drivable floor (base rect plus floor pieces). */
+export function isOnMapFloor(h: number, v: number): boolean {
+  if (fallFloor) return fallFloor.some((r) => insideRotatedRect(r, h, v));
+  return !(h < fallBounds.left || h > fallBounds.right || v < fallBounds.top || v > fallBounds.bottom);
 }
 
 export type RobotState = 'init' | 'move' | 'battery' | 'broken' | 'stop' | 'tip' | 'fall';
@@ -383,7 +395,7 @@ export class RobotBehavior {
     const ht = 1;
     let krock = 0;
     if (this.state !== 'fall' && this.state !== 'stop') {
-      if (sp.locH < fallBounds.left || sp.locH > fallBounds.right || sp.locV < fallBounds.top || sp.locV > fallBounds.bottom) {
+      if (!isOnMapFloor(sp.locH, sp.locV)) {
         this.fall();
       }
     }

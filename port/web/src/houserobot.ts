@@ -25,9 +25,9 @@ import { type Group3D, type Shockwave3dMember } from './director/s3d';
 import { LList, LPropList, TAB, item, itemCount, num, setItemDelimiter, sym, type LValue } from './lingo';
 import { text2image } from './movies/robotwars/s007-jump-movie';
 import { currentMap } from './custommap';
-import { getFallBounds } from './robot';
+import { isOnMapFloor } from './robot';
 import { lobbyBotFromOpponent } from './lobbybots';
-import { ARENA_LAYOUT, mapExtents, type GameMap } from './mapdata';
+import { ARENA_LAYOUT, mapExtents, pointOnFloor, type GameMap } from './mapdata';
 import { RobotBehavior } from './movies/arena104/s003-robot-behavior';
 import { BATTLE_SPRITES, battleEliminate, battleRobotOut } from './battle4';
 import { initWeapons, initWheels } from './movies/arena104/s006-arena-3d';
@@ -238,6 +238,8 @@ function dodgePoint(rh: number, rv: number, botSp: number): Waypoint | null {
  */
 function solidAt(g: NavGrid, h: number, v: number, pad = NAV_CLEARANCE): boolean {
   if (h < g.boundsLeft + 6 || h > g.boundsRight - 6 || v < g.boundsTop + 6 || v > g.boundsBottom - 6) return true;
+  // Off the map's drivable floor (a track's pieces and the base floor) is not driveable.
+  if (!pointOnFloor(g.data, h, v)) return true;
   // The arena base map has no walls in its map data (its collisions come from the
   // arena's own bitmaps), so the house robots' navigator would otherwise see an empty
   // floor and drive straight through the crates and boundary walls. Use the arena's
@@ -1509,8 +1511,7 @@ function markerBlocked(sp: number): boolean {
   if (intersects(sp, 15) || intersects(sp, 16) || intersects(sp, 17) || intersects(sp, 18)) return true;
   if (intersects(sp, 25) || intersects(sp, 26)) return true;
   const s = sprite(sp);
-  const floor = getFallBounds();
-  return s.locH < floor.left || s.locH > floor.right || s.locV < floor.top || s.locV > floor.bottom;
+  return !isOnMapFloor(s.locH, s.locV);
 }
 
 /** Move a bot's marker and behavior by (dh, dv) screen pixels, unless that hits a wall. */

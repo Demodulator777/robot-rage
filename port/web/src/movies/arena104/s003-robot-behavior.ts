@@ -15,7 +15,7 @@ import {
   LList, LPropList, LSymbol, PI, abs, add, char, chars, div, duplicate, integer, lf, lingoString, mul, propList, random, rgb, sub, sym, value, voidp,
   type LValue,
 } from '../../lingo';
-import { getFallBounds } from '../../robot';
+import { getFallBounds, isOnMapFloor } from '../../robot';
 import { calculateMaxSpeed } from '../robotwars/s013-robot-descriptions';
 import { playsound } from '../robotwars/s030-soundscript';
 import { updateRobotTexture } from '../robotwars/s006-3d-scripts';
@@ -562,9 +562,8 @@ export class RobotBehavior extends Behavior {
     if (this.floater === 1 && this.bounceCooldown > 0) this.slip = 0.9;
     let krock = 0;
     if (this.state !== s('fall') && this.state !== s('stop')) {
-      // The map's floor, not the original arena's: an extended map moves this outward.
-      const floor = getFallBounds();
-      if (spr.locH < floor.left || spr.locH > floor.right || spr.locV < floor.top || spr.locV > floor.bottom) {
+      // The map's floor, not the original arena's: an extended map or track pieces define it.
+      if (!isOnMapFloor(spr.locH, spr.locV)) {
         this.fall();
       }
     }
@@ -1160,10 +1159,9 @@ export class RobotBehavior extends Behavior {
       // A robot that runs out of battery and gets pushed off the roof must fall,
       // not drive.
       if (this.state === s('battery')) {
-        const floor = getFallBounds();
         const rh = 1200 + this.x / 4;
         const rv = 200 + this.y / 4;
-        if (rh < floor.left || rh > floor.right || rv < floor.top || rv > floor.bottom) {
+        if (!isOnMapFloor(rh, rv)) {
           this.fall();
         }
       }

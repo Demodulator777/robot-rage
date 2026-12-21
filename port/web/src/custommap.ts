@@ -22,8 +22,8 @@ import { sym, vector } from './lingo';
 import { DImage } from './director/image';
 import { newMember, type BitmapMember } from './director/members';
 import type { Model, Shockwave3dMember } from './director/s3d';
-import { MAP, defaultMap, findMap, mapExtents, FENCE_OFFSET, FENCE_WIDTH, type GameMap, type Rect, type Fence } from './mapdata';
-import { setFallBounds } from './robot';
+import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, FENCE_OFFSET, FENCE_WIDTH, type GameMap, type Rect, type Fence } from './mapdata';
+import { setFallBounds, setFallFloor } from './robot';
 import { GROUND, buildMapScene, stageX, stageZ, type Trap } from './mapscene';
 import { ARENA_MODELS } from './arenaworld';
 import { FireBehavior } from './movies/arena104/s010-fire-behavior';
@@ -44,6 +44,7 @@ export function resetCustomMap() {
   map = defaultMap();
   installedMapName = undefined;
   setFallBounds(mapExtents(map));
+  setFallFloor(mapFloorRects(map));
 }
 
 /** Choose the map to build: call before the movie starts. */
@@ -51,6 +52,7 @@ export function useMap(data: GameMap) {
   map = data;
   // Robots fall off where the map's floor ends, which an extension moves outward.
   setFallBounds(mapExtents(map));
+  setFallFloor(mapFloorRects(map));
 }
 
 /** The map being played. */
