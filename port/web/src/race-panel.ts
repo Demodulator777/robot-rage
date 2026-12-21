@@ -204,20 +204,47 @@ export function installRacing(player: Player) {
     const trackLabel = document.createElement('span');
     trackLabel.className = 'hint';
     trackLabel.textContent = 'Track:';
-    const trackSelect = document.createElement('select');
-    trackSelect.id = 'race-track-select';
+    const trackWrap = document.createElement('div');
+    trackWrap.className = 'race-select';
+    const trackButton = document.createElement('button');
+    trackButton.type = 'button';
+    trackButton.className = 'race-select-button';
+    const trackButtonLabel = document.createElement('span');
+    trackButtonLabel.textContent = selectedTrack || racetrackNames()[0] || 'track';
+    const trackArrow = document.createElement('span');
+    trackArrow.className = 'race-select-arrow';
+    trackArrow.textContent = '\u25BE';
+    trackButton.append(trackButtonLabel, trackArrow);
+    const trackMenu = document.createElement('div');
+    trackMenu.className = 'race-select-menu';
+    const closeTrackMenu = () => trackWrap.classList.remove('open');
+    const setTrack = (name: string) => {
+      selectedTrack = name;
+      trackButtonLabel.textContent = name;
+      for (const el of trackMenu.children) el.classList.toggle('on', (el as HTMLElement).dataset.value === name);
+    };
     for (const name of racetrackNames()) {
-      const opt = document.createElement('option');
-      opt.value = name;
+      const opt = document.createElement('button');
+      opt.type = 'button';
+      opt.className = 'race-select-option';
+      opt.dataset.value = name;
       opt.textContent = name;
-      if (name === selectedTrack) opt.selected = true;
-      trackSelect.append(opt);
+      if (name === (selectedTrack || racetrackNames()[0])) opt.classList.add('on');
+      opt.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setTrack(name);
+        closeTrackMenu();
+        void loadRecords();
+      });
+      trackMenu.append(opt);
     }
-    trackSelect.addEventListener('change', () => {
-      selectedTrack = trackSelect.value;
-      void loadRecords();
+    trackButton.addEventListener('click', (e) => {
+      e.stopPropagation();
+      trackWrap.classList.toggle('open');
     });
-    trackRow.append(trackLabel, trackSelect);
+    trackWrap.addEventListener('click', (e) => { if (!trackWrap.contains(e.target as Node)) closeTrackMenu(); });
+    trackWrap.append(trackButton, trackMenu);
+    trackRow.append(trackLabel, trackWrap);
 
     const startRow = document.createElement('div');
     startRow.className = 'start-row';
@@ -241,8 +268,9 @@ export function installRacing(player: Player) {
     const my = seq;
     const trackName = selectedTrack || info?.currentTrack || info?.track || racetrackNames()[0] || 'track';
     selectedTrack = trackName;
-    const syncSelect = dialog.querySelector('#race-track-select') as HTMLSelectElement | null;
-    if (syncSelect) syncSelect.value = trackName;
+    const btnLabel = dialog.querySelector('.race-select-button span') as HTMLElement | null;
+    if (btnLabel) btnLabel.textContent = trackName;
+    for (const el of dialog.querySelectorAll('.race-select-option')) el.classList.toggle('on', (el as HTMLElement).dataset.value === trackName);
     const [races, laps] = await Promise.all([getRaceTimes(trackName, league), getLapTimes(trackName, league)]);
     if (my !== seq) return;
     const boards = dialog.querySelector('#race-boards');
