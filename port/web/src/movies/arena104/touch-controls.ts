@@ -23,6 +23,7 @@
 import { STAGE_H, bootHooks, type Player } from '../../director';
 import { sym, type LSymbol } from '../../lingo';
 import { onTouchMode, safeInsets } from '../../mobile';
+import { setting } from '../../settings';
 import { MainFramescript } from './s002-main-framescript';
 import { BackyardFramescript } from './s004-backyard-framescript';
 import { PANEL_TOP } from './enhancements';
@@ -84,6 +85,10 @@ class TouchControls {
   private readonly spyMinus = document.createElement('div');
   private readonly spyClear = document.createElement('div');
   private readonly rearStatic = document.createElement('div');
+  private readonly raceLeft = document.createElement('div');
+  private readonly raceRight = document.createElement('div');
+  private readonly raceBrake = document.createElement('div');
+  private readonly raceMode = setting('gameMode') === 'race' || new URLSearchParams(location.search).get('mode') === 'race';
   /** The keys these controls hold down. */
   private readonly held = new Set<string>();
   /** The weapons a finger left on their button has locked on. */
@@ -102,7 +107,19 @@ class TouchControls {
     style.textContent = CSS;
     document.head.append(style);
     this.root.id = 'touch-controls';
-    this.stick.className = 'stick';
+    if (this.raceMode) {
+      this.raceLeft.className = 'race-zone';
+      this.raceRight.className = 'race-zone';
+      this.raceBrake.className = 'race-zone';
+      this.raceLeft.style.cssText = 'position:absolute;left:0;top:0;width:42%;height:100%;pointer-events:auto;';
+      this.raceRight.style.cssText = 'position:absolute;right:0;top:0;width:42%;height:100%;pointer-events:auto;';
+      this.raceBrake.style.cssText = 'position:absolute;left:30%;bottom:0;width:40%;height:32%;pointer-events:auto;';
+      this.bindRaceZone(this.raceLeft, 'ArrowLeft');
+      this.bindRaceZone(this.raceRight, 'ArrowRight');
+      this.bindRaceBrake(this.raceBrake);
+      this.root.append(this.raceLeft, this.raceRight, this.raceBrake);
+    } else {
+      this.stick.className = 'stick';
     this.knob.className = 'knob';
     this.stick.append(this.knob);
     for (const [side, edge] of [['top', 'bottom'], ['bottom', 'top'], ['left', 'right'], ['right', 'left']]) {
@@ -151,7 +168,8 @@ class TouchControls {
       this.hold(el, () => {}, fn);
       this.root.append(el);
     }
-    this.bindStick();
+      this.bindStick();
+    }
     document.body.append(this.root);
     addEventListener('blur', () => this.releaseAll());
     document.addEventListener('visibilitychange', () => this.releaseAll());
@@ -348,6 +366,49 @@ class TouchControls {
     el.addEventListener('pointercancel', end);
   }
 
+  private bindRaceZone(el: HTMLDivElement, key: string) {
+    let id: number | null = null;
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (id !== null) return;
+      id = e.pointerId;
+      try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      this.cancelRelease(key);
+      this.set(key, true);
+    });
+    const end = (e: PointerEvent) => {
+      e.stopPropagation();
+      if (e.pointerId !== id) return;
+      id = null;
+      this.release(key, 0);
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+
+  private bindRaceBrake(el: HTMLDivElement) {
+    let id: number | null = null;
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (id !== null) return;
+      id = e.pointerId;
+      try { el.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      this.set('ArrowUp', false);
+      this.set('ArrowDown', true);
+    });
+    const end = (e: PointerEvent) => {
+      e.stopPropagation();
+      if (e.pointerId !== id) return;
+      id = null;
+      this.set('ArrowDown', false);
+      this.set('ArrowUp', true);
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+
   /** The camera key after the current view's (1, 2, 3, then 1 again), pressed and released. */
   private nextCamera() {
     const now = Number(this.p.globals.pNowCam) || 0;
@@ -408,6 +469,7 @@ class TouchControls {
       this.shown = show;
       this.root.classList.toggle('up', show);
       if (!show) this.releaseAll();
+      else if (this.raceMode) this.set('ArrowUp', true);
     }
     if (!show) return;
     // A finger left on a fire button for HOLD_MS locks that weapon on.
