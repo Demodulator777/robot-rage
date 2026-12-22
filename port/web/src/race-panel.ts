@@ -3,7 +3,7 @@
 import type { Player } from './director';
 import { onTouchMode } from './mobile';
 import { changeSetting, savedSetting } from './settings';
-import { getHourlyRace, getLapTimes, getMyRobots, getRaceTimes, getPendingRaceCredits, claimPendingRaceCredits, getRacingGarage, RACE_LEAGUES, racetrackNames, type HourlyRace, type LapEntry, type RaceLeague, type RacingGarageData } from './mapdata';
+import { getHourlyRace, getLapTimes, getMyRobots, getRaceTimes, getPendingRaceCredits, claimPendingRaceCredits, getRacingGarage, engineLeague, RACE_LEAGUES, racetrackNames, type HourlyRace, type LapEntry, type RaceLeague, type RacingGarageData } from './mapdata';
 import { openRacingGarage } from './racing-garage';
 import { sym } from './lingo/values';
 
@@ -414,6 +414,7 @@ export function installRacing(player: Player) {
       const saved: { slot: number; name: string }[] = [];
       slots.forEach((s, i) => {
         if (!s) return;
+        if (engineLeague(s.motor) !== league) return;
         saved.push({ slot: i + 1, name: s.name });
         const o = document.createElement('option');
         o.value = String(i + 1);

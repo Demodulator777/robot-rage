@@ -28,21 +28,39 @@ export function migrateLeagueBuckets(buckets) {
   return out;
 }
 
-/** Racing shop items. They use the player's one shared credit balance. */
+/** Racing shop items. They use the player's one shared credit balance and can be
+ * installed in racing setups (one per slot, league tier or lower). */
 export const RACE_SHOP = [
-  { id: "fw-b", name: "Novice Front Wing", price: 100, description: "Beginner front wing" },
-  { id: "fw-a", name: "Pro Front Wing", price: 400, description: "Intermediate front wing" },
-  { id: "fw-e", name: "Elite Front Wing", price: 1200, description: "Advanced front wing" },
-  { id: "rw-b", name: "Novice Rear Wing", price: 100, description: "Beginner rear wing" },
-  { id: "rw-a", name: "Pro Rear Wing", price: 400, description: "Intermediate rear wing" },
-  { id: "rw-e", name: "Elite Rear Wing", price: 1200, description: "Advanced rear wing" },
-  { id: "bb-b", name: "Novice Bargeboard", price: 80, description: "Beginner bargeboard" },
-  { id: "bb-a", name: "Pro Bargeboard", price: 320, description: "Intermediate bargeboard" },
-  { id: "bb-e", name: "Elite Bargeboard", price: 960, description: "Advanced bargeboard" },
+  { id: "fw-b", name: "Novice Front Wing", price: 100, description: "Beginner front wing", slot: "frontWing", tier: "Beginner", grip: 1, turn: 1, speed: 0 },
+  { id: "fw-a", name: "Pro Front Wing", price: 400, description: "Intermediate front wing", slot: "frontWing", tier: "Intermediate", grip: 2, turn: 2, speed: 1 },
+  { id: "fw-e", name: "Elite Front Wing", price: 1200, description: "Advanced front wing", slot: "frontWing", tier: "Advanced", grip: 3, turn: 3, speed: 2 },
+  { id: "rw-b", name: "Novice Rear Wing", price: 100, description: "Beginner rear wing", slot: "rearWing", tier: "Beginner", grip: 1, turn: 0, speed: 1 },
+  { id: "rw-a", name: "Pro Rear Wing", price: 400, description: "Intermediate rear wing", slot: "rearWing", tier: "Intermediate", grip: 2, turn: 1, speed: 2 },
+  { id: "rw-e", name: "Elite Rear Wing", price: 1200, description: "Advanced rear wing", slot: "rearWing", tier: "Advanced", grip: 3, turn: 2, speed: 3 },
+  { id: "bb-b", name: "Novice Bargeboard", price: 80, description: "Beginner bargeboard", slot: "bargeboard", tier: "Beginner", grip: 1, turn: 1, speed: 0 },
+  { id: "bb-a", name: "Pro Bargeboard", price: 320, description: "Intermediate bargeboard", slot: "bargeboard", tier: "Intermediate", grip: 2, turn: 2, speed: 1 },
+  { id: "bb-e", name: "Elite Bargeboard", price: 960, description: "Advanced bargeboard", slot: "bargeboard", tier: "Advanced", grip: 3, turn: 3, speed: 2 },
 ];
+
+export const RACE_EQUIP_SLOTS = ["frontWing", "rearWing", "bargeboard"];
+const LEAGUE_RANK = { Beginner: 0, Intermediate: 1, Advanced: 2 };
 
 export function shopItem(id) {
   return RACE_SHOP.find((item) => item.id === id);
+}
+
+/** Total bonuses of the racing shop parts installed in a setup. */
+export function equipBonuses(setup) {
+  const out = { grip: 0, turn: 0, speed: 0 };
+  for (const slot of RACE_EQUIP_SLOTS) {
+    const id = setup && typeof setup[slot] === "string" ? setup[slot] : "";
+    const item = id && shopItem(id);
+    if (!item) continue;
+    out.grip += item.grip || 0;
+    out.turn += item.turn || 0;
+    out.speed += item.speed || 0;
+  }
+  return out;
 }
 
 export function setupKey(robotid, league, slot) {
@@ -50,6 +68,13 @@ export function setupKey(robotid, league, slot) {
 }
 
 const SLOT_TYPES = { ram: "ram", torn: "torn", hjul: "hjul", motor: "motor", batteri: "batteri" };
+
+/** The league an engine belongs to (same rule as the client's engineLeague). */
+export function engineLeague(motor) {
+  if (motor === "mb3") return "Advanced";
+  if (motor === "mb2") return "Intermediate";
+  return "Beginner";
+}
 
 /** A robot's actual (Regular Garage) configuration, read from its saved propertyList. */
 export function regularConfigOf(robot) {
@@ -86,16 +111,16 @@ export function ownedPartsOf(robot) {
  * Validate a racing setup against the robot's owned parts and the workshop rules.
  * Returns { ok: true, setup } with normalized values, or { ok: false, error }.
  */
-export function validateRacingSetup(robot, slot, input) {
+export function validateRacingSetup(robot, league, slot, input, inventory = {}) {
   if (!input || typeof input !== "object") return { ok: false, error: "missing setup" };
   const owned = new Set(ownedPartsOf(robot));
   const setup = {};
   for (const [field, typ] of Object.entries(SLOT_TYPES)) {
-    let id = typeof input[field] === "string" ? input[field].trim() : "";
-    if (field === "torn" && !id) {
+    if (field === "torn") {
       setup.torn = "";
       continue;
     }
+    let id = typeof input[field] === "string" ? input[field].trim() : "";
     if (!id) return { ok: false, error: `${field} is required` };
     const part = PARTS[id];
     if (!part) return { ok: false, error: `unknown ${field} part ${id}` };
@@ -112,6 +137,22 @@ export function validateRacingSetup(robot, slot, input) {
     vapen: [],
   });
   if (problem) return { ok: false, error: problem };
+  const motorLeague = engineLeague(setup.motor);
+  if (motorLeague !== league) {
+    return { ok: false, error: `Engine ${setup.motor} belongs to the ${motorLeague} League and cannot be used in a ${league} League setup` };
+  }
+  for (const equipSlot of RACE_EQUIP_SLOTS) {
+    const id = typeof input[equipSlot] === "string" ? input[equipSlot].trim() : "";
+    if (!id) {
+      setup[equipSlot] = "";
+      continue;
+    }
+    const item = shopItem(id);
+    if (!item || item.slot !== equipSlot) return { ok: false, error: `unknown ${equipSlot} part ${id}` };
+    if (LEAGUE_RANK[item.tier] > LEAGUE_RANK[league]) return { ok: false, error: `${item.name} belongs to the ${item.tier} League and cannot be used in a ${league} League setup` };
+    if (!(Number(inventory[id]) > 0)) return { ok: false, error: `${item.name} is not owned` };
+    setup[equipSlot] = id;
+  }
   const armour = maxArmour({ ram: [setup.ram], torn: setup.torn ? [setup.torn] : [] });
   const pansar = Number(input.pansar);
   if (!Number.isFinite(pansar) || pansar < 0 || pansar > armour) {
@@ -138,7 +179,13 @@ export function setupOf(store, robotid, league, slot) {
   return store.db.raceSetups[setupKey(robotid, league, slot)] || null;
 }
 
-export function inventoryOf(member) {
-  if (!member.raceInventory || typeof member.raceInventory !== "object") member.raceInventory = {};
-  return member.raceInventory;
+export function inventoryOf(member, robotid = null) {
+  if (!member || typeof member !== "object") return {};
+  if (!member.raceInventoryByRobot || typeof member.raceInventoryByRobot !== "object") member.raceInventoryByRobot = {};
+  if (robotid != null) {
+    const bucket = member.raceInventoryByRobot[robotid];
+    return bucket && typeof bucket === "object" ? bucket : {};
+  }
+  if (member.raceInventory && typeof member.raceInventory === "object") return member.raceInventory;
+  return {};
 }

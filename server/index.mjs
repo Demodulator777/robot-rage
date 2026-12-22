@@ -32,7 +32,7 @@ import { WebSocketServer } from "ws";
 import { Store } from "./store.mjs";
 import { createApi } from "./api.mjs";
 import { queueCredit, EMPTY_ROBOT_PROPLIST, isRobotData, memberCredits, payQueuedCredits, syncRobotMoney } from "./economy.mjs";
-import { RACE_LEAGUES, RACE_SLOTS, RACE_SHOP, shopItem, regularConfigOf, setupsOf, setupOf, ownedPartsOf, validateRacingSetup, inventoryOf, migrateLeagueBuckets, setupKey } from "./garages.mjs";
+import { RACE_LEAGUES, RACE_SLOTS, RACE_SHOP, RACE_EQUIP_SLOTS, shopItem, regularConfigOf, setupsOf, setupOf, ownedPartsOf, validateRacingSetup, inventoryOf, equipBonuses, migrateLeagueBuckets, setupKey } from "./garages.mjs";
 import { IrcServer, robotNameOfNick } from "./irc.mjs";
 import { Relay } from "./relay.mjs";
 import { LIMITS, SocketGuard, clientAddress } from "./limits.mjs";
@@ -1044,7 +1044,9 @@ const server = createServer(async (req, res) => {
         const regular = regularConfigOf(r);
         return { robotid: r.robotid, robotname: r.robotname, regular, owned: ownedPartsOf(r), setups: setupsOf(store, r) };
       });
-      return send(res, 200, JSON.stringify({ credits, robots, inventory: inventoryOf(member), shop: RACE_SHOP, leagues: RACE_LEAGUES, slots: RACE_SLOTS }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      const inventories = {};
+      for (const r of owned) inventories[r.robotid] = inventoryOf(member, r.robotid);
+      return send(res, 200, JSON.stringify({ credits, robots, inventory: inventoryOf(member, owned[0]?.robotid), inventories, shop: RACE_SHOP, leagues: RACE_LEAGUES, slots: RACE_SLOTS }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
 
     // Save one racing setup slot (player's own robot only). The robot's actual
@@ -1067,7 +1069,7 @@ const server = createServer(async (req, res) => {
       const slot = Number(data.slot);
       if (!RACE_LEAGUES.includes(league)) return send(res, 400, JSON.stringify({ error: "bad league" }), { "Content-Type": "application/json" });
       if (!RACE_SLOTS.includes(slot)) return send(res, 400, JSON.stringify({ error: "bad slot" }), { "Content-Type": "application/json" });
-      const checked = validateRacingSetup(robot, slot, data.setup);
+      const checked = validateRacingSetup(robot, league, slot, data.setup, inventoryOf(member, robot.robotid));
       if (!checked.ok) return send(res, 400, JSON.stringify({ error: checked.error }), { "Content-Type": "application/json" });
       const key = setupKey(robot.robotid, league, slot);
       const existing = store.db.raceSetups[key];
@@ -1091,9 +1093,11 @@ const server = createServer(async (req, res) => {
       const saved = setupOf(store, robot.robotid, league, slot);
       if (!saved) return send(res, 200, JSON.stringify({ setup: null }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
       const owned = new Set(ownedPartsOf(robot));
-      const parts = [saved.ram, saved.torn, saved.hjul, saved.motor, saved.batteri].filter(Boolean);
-      if (parts.some((p) => !owned.has(p))) return send(res, 200, JSON.stringify({ setup: null }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
-      return send(res, 200, JSON.stringify({ setup: saved }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      const partsList = [saved.ram, saved.torn, saved.hjul, saved.motor, saved.batteri].filter(Boolean);
+      if (partsList.some((p) => !owned.has(p))) return send(res, 200, JSON.stringify({ setup: null }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      const inventory = inventoryOf(member, robot.robotid);
+      if (RACE_EQUIP_SLOTS.some((eq) => saved[eq] && !(Number(inventory[saved[eq]]) > 0))) return send(res, 200, JSON.stringify({ setup: null }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      return send(res, 200, JSON.stringify({ setup: saved, bonuses: equipBonuses(saved) }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
 
     // Racing shop purchase: deducts from the same shared account balance, atomically.
@@ -1110,14 +1114,20 @@ const server = createServer(async (req, res) => {
       if (!member) return send(res, 401, JSON.stringify({ error: "login required" }), { "Content-Type": "application/json" });
       const item = shopItem(String(data.item || ""));
       if (!item) return send(res, 400, JSON.stringify({ error: "unknown item" }), { "Content-Type": "application/json" });
+      const robotid = Number(data.robotid) || 0;
+      const robot = robotid ? store.robot(robotid) : null;
+      if (!robot || robot.memberId !== member.id) return send(res, 403, JSON.stringify({ error: "forbidden" }), { "Content-Type": "application/json" });
       const robots = store.robotsOf(member.id);
       const balance = memberCredits(member, robots);
       if (balance < item.price) return send(res, 402, JSON.stringify({ error: "Not enough credits", money: balance }), { "Content-Type": "application/json" });
       member.credits = balance - item.price;
-      const inv = inventoryOf(member);
-      inv[item.id] = (inv[item.id] || 0) + 1;
+      const inv = inventoryOf(member, robot.robotid);
+      // inventoryOf returns a (possibly empty) object; ensure it is the stored bucket.
+      if (!member.raceInventoryByRobot[robot.robotid]) member.raceInventoryByRobot[robot.robotid] = inv;
+      const bucket = member.raceInventoryByRobot[robot.robotid];
+      bucket[item.id] = (bucket[item.id] || 0) + 1;
       store.save();
-      return send(res, 200, JSON.stringify({ ok: true, money: member.credits, owned: inv[item.id] }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      return send(res, 200, JSON.stringify({ ok: true, money: member.credits, owned: bucket[item.id] }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
 
     // Weapon texture overrides (asset editor): GET the saved document, POST the whole

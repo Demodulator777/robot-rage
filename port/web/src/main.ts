@@ -41,6 +41,7 @@ import { parseIniFile } from './movies/loader002/s004-ini';
 import { text2image } from './movies/robotwars/s007-jump-movie';
 import { rocket_encrypt } from './movies/robotwars/s072-rocket-encrypt';
 import { parts } from './parts';
+import { setRacePartBonuses } from './robot';
 import { lobbyBotCard, lobbyBotFromName } from './lobbybots';
 
 const query = new URLSearchParams(location.search);
@@ -190,16 +191,17 @@ async function main() {
       if (league && Number.isFinite(slot) && slot >= 1 && slot <= 3 && rid > 0) {
         const o = await getRacingSetupForRace(account.sid, rid, league, slot);
         if (o && o.ram && o.hjul && o.motor && o.batteri) {
-          const rd = prop(account.robot, 'robotDescription') as LPropList;
+          const pl = prop(account.robot, 'propertyList') as LPropList;
+          const rd = pl instanceof LPropList ? (pl.getaProp(sym('robotDescription')) as LPropList) : undefined;
           if (rd instanceof LPropList) {
             rd.setaProp(sym('ram'), new LList([sym(o.ram)]));
-            rd.setaProp(sym('torn'), new LList(o.torn ? [sym(o.torn)] : []));
+            rd.setaProp(sym('torn'), new LList([]));
             rd.setaProp(sym('hjul'), new LList([sym(o.hjul)]));
             rd.setaProp(sym('motor'), new LList([sym(o.motor)]));
             rd.setaProp(sym('batteri'), new LList([sym(o.batteri)]));
           }
-          const pl = account.robot.getaProp(sym('propertyList')) as LPropList;
           if (pl instanceof LPropList) pl.setaProp(sym('pansar'), o.pansar);
+          setRacePartBonuses(o.bonuses);
         }
       }
     } catch { /* ignore */ }

@@ -23,6 +23,19 @@ export class Store {
     if (!this.db.raceSetups || typeof this.db.raceSetups !== "object") this.db.raceSetups = {};
     // Safe migration: existing accounts have no shared balance yet; it is made from
     // their first robot's money the first time it is needed (economy.mjs memberCredits).
+    if (!this.db.members || typeof this.db.members !== "object") this.db.members = {};
+    for (const member of Object.values(this.db.members)) {
+      if (!member.raceInventoryByRobot || typeof member.raceInventoryByRobot !== "object") member.raceInventoryByRobot = {};
+      // Move any old account-wide racing shop inventory onto the member's first robot.
+      if (member.raceInventory && typeof member.raceInventory === "object" && Object.keys(member.raceInventory).length) {
+        const first = Object.values(this.db.robots || {}).find((r) => r.memberId === member.id);
+        if (first) {
+          if (!member.raceInventoryByRobot[first.robotid]) member.raceInventoryByRobot[first.robotid] = { ...member.raceInventory };
+        }
+        delete member.raceInventory;
+      }
+    }
+    this.save();
     this.saveTimer = null;
   }
 
@@ -54,6 +67,7 @@ export class Store {
       salt,
       hash: scryptSync(password, salt, 32).toString("hex"),
       credits: 50,
+      raceInventoryByRobot: {},
     };
     this.db.members[name.toLowerCase()] = member;
     this.save();

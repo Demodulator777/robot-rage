@@ -9,6 +9,7 @@ import {
   getRacingGarage,
   saveRacingSetup,
   buyRacingShopItem,
+  engineLeague,
   RACE_LEAGUES,
   type RaceLeague,
   type RaceSetupValues,
@@ -51,16 +52,26 @@ function partName(id: string): string {
   return parts[id]?.namn ? `${parts[id].namn}` : id;
 }
 
-function emptySetup(robot: RacingGarageRobot | undefined, slot: number): RaceSetupValues {
+function emptySetup(robot: RacingGarageRobot | undefined, slot: number, league: RaceLeague): RaceSetupValues {
   const r = robot?.regular;
+  // Use an owned engine from the selected league when the robot's regular engine
+  // belongs to another league.
+  let motor = r?.motor || 'ma1';
+  if (engineLeague(motor) !== league) {
+    const match = (robot?.owned || []).find((id) => parts[id]?.typ === 'motor' && engineLeague(id) === league);
+    if (match) motor = match;
+  }
   return {
     name: `Setup ${slot}`,
     ram: r?.ram || 'r1',
-    torn: r?.torn || '',
+    torn: '',
     hjul: r?.hjul || 'h2',
-    motor: r?.motor || 'ma1',
+    motor,
     batteri: r?.batteri || 'b1',
     pansar: Number.isFinite(r?.pansar) ? Number(r?.pansar) : 50,
+    frontWing: '',
+    rearWing: '',
+    bargeboard: '',
   };
 }
 
@@ -72,7 +83,7 @@ let errorMsg = '';
 let selectedRobotId = '';
 let selectedLeague: RaceLeague = 'Beginner';
 let selectedSlot = 1;
-let editor: RaceSetupValues = emptySetup(undefined, 1);
+let editor: RaceSetupValues = emptySetup(undefined, 1, 'Beginner');
 let dirty = false;
 let message = '';
 let messageKind: 'ok' | 'err' = 'ok';
@@ -161,7 +172,6 @@ function drawRobotPreview(canvas: HTMLCanvasElement, robot: RacingGarageRobot) {
   ctx.clearRect(0, 0, w, h);
   const ram = robot.regular.ram || 'r1';
   const hjul = robot.regular.hjul || 'h2';
-  const torn = robot.regular.torn || '';
   const bodyW = ram === 'r3' ? 76 : ram === 'r2' ? 62 : 48;
   const bodyH = ram === 'r3' ? 34 : ram === 'r2' ? 28 : 22;
   const cx = w / 2;
@@ -192,16 +202,7 @@ function drawRobotPreview(canvas: HTMLCanvasElement, robot: RacingGarageRobot) {
   ctx.roundRect(cx - bodyW / 2, cy - bodyH / 2, bodyW, bodyH, 5);
   ctx.fill();
   ctx.stroke();
-  // tower
-  if (torn) {
-    const tw = torn === 't3' ? 28 : torn === 't2' ? 20 : 14;
-    const th = torn === 't3' ? 14 : torn === 't2' ? 11 : 8;
-    ctx.fillStyle = '#ffd866';
-    ctx.beginPath();
-    ctx.roundRect(cx - tw / 2, cy - bodyH / 2 - th, tw, th, 3);
-    ctx.fill();
-    ctx.stroke();
-  }
+
   // front marker
   ctx.fillStyle = '#00f0ff';
   ctx.fillRect(cx + bodyW / 2 - 4, cy - 3, 4, 6);
@@ -240,7 +241,7 @@ function renderShop() {
       const itemId = item.id;
       buy.disabled = true;
       buy.textContent = '…';
-      const res = await buyRacingShopItem(s, itemId);
+      const res = await buyRacingShopItem(s, itemId, Number(selectedRobotId));
       if (!res.ok) {
         setMessage(res.error, 'err');
         renderShop();
@@ -284,14 +285,17 @@ function loadSlotToEditor() {
     editor = {
       name: saved.name || `Setup ${selectedSlot}`,
       ram: saved.ram,
-      torn: saved.torn || '',
+      torn: '',
       hjul: saved.hjul,
       motor: saved.motor,
       batteri: saved.batteri,
       pansar: Number(saved.pansar) || 0,
+      frontWing: saved.frontWing || '',
+      rearWing: saved.rearWing || '',
+      bargeboard: saved.bargeboard || '',
     };
   } else {
-    editor = emptySetup(robot, selectedSlot);
+    editor = emptySetup(robot, selectedSlot, selectedLeague);
   }
   dirty = false;
 }
@@ -326,6 +330,7 @@ async function loadGarage() {
     return;
   }
   if (!data.robots.some((r) => String(r.robotid) === selectedRobotId)) selectedRobotId = String(data.robots[0].robotid);
+  if (data.inventories) data.inventory = data.inventories[selectedRobotId] || {};
   if (!data.leagues.includes(selectedLeague)) selectedLeague = data.leagues[0] ?? RACE_LEAGUES[0];
   if (!data.slots.includes(selectedSlot)) selectedSlot = data.slots[0] ?? 1;
   loadSlotToEditor();
@@ -341,6 +346,7 @@ function selectRobot(id: string) {
   if (id === selectedRobotId) return;
   if (!guardDirty()) { render(); return; }
   selectedRobotId = id;
+  if (data?.inventories) data.inventory = data.inventories[id] || {};
   loadSlotToEditor();
   message = '';
   render();
@@ -370,6 +376,7 @@ function partSelect(
   typ: string,
   owned: string[],
   allowNone = false,
+  allowed: ((id: string) => boolean) | null = null,
 ): HTMLElement {
   const row = document.createElement('div');
   row.className = 'row';
@@ -388,24 +395,26 @@ function partSelect(
     opts.unshift({ id: current, owned: false, fit: fits(current, chassis) });
   }
   for (const opt of opts) {
-    if (!opt.owned || !opt.fit) {
+    const leagueOk = !allowed || opt.id === '' || allowed(opt.id);
+    if (!opt.owned || !opt.fit || !leagueOk) {
       if (opt.id !== current) continue;
     }
     const o = document.createElement('option');
     o.value = opt.id;
-    o.textContent = opt.id === '' ? 'None' : `${partName(opt.id)}${opt.owned ? '' : ' (not owned)'}${opt.fit ? '' : ' (does not fit)'}`;
+    const tags = `${opt.owned ? '' : ' (not owned)'}${opt.fit ? '' : ' (does not fit)'}${leagueOk ? '' : ' (wrong league)'}`;
+    o.textContent = opt.id === '' ? 'None' : `${partName(opt.id)}${tags}`;
     if (opt.id === current) o.selected = true;
     sel.append(o);
   }
-  if (!opts.some((o) => o.id === current && o.owned && o.fit) && current) {
+  if (current && !opts.some((o) => o.id === current && o.owned && o.fit && (!allowed || allowed(current)))) {
     // keep the current value selectable so the user can see what is wrong
     sel.value = current;
   }
   sel.addEventListener('change', () => {
-    if (field === 'ram' || field === 'torn') {
+    if (field === 'ram') {
       (editor as any)[field] = sel.value;
       // keep armor within the new limit
-      const max = maxArmour(editor.ram, editor.torn);
+      const max = maxArmour(editor.ram, '');
       if (editor.pansar > max) editor.pansar = max;
       dirty = true;
       render();
@@ -592,17 +601,59 @@ function render() {
   if (chassisEl) chassisEl.id = 'rg-ram';
   editorBox.append(chassisSel);
 
-  const towerSel = partSelect('Tower (optional)', 'torn', 'torn', owned, true);
-  const towerEl = towerSel.querySelector('select') as HTMLSelectElement | null;
-  if (towerEl) towerEl.id = 'rg-torn';
-  editorBox.append(towerSel);
-
-  const engineSel = partSelect('Engine', 'motor', 'motor', owned);
+  const engineSel = partSelect('Engine', 'motor', 'motor', owned, false, (id) => engineLeague(id) === selectedLeague);
   editorBox.append(engineSel);
   const wheelsSel = partSelect('Wheels', 'hjul', 'hjul', owned);
   editorBox.append(wheelsSel);
   const batterySel = partSelect('Battery', 'batteri', 'batteri', owned);
   editorBox.append(batterySel);
+
+  const equipTitle = document.createElement('div');
+  equipTitle.className = 'note';
+  equipTitle.textContent = 'Racing parts from the Racing shop (optional, league tier or lower):';
+  editorBox.append(equipTitle);
+  const rank: Record<RaceLeague, number> = { Beginner: 0, Intermediate: 1, Advanced: 2 };
+  const itemSelect = (label: string, field: 'frontWing' | 'rearWing' | 'bargeboard', slotName: string): HTMLElement => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const lab = document.createElement('label');
+    lab.textContent = label;
+    const sel = document.createElement('select');
+    const current = String(editor[field] ?? '');
+    const none = document.createElement('option');
+    none.value = '';
+    none.textContent = 'None';
+    sel.append(none);
+    const allowed = (data?.shop || []).filter((it) => it.slot === slotName && it.tier && rank[it.tier] <= rank[selectedLeague]);
+    let hasCurrent = !current;
+    for (const it of allowed) {
+      const ownedCount = Number(data?.inventory?.[it.id] || 0);
+      if (it.id !== current && ownedCount <= 0) continue;
+      const o = document.createElement('option');
+      o.value = it.id;
+      o.textContent = `${it.name}${ownedCount > 0 ? '' : ' (not owned)'}`;
+      if (it.id === current) { o.selected = true; hasCurrent = true; }
+      sel.append(o);
+    }
+    if (!hasCurrent && data) {
+      const it = data.shop.find((s) => s.id === current);
+      const o = document.createElement('option');
+      o.value = current;
+      o.textContent = `${it?.name || current} (not available for ${LEAGUE_LABEL[selectedLeague] ?? selectedLeague})`;
+      o.selected = true;
+      sel.append(o);
+    }
+    sel.addEventListener('change', () => {
+      (editor as any)[field] = sel.value;
+      dirty = true;
+      updateDirtyIndicator();
+    });
+    row.append(lab, sel);
+    return row;
+  };
+  editorBox.append(itemSelect('Front wing', 'frontWing', 'frontWing'));
+  editorBox.append(itemSelect('Rear wing', 'rearWing', 'rearWing'));
+  editorBox.append(itemSelect('Bargeboard', 'bargeboard', 'bargeboard'));
 
   const maxA = maxArmour(editor.ram, editor.torn);
   const armourRow = document.createElement('div');
@@ -657,11 +708,14 @@ function render() {
     editor = {
       name: `Setup ${selectedSlot}`,
       ram: r.ram || 'r1',
-      torn: r.torn || '',
+      torn: '',
       hjul: r.hjul || 'h2',
-      motor: r.motor || 'ma1',
+      motor: engineLeague(r.motor || 'ma1') === selectedLeague ? (r.motor || 'ma1') : editor.motor,
       batteri: r.batteri || 'b1',
-      pansar: Math.min(Number(r.pansar) || 50, maxArmour(r.ram || 'r1', r.torn || '')),
+      pansar: Math.min(Number(r.pansar) || 50, maxArmour(r.ram || 'r1', '')),
+      frontWing: editor.frontWing || '',
+      rearWing: editor.rearWing || '',
+      bargeboard: editor.bargeboard || '',
     };
     dirty = true;
     setMessage('Loaded the Regular Garage configuration into the editor. Save to store it in this racing slot.', 'ok');
@@ -705,17 +759,26 @@ async function saveEditor() {
   const s = sid();
   if (!robot || !s) return;
   const existing = slotSetup(robot, selectedLeague, selectedSlot);
+  if (engineLeague(editor.motor) !== selectedLeague) {
+    message = `${partName(editor.motor)} belongs to the ${LEAGUE_LABEL[engineLeague(editor.motor)] ?? engineLeague(editor.motor)}. Choose an engine for the ${LEAGUE_LABEL[selectedLeague] ?? selectedLeague}.`;
+    messageKind = 'err';
+    render();
+    return;
+  }
   if (existing && !window.confirm(`Overwrite the saved setup "${existing.name}" in Setup ${selectedSlot} (${LEAGUE_LABEL[selectedLeague] ?? selectedLeague})?`)) return;
   const max = maxArmour(editor.ram, editor.torn);
   const pansar = Math.max(0, Math.min(Math.round(Number(editor.pansar) || 0), max));
   const payload: RaceSetupValues = {
     name: (editor.name || '').trim() || `Setup ${selectedSlot}`,
     ram: editor.ram,
-    torn: editor.torn,
+    torn: '',
     hjul: editor.hjul,
     motor: editor.motor,
     batteri: editor.batteri,
     pansar,
+    frontWing: editor.frontWing || '',
+    rearWing: editor.rearWing || '',
+    bargeboard: editor.bargeboard || '',
   };
   busy = true;
   setMessage('Saving…', 'ok');
@@ -738,6 +801,9 @@ async function saveEditor() {
     motor: res.setup.motor,
     batteri: res.setup.batteri,
     pansar: Number(res.setup.pansar) || 0,
+    frontWing: res.setup.frontWing || '',
+    rearWing: res.setup.rearWing || '',
+    bargeboard: res.setup.bargeboard || '',
   };
   dirty = false;
   message = `Saved "${res.setup.name}" to Setup ${selectedSlot} (${LEAGUE_LABEL[selectedLeague] ?? selectedLeague}). The Regular Garage robot did not change.`;

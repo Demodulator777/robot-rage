@@ -1405,6 +1405,9 @@ export interface RaceSetupValues {
   motor: string;
   batteri: string;
   pansar: number;
+  frontWing?: string;
+  rearWing?: string;
+  bargeboard?: string;
 }
 
 export interface SavedRaceSetup extends RaceSetupValues {
@@ -1440,12 +1443,24 @@ export interface RacingShopItem {
   name: string;
   price: number;
   description: string;
+  slot?: string;
+  tier?: RaceLeague;
+  grip?: number;
+  turn?: number;
+  speed?: number;
+}
+
+export interface RacePartBonuses {
+  grip: number;
+  turn: number;
+  speed: number;
 }
 
 export interface RacingGarageData {
   credits: number;
   robots: RacingGarageRobot[];
   inventory: Record<string, number>;
+  inventories?: Record<string, Record<string, number>>;
   shop: RacingShopItem[];
   leagues: RaceLeague[];
   slots: number[];
@@ -1482,6 +1497,7 @@ export async function getRacingGarage(sessionId?: string | null): Promise<Garage
         credits: Number(data.credits) || 0,
         robots: data.robots,
         inventory: data.inventory && typeof data.inventory === 'object' ? data.inventory : {},
+        inventories: data.inventories && typeof data.inventories === 'object' ? data.inventories : {},
         shop: Array.isArray(data.shop) ? data.shop : [],
         leagues: Array.isArray(data.leagues) ? data.leagues : RACE_LEAGUES,
         slots: Array.isArray(data.slots) ? data.slots : [1, 2, 3],
@@ -1506,7 +1522,7 @@ export async function saveRacingSetup(
 }
 
 /** One saved racing setup for starting a race, from the server. */
-export async function getRacingSetupForRace(sessionId: string | null | undefined, robotid: number, league: string, slot: number): Promise<RaceSetupValues | null> {
+export async function getRacingSetupForRace(sessionId: string | null | undefined, robotid: number, league: string, slot: number): Promise<(RaceSetupValues & { bonuses: RacePartBonuses }) | null> {
   if (!sessionId || !robotid) return null;
   try {
     const res = await fetch(`/garage/racing/setup?sessionid=${encodeURIComponent(sessionId)}&robotid=${robotid}&league=${encodeURIComponent(league)}&slot=${slot}`);
@@ -1514,6 +1530,7 @@ export async function getRacingSetupForRace(sessionId: string | null | undefined
     const data: any = await res.json();
     const s = data?.setup;
     if (!s || typeof s !== 'object') return null;
+    const b = data?.bonuses;
     return {
       name: String(s.name || ''),
       ram: String(s.ram || ''),
@@ -1522,6 +1539,14 @@ export async function getRacingSetupForRace(sessionId: string | null | undefined
       motor: String(s.motor || ''),
       batteri: String(s.batteri || ''),
       pansar: Number(s.pansar) || 0,
+      frontWing: String(s.frontWing || ''),
+      rearWing: String(s.rearWing || ''),
+      bargeboard: String(s.bargeboard || ''),
+      bonuses: {
+        grip: Number(b?.grip) || 0,
+        turn: Number(b?.turn) || 0,
+        speed: Number(b?.speed) || 0,
+      },
     };
   } catch {
     return null;
@@ -1529,10 +1554,10 @@ export async function getRacingSetupForRace(sessionId: string | null | undefined
 }
 
 /** Buy a Racing shop item; deducts from the same shared credit balance. */
-export async function buyRacingShopItem(sessionId: string | null | undefined, item: string): Promise<GarageResult<{ money: number; owned: number }>> {
+export async function buyRacingShopItem(sessionId: string | null | undefined, item: string, robotid: number): Promise<GarageResult<{ money: number; owned: number }>> {
   const sid = sessionId ?? mapSession();
   if (!sid) return { ok: false, error: 'Log in to buy items.', status: 401 };
-  return postJson<{ money: number; owned: number }>('/shop/race/buy', { sessionid: sid, item });
+  return postJson<{ money: number; owned: number }>('/shop/race/buy', { sessionid: sid, item, robotid });
 }
 
 /** The session and robot chosen for racing (kept out of the URL). */

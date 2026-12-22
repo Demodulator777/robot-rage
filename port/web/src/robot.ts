@@ -11,6 +11,13 @@ import { parts } from './parts';
 import { setting } from './settings';
 import type { W3dMember } from './director/s3d/w3d';
 
+// Bonuses from the racing shop parts installed in the selected racing setup.
+let racePartBonuses = { grip: 0, turn: 0, speed: 0 };
+
+export function setRacePartBonuses(b: { grip?: number; turn?: number; speed?: number } | null | undefined) {
+  racePartBonuses = { grip: Number(b?.grip) || 0, turn: Number(b?.turn) || 0, speed: Number(b?.speed) || 0 };
+}
+
 /** A robot's parts, as in the game's robotDescription property list. */
 export interface RobotDescription {
   ram: string[];
@@ -352,6 +359,10 @@ export class RobotBehavior {
     const ram = this.rd.ram[0];
     this.battkonst *= ram === 'r1' ? 0.7 : ram === 'r2' ? 1.2 : ram === 'r3' ? 1.7 : 1;
     this.motorkonst = 0.001 * (parts[this.rd.motor[0]]?.kwh ?? 0);
+    if (setting('gameMode') === 'race') {
+      this.friction *= 1 + 0.02 * racePartBonuses.grip;
+      this.motorkonst *= 1 + 0.05 * racePartBonuses.speed;
+    }
     this.keyQueue = [];
     this.state = 'move';
   }
