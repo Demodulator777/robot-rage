@@ -369,7 +369,7 @@ function renderLapBoard() {
     lapBoard.id = 'lap-race-top10';
     document.body.append(lapBoard);
   }
-  lapBoard.style.display = '';
+  lapBoard.style.display = (lapRace?.finished) ? '' : 'none';
   lapBoard.replaceChildren();
   const heading = document.createElement('div');
   heading.textContent = `Top 10 all-time — ${map.name}${lapTopLeague ? ' (' + lapTopLeague + ')' : ''}`;
@@ -549,11 +549,11 @@ export function updateLapRace() {
                 st.best = lapTime;
                 try { localStorage.setItem(bestLapKey(map.name, currentLeague()), String(lapTime)); } catch { /* ignore */ }
               }
-              void sendLapTime(map.name, lapTime, racerName(), currentLeague());
               if (st.done >= st.target) {
                 st.finished = true;
                 void sendRaceTime(map.name, now - st.raceStart, racerName(), currentLeague());
               }
+              void sendLapTime(map.name, lapTime, racerName(), currentLeague());
             }
             st.checkpointReached = !map.checkpoint;
           }
