@@ -468,7 +468,7 @@ function decorateTrack(map: GameMap, key: string): GameMap {
  * Build the racing circuit from a centreline with corners of many angles (not just
  * 90 degrees). Every segment becomes a floor piece, and the kerbs and white edge lines
  * follow the mitered outline of the track, so they sit on the edge and never cross the
- * driving lane. Yellow chevrons show the direction of travel. The circuit runs in a
+ * driving lane. Floating arrows above the road (raceenv.ts) show the direction of travel. The circuit runs in a
  * frame turned 45 degrees, so its start straight lies on the diagonal through both
  * start points: robot 1 at (1500, 500) and robot 2 at (900, -100).
  */
@@ -552,24 +552,6 @@ export function trackMap(): GameMap {
       const l0 = miter(i, side, W / 2 - KERB - 3 - LINE / 2);
       const l1 = miter((i + 1) % n, side, W / 2 - KERB - 3 - LINE / 2);
       decals.push(bar(l0, l1, LINE, '#f5f5f5'));
-    }
-  }
-  // Yellow chevrons along the longer straights show the direction of travel.
-  for (const s of seg) {
-    if (s.len < 280) continue;
-    const count = Math.max(1, Math.floor(s.len / 620));
-    for (let k = 0; k < count; k++) {
-      const d = s.len * ((k + 0.5) / count);
-      const P = { h: s.a.h + s.dx * d, v: s.a.v + s.dy * d };
-      const dir = { h: s.dx, v: s.dy };
-      const nrm = { h: s.nx, v: s.ny };
-      const backL = { h: P.h - dir.h * 58 + nrm.h * 40, v: P.v - dir.v * 58 + nrm.v * 40 };
-      const backR = { h: P.h - dir.h * 58 - nrm.h * 40, v: P.v - dir.v * 58 - nrm.v * 40 };
-      const shaftA = { h: P.h - dir.h * 118, v: P.v - dir.v * 118 };
-      const shaftB = { h: P.h - dir.h * 62, v: P.v - dir.v * 62 };
-      decals.push(bar(P, backL, 13, '#ffd23f'));
-      decals.push(bar(P, backR, 13, '#ffd23f'));
-      decals.push(bar(shaftA, shaftB, 11, '#ffd23f'));
     }
   }
   // The finish line: a thick white line across the start straight at (1200, 200).
@@ -686,23 +668,6 @@ function buildTrack(name: string, uv: [number, number][]): GameMap {
       const l0 = miter(i, side, W / 2 - KERB - 3 - LINE / 2);
       const l1 = miter((i + 1) % n, side, W / 2 - KERB - 3 - LINE / 2);
       decals.push(bar(l0, l1, LINE, '#f5f5f5'));
-    }
-  }
-  for (const s of seg) {
-    if (s.len < 280) continue;
-    const count = Math.max(1, Math.floor(s.len / 620));
-    for (let k = 0; k < count; k++) {
-      const d = s.len * ((k + 0.5) / count);
-      const P = { h: s.a.h + s.dx * d, v: s.a.v + s.dy * d };
-      const dir = { h: s.dx, v: s.dy };
-      const nrm = { h: s.nx, v: s.ny };
-      const backL = { h: P.h - dir.h * 58 + nrm.h * 40, v: P.v - dir.v * 58 + nrm.v * 40 };
-      const backR = { h: P.h - dir.h * 58 - nrm.h * 40, v: P.v - dir.v * 58 - nrm.v * 40 };
-      const shaftA = { h: P.h - dir.h * 118, v: P.v - dir.v * 118 };
-      const shaftB = { h: P.h - dir.h * 62, v: P.v - dir.v * 62 };
-      decals.push(bar(P, backL, 13, '#ffd23f'));
-      decals.push(bar(P, backR, 13, '#ffd23f'));
-      decals.push(bar(shaftA, shaftB, 11, '#ffd23f'));
     }
   }
   // Finish line: 500*sqrt(2) along the start straight (same spot as trackMap's (1200, 200)).

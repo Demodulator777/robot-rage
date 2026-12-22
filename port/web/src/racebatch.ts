@@ -99,6 +99,12 @@ export interface OpaqueMergeOptions {
   polygonOffset?: boolean;
   polygonOffsetFactor?: number;
   polygonOffsetUnits?: number;
+  /**
+   * Split the merged mesh into square cells of this size (world units). Each cell
+   * gets its own bounding sphere, so the camera's frustum culling skips off-screen
+   * parts of the map instead of drawing the whole merged geometry every frame.
+   */
+  chunkSize?: number;
 }
 
 /**
@@ -109,8 +115,8 @@ export interface OpaqueMergeOptions {
 export function mergeOpaqueBasic(root: THREE.Group, opts: OpaqueMergeOptions = {}): THREE.Group {
   root.updateWorldMatrix(true, true);
   const rootInv = new THREE.Matrix4().copy(root.matrixWorld).invert();
-  const positions: number[] = [];
-  const colors: number[] = [];
+  const chunkSize = opts.chunkSize && opts.chunkSize > 0 ? opts.chunkSize : 0;
+  const buckets = new Map<string, { positions: number[]; colors: number[] }>();
   const toRemove: THREE.Mesh[] = [];
   const v = new THREE.Vector3();
   const c = new THREE.Color();
@@ -132,6 +138,14 @@ export function mergeOpaqueBasic(root: THREE.Group, opts: OpaqueMergeOptions = {
     const total = index ? index.count : pos.count;
     const groups = geo.groups.length ? geo.groups : [{ start: 0, count: total, materialIndex: 0 }];
     local.multiplyMatrices(rootInv, mesh.matrixWorld);
+    const key = chunkSize
+      ? `${Math.floor(local.elements[12] / chunkSize)}:${Math.floor(local.elements[14] / chunkSize)}`
+      : '';
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { positions: [], colors: [] };
+      buckets.set(key, bucket);
+    }
     for (const g of groups) {
       const material = mats[Math.min(g.materialIndex ?? 0, mats.length - 1)];
       if (!material) continue;
@@ -142,14 +156,14 @@ export function mergeOpaqueBasic(root: THREE.Group, opts: OpaqueMergeOptions = {
         for (let k = 0; k < 3; k++) {
           const vi = index ? index.getX(i + k) : i + k;
           v.fromBufferAttribute(pos, vi).applyMatrix4(local);
-          positions.push(v.x, v.y, v.z);
+          bucket.positions.push(v.x, v.y, v.z);
           c.copy(base);
           if (useVertexColor && colAttr) {
             c.r *= colAttr.getX(vi);
             c.g *= colAttr.getY(vi);
             c.b *= colAttr.getZ(vi);
           }
-          colors.push(c.r, c.g, c.b);
+          bucket.colors.push(c.r, c.g, c.b);
         }
       }
     }
@@ -158,9 +172,6 @@ export function mergeOpaqueBasic(root: THREE.Group, opts: OpaqueMergeOptions = {
 
   if (toRemove.length < 2) return root;
   for (const mesh of toRemove) mesh.parent?.remove(mesh);
-  const merged = new THREE.BufferGeometry();
-  merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  merged.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   const material = new THREE.MeshBasicMaterial({
     vertexColors: true,
     side: opts.side ?? THREE.DoubleSide,
@@ -168,8 +179,15 @@ export function mergeOpaqueBasic(root: THREE.Group, opts: OpaqueMergeOptions = {
     polygonOffsetFactor: opts.polygonOffsetFactor ?? 0,
     polygonOffsetUnits: opts.polygonOffsetUnits ?? 0,
   });
-  const mesh = new THREE.Mesh(merged, material);
-  mesh.name = 'merged-static';
-  root.add(mesh);
+  for (const [key, bucket] of buckets) {
+    if (!bucket.positions.length) continue;
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute('position', new THREE.Float32BufferAttribute(bucket.positions, 3));
+    merged.setAttribute('color', new THREE.Float32BufferAttribute(bucket.colors, 3));
+    merged.computeBoundingSphere();
+    const mesh = new THREE.Mesh(merged, material);
+    mesh.name = key ? `merged-static-${key}` : 'merged-static';
+    root.add(mesh);
+  }
   return root;
 }

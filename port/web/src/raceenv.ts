@@ -9,8 +9,8 @@
 //     props, terrain formations and buildings, all outside the racing surface.
 //   * Collision: mapFloorRects() (mapdata.ts) adds the drivable rectangle around the
 //     track, so the robot can leave the road and keep driving on the surrounding
-//     ground. The kerbs are not solid on race tracks (custommap.ts), so the robot can
-//     cross them; the existing fall rule still applies past the drivable edge.
+//     ground. The kerbs stop the robot by default (solidKerbs: false makes them visual
+//     only); the existing fall rule still applies past the drivable edge.
 //
 // Map pixels are the game's own locH/locV. World units are 20 per pixel, x = (h - 1200)
 // * 20 and z = (v - 200) * 20, with the ground at y = -530 (see mapscene.ts).
@@ -21,6 +21,7 @@ import { groundMaterial, glowMaterial, type KerbStyle, type SurfaceKind, type Su
 import * as RP from './raceprops';
 import { mergeTriangles } from './racebatch';
 import type { GameMap, Rect } from './mapdata';
+import { onSettingChange, setting } from './settings';
 
 const GROUND = -530;
 const PX = 20;
@@ -643,6 +644,96 @@ function addEdgeRim(group: THREE.Group, rect: Rect, color: number) {
   vertical(r);
 }
 
+// ------------------------------------------------------------------ direction arrows
+
+// Floating hologram signs above the road show the race direction. Each is an upright
+// chevron facing the driver, held clear of the road; they are separate from the road
+// paint and can be hidden in Settings (raceArrows).
+const ARROW_Y = GROUND + 1450;
+const arrowShape = new THREE.Shape();
+arrowShape.moveTo(740, 0);
+arrowShape.lineTo(-680, 560);
+arrowShape.lineTo(-680, 270);
+arrowShape.lineTo(-40, 0);
+arrowShape.lineTo(-680, -270);
+arrowShape.lineTo(-680, -560);
+arrowShape.closePath();
+const ARROW_GEO = new THREE.ShapeGeometry(arrowShape);
+const ARROW_MAT = new THREE.MeshBasicMaterial({
+  color: 0xffe14d,
+  transparent: true,
+  opacity: 0.92,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+const ARROW_GLOW_MAT = new THREE.MeshBasicMaterial({
+  color: 0xffb300,
+  transparent: true,
+  opacity: 0.35,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+let arrowRoot: THREE.Group | null = null;
+onSettingChange('raceArrows', (v) => {
+  if (arrowRoot) arrowRoot.visible = v;
+});
+
+/** Floating direction arrows along the longer straights, all merged into two meshes. */
+export function buildRaceArrows(map: GameMap): THREE.Group | null {
+  const spots: { x: number; y: number; z: number; rad: number }[] = [];
+  for (const p of map.floorPieces ?? []) {
+    const len = p.right - p.left;
+    const width = p.bottom - p.top;
+    if (len < 320 || width < 100) continue;
+    const count = Math.max(1, Math.floor(len / 620));
+    const cx = (p.left + p.right) / 2;
+    const cy = (p.top + p.bottom) / 2;
+    const rad = ((p.rotation ?? 0) * Math.PI) / 180;
+    for (let k = 0; k < count; k++) {
+      const along = -len / 2 + len * ((k + 0.5) / count);
+      spots.push({
+        x: sx(cx + Math.cos(rad) * along),
+        y: ARROW_Y,
+        z: sz(cy + Math.sin(rad) * along),
+        rad,
+      });
+    }
+  }
+  if (!spots.length) return null;
+  const matrixAt = (s: { x: number; y: number; z: number; rad: number }, scale: number, yOffset: number) => {
+    const c = Math.cos(s.rad);
+    const sn = Math.sin(s.rad);
+    // Local X points along the race direction, local Y points up, local Z across the road.
+    const basis = new THREE.Matrix4().makeBasis(
+      new THREE.Vector3(c, 0, sn),
+      new THREE.Vector3(0, 1, 0),
+      new THREE.Vector3(-sn, 0, c),
+    );
+    return basis
+      .multiply(new THREE.Matrix4().makeScale(scale, scale, 1))
+      .setPosition(s.x, s.y + yOffset, s.z);
+  };
+  const main = new THREE.Mesh(
+    mergeTriangles(spots.map((s) => ({ geometry: ARROW_GEO, matrix: matrixAt(s, 1.15, 0) }))),
+    ARROW_MAT,
+  );
+  main.name = 'race-arrows-main';
+  main.renderOrder = 5;
+  const glow = new THREE.Mesh(
+    mergeTriangles(spots.map((s) => ({ geometry: ARROW_GEO, matrix: matrixAt(s, 1.32, 0) }))),
+    ARROW_GLOW_MAT,
+  );
+  glow.name = 'race-arrows-glow';
+  glow.renderOrder = 4;
+  const group = new THREE.Group();
+  group.name = 'race-arrows';
+  group.add(glow, main);
+  group.visible = setting('raceArrows');
+  arrowRoot = group;
+  return group;
+}
+
 /** Build the full environment for a built-in track: ground layers, water, patches and scenery. */
 export function buildRaceEnvironment(map: GameMap, env: RaceEnvironment): THREE.Group {
   const group = new THREE.Group();
@@ -738,8 +829,11 @@ export function buildRaceEnvironment(map: GameMap, env: RaceEnvironment): THREE.
 
   const ctx = createContext(map, env, group, propsGroup);
   env.layout(ctx);
-  // All opaque, untextured prop parts become one mesh; textured/transparent parts stay.
+  // All opaque, untextured prop parts become chunked meshes (culled by the camera frustum);
+  // textured and transparent parts stay where they are.
   RP.mergeStaticProp(propsGroup);
+  const arrows = buildRaceArrows(map);
+  if (arrows) group.add(arrows);
   return group;
 }
 

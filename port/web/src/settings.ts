@@ -27,6 +27,8 @@ const DEFS = {
   keepLogin: quirk('keeplogin'),
   /** p2p.ts: matches over a direct WebRTC connection when they can (off: always through the relay, no IP shared). */
   direct: { default: true, address: () => (query.get('p2p') === 'relay' || query.get('p2p') === 'fail' ? false : undefined) },
+  /** Race tracks: floating guide arrows above the road show the direction of travel. */
+  raceArrows: { default: true, address: () => (query.has('arrows') ? query.get('arrows') !== '0' : undefined) },
   /** Game mode: battle (normal matches, PvP map rotation) or racing (time attack on a chosen track). */
   gameMode: { default: 'battle' as 'battle' | 'race', address: () => (query.get('mode') === 'race' ? ('race' as const) : undefined) },
   /** The race track chosen for racing mode (empty: the first racetrack). */

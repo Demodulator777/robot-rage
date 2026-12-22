@@ -34,6 +34,16 @@ const SECTIONS: [string, Row[]][] = [
   ],
   ['Sound', [{ key: 'ambient', label: 'Wind in matches', hint: "The original's ambient wind loop." }]],
   [
+    'Racing',
+    [
+      {
+        key: 'raceArrows',
+        label: 'Track direction arrows',
+        hint: 'Floating arrows above the road show the race direction.',
+      },
+    ],
+  ],
+  [
     'Matches',
     [
       {

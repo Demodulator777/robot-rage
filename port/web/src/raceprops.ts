@@ -684,5 +684,8 @@ export function tree(foliage = 0x3f7d3a, trunk = 0x6b4a2f, seed = 1): THREE.Grou
  * in one container to merge all their static parts into a single draw call.
  */
 export function mergeStaticProp(root: THREE.Group): THREE.Group {
-  return mergeOpaqueBasic(root, { side: THREE.DoubleSide });
+  // 16000 world units (800 map pixels) per chunk: the scenery around the whole track
+  // becomes separate meshes with tight bounding spheres, so the camera's frustum
+  // culling skips the off-screen parts instead of drawing every tower and tree.
+  return mergeOpaqueBasic(root, { side: THREE.DoubleSide, chunkSize: 16000 });
 }
