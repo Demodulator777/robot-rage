@@ -255,6 +255,8 @@ function renderShop() {
       const r = data.robots.find((x) => String(x.robotid) === selectedRobotId);
       if (r) r.regular.money = res.money;
       data.inventory[itemId] = res.owned;
+      if (!data.inventories) data.inventories = {};
+      data.inventories[selectedRobotId] = data.inventory;
       updateBalance();
       setMessage(`Bought ${item.name}. Shared balance: ${res.money} credits.`, 'ok');
       render();
@@ -300,6 +302,10 @@ function loadSlotToEditor() {
       rearWing: saved.rearWing || '',
       bargeboard: saved.bargeboard || '',
     };
+    for (const f of ['frontWing', 'rearWing', 'bargeboard'] as const) {
+      const id = editor[f];
+      if (id && !(Number(data?.inventory?.[id] || 0) > 0)) editor[f] = '';
+    }
   } else {
     editor = emptySetup(robot, selectedSlot, selectedLeague);
   }
@@ -382,7 +388,7 @@ async function selectRobot(id: string) {
   if (id === selectedRobotId) return;
   if (!(await guardDirty())) { render(); return; }
   selectedRobotId = id;
-  if (data?.inventories) data.inventory = data.inventories[id] || {};
+  if (data?.inventories) data.inventory = data.inventories[id] ? { ...data.inventories[id] } : {};
   const r = data?.robots.find((x) => String(x.robotid) === id);
   if (data) data.credits = Number(r?.regular?.money) || 0;
   loadSlotToEditor();
@@ -670,7 +676,7 @@ function render() {
       const o = document.createElement('option');
       o.value = it.id;
       o.textContent = `${it.name} (Grip +${it.grip} · Turn +${it.turn} · Speed +${it.speed})${ownedCount > 0 ? '' : ' (not owned)'}`;
-      if (it.id === current) { o.selected = true; hasCurrent = true; }
+      if (it.id === current) { o.selected = true; hasCurrent = true; if (ownedCount <= 0) o.disabled = true; }
       sel.append(o);
     }
     if (!hasCurrent && data) {
@@ -820,6 +826,15 @@ async function saveEditor() {
     messageKind = 'err';
     render();
     return;
+  }
+  for (const eq of ['frontWing', 'rearWing', 'bargeboard'] as const) {
+    const id = editor[eq];
+    if (id && !(Number(data?.inventory?.[id] || 0) > 0)) {
+      message = `${partName(id)} is not owned by this robot.`;
+      messageKind = 'err';
+      render();
+      return;
+    }
   }
   if (existing && !(await confirmDialog(`Overwrite the saved setup "${existing.name}" in Setup ${selectedSlot} (${LEAGUE_LABEL[selectedLeague] ?? selectedLeague})?`))) return;
   const max = maxArmour(editor.ram, editor.torn);
