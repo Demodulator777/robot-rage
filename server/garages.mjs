@@ -162,7 +162,38 @@ export function validateRacingSetup(robot, league, slot, input, inventory = {}) 
   setup.pansar = Math.round(pansar);
   const name = typeof input.name === "string" ? input.name.trim().slice(0, 40) : "";
   setup.name = name || `Setup ${slot}`;
+  // Racing wings/bargeboards wear out after 10 races; a freshly saved setup
+  // starts each equipped part at 10 races remaining.
+  setup.wear = {
+    frontWing: setup.frontWing ? 10 : 0,
+    rearWing: setup.rearWing ? 10 : 0,
+    bargeboard: setup.bargeboard ? 10 : 0,
+  };
   return { ok: true, setup };
+}
+
+/** Wear one race off the racing parts in a setup; remove parts that reach 0. */
+export function wearRacingSetup(setup) {
+  if (!setup || typeof setup !== "object") return setup;
+  const wear = setup.wear && typeof setup.wear === "object" ? { ...setup.wear } : {};
+  for (const slot of RACE_EQUIP_SLOTS) {
+    const id = typeof setup[slot] === "string" ? setup[slot] : "";
+    if (!id) {
+      wear[slot] = 0;
+      continue;
+    }
+    let left = Number(wear[slot]);
+    if (!Number.isFinite(left) || left <= 0) left = 10;
+    left -= 1;
+    if (left <= 0) {
+      setup[slot] = "";
+      wear[slot] = 0;
+    } else {
+      wear[slot] = left;
+    }
+  }
+  setup.wear = wear;
+  return setup;
 }
 
 /** The three setup slots for one robot and league (null where empty). */

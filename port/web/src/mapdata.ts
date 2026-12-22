@@ -1408,6 +1408,7 @@ export interface RaceSetupValues {
   frontWing?: string;
   rearWing?: string;
   bargeboard?: string;
+  wear?: { frontWing?: number; rearWing?: number; bargeboard?: number };
 }
 
 export interface SavedRaceSetup extends RaceSetupValues {
@@ -1552,6 +1553,13 @@ export async function getRacingSetupForRace(sessionId: string | null | undefined
   } catch {
     return null;
   }
+}
+
+/** Wear one race off a saved Racing setup's wings/bargeboards. */
+export async function wearRacingSetup(sessionId: string | null | undefined, robotid: number, league: string, slot: number): Promise<GarageResult<{ setup: SavedRaceSetup | null }>> {
+  const sid = sessionId ?? mapSession();
+  if (!sid || !robotid) return { ok: false, error: 'Not logged in.', status: 401 };
+  return postJson<{ setup: SavedRaceSetup | null }>('/garage/racing/wear', { sessionid: sid, robotid, league, slot });
 }
 
 /** Buy a Racing shop item; deducts from the same shared credit balance. */

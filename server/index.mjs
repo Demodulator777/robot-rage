@@ -32,7 +32,7 @@ import { WebSocketServer } from "ws";
 import { Store } from "./store.mjs";
 import { createApi } from "./api.mjs";
 import { queueCredit, EMPTY_ROBOT_PROPLIST, isRobotData, payCredits, ledgerOf, withMoney } from "./economy.mjs";
-import { RACE_LEAGUES, RACE_SLOTS, RACE_SHOP, RACE_EQUIP_SLOTS, shopItem, regularConfigOf, setupsOf, setupOf, ownedPartsOf, validateRacingSetup, inventoryOf, equipBonuses, migrateLeagueBuckets, setupKey } from "./garages.mjs";
+import { RACE_LEAGUES, RACE_SLOTS, RACE_SHOP, RACE_EQUIP_SLOTS, shopItem, regularConfigOf, setupsOf, setupOf, ownedPartsOf, validateRacingSetup, inventoryOf, equipBonuses, migrateLeagueBuckets, setupKey, wearRacingSetup } from "./garages.mjs";
 import { IrcServer, robotNameOfNick } from "./irc.mjs";
 import { Relay } from "./relay.mjs";
 import { LIMITS, SocketGuard, clientAddress } from "./limits.mjs";
@@ -1094,6 +1094,29 @@ const server = createServer(async (req, res) => {
       const inventory = inventoryOf(member, robot.robotid);
       if (RACE_EQUIP_SLOTS.some((eq) => saved[eq] && !(Number(inventory[saved[eq]]) > 0))) return send(res, 200, JSON.stringify({ setup: null }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
       return send(res, 200, JSON.stringify({ setup: saved, bonuses: equipBonuses(saved) }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    }
+
+    // Wear one race off the racing parts in a setup (called when a race starts).
+    // Parts that reach zero races are removed from the setup.
+    if (pathname === "/garage/racing/wear" && req.method === "POST") {
+      let data = {};
+      try { data = JSON.parse(Buffer.from(await readBody(req, 4 * 1024), "latin1").toString("utf8") || "{}"); } catch (err) {
+        if (err instanceof TooLarge) { res.setHeader("Connection", "close"); return send(res, 413, JSON.stringify({ error: "too large" }), { "Content-Type": "application/json" }); }
+        return send(res, 400, JSON.stringify({ error: "bad json" }), { "Content-Type": "application/json" });
+      }
+      const member = store.memberForSession(String(data.sessionid || ""));
+      if (!member) return send(res, 401, JSON.stringify({ error: "login required" }), { "Content-Type": "application/json" });
+      const robot = store.robot(Number(data.robotid) || String(data.robotid || ""));
+      if (!robot || robot.memberId !== member.id) return send(res, 403, JSON.stringify({ error: "forbidden" }), { "Content-Type": "application/json" });
+      const league = String(data.league || "");
+      const slot = Number(data.slot);
+      if (!RACE_LEAGUES.includes(league) || !RACE_SLOTS.includes(slot)) return send(res, 400, JSON.stringify({ error: "bad league or slot" }), { "Content-Type": "application/json" });
+      const saved = setupOf(store, robot.robotid, league, slot);
+      if (!saved) return send(res, 200, JSON.stringify({ ok: true, setup: null }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      wearRacingSetup(saved);
+      store.db.raceSetups[setupKey(robot.robotid, league, slot)] = saved;
+      store.save();
+      return send(res, 200, JSON.stringify({ ok: true, setup: saved, bonuses: equipBonuses(saved) }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
 
     // Racing shop purchase: deducts from the same shared account balance, atomically.

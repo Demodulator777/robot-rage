@@ -30,7 +30,7 @@ import { LList, LPropList, TAB, item, itemCount, lingoString, propList, setItemD
 import './movies';
 import { createPartDescription } from './movies/robotwars/s049-part-description';
 import { cleanupLapRace, installCustomMap2D, resetCustomMap, useMap } from './custommap';
-import { deserializeMap, findMap, mapsReady, refreshMaps, serializeMap, ensureMapSession, ensureAdminToken, getRacingSetupForRace, type GameMap } from './mapdata';
+import { deserializeMap, findMap, mapsReady, refreshMaps, serializeMap, ensureMapSession, ensureAdminToken, getRacingSetupForRace, wearRacingSetup, type GameMap } from './mapdata';
 import { propsReady, refreshProps as refreshPropsFromServer, getProp } from './propdata';
 import { isCustomProp, isGeneratedProp } from './props3d';
 import { openMapEditor } from './editor';
@@ -202,6 +202,13 @@ async function main() {
           }
           if (pl instanceof LPropList) pl.setaProp(sym('pansar'), o.pansar);
           setRacePartBonuses(o.bonuses);
+          try {
+            const wearKey = `rr_worn_${rid}_${league}_${slot}`;
+            if (!sessionStorage.getItem(wearKey)) {
+              sessionStorage.setItem(wearKey, '1');
+              void wearRacingSetup(account.sid, rid, league, slot);
+            }
+          } catch { /* ignore */ }
         }
       }
     } catch { /* ignore */ }
