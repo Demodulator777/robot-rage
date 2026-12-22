@@ -268,7 +268,7 @@ const HUD_CSS = `
   clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
   box-shadow: inset 0 0 24px rgba(0,255,255,0.06), 0 8px 20px rgba(0,0,0,0.35); }
 #lap-race-top10 > div:first-child { color:#ffe66d; margin-bottom:4px; font-weight:800; letter-spacing:0.06em; text-transform:uppercase; text-shadow:0 0 8px rgba(255,220,60,0.4); }
-@media (max-width: 768px) { #lap-race-top10 { top:50%; left:50%; right:auto; transform:translate(-50%,-50%); } }
+@media (max-width: 768px), (max-height: 500px) { #lap-race-top10 { top:50%; left:50%; right:auto; transform:translate(-50%,-50%); } }
 #race-countdown { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); z-index:10000; padding:30px 64px; color:#ffe66d; text-align:center;
   background: radial-gradient(circle at 50% 0%, rgba(0,240,255,0.18), rgba(4,8,16,0.96) 70%); border:2px solid #00f0ff;
   clip-path: polygon(18px 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%, 0 18px);
