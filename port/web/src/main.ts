@@ -172,6 +172,7 @@ async function main() {
         if (prop(robot, 'err') !== 0) throw new Error('bad robot');
         const map = await mainAsp({ action: 'getrobotmap', sessionid: sid, robotid: rid });
         account = { sid, memberId: 0, robot, map };
+        try { (window as any).__rrRaceIdentity = { session: sid, robotid: rid }; } catch { /* ignore */ }
         try { sessionStorage.removeItem('rr_race_session'); sessionStorage.removeItem('rr_race_robotid'); } catch { /* ignore */ }
       } catch {
         account = null;
@@ -180,6 +181,11 @@ async function main() {
     if (!account) account = await login(query.get('user') ?? 'tester@home.lan', query.get('pass') ?? 'rage2005', query.get('robot'));
   }
   let ud = account?.robot ?? offlineRobot();
+  try {
+    const sid = account?.sid;
+    const rid = account ? Number(prop(account.robot, 'robotid')) : 0;
+    if (sid && Number.isFinite(rid) && rid > 0) (window as any).__rrRaceIdentity = { session: sid, robotid: rid };
+  } catch { /* ignore */ }
   // Guard against a server-stored robot with an empty/invalid propertyList (no parts):
   // such a setup crashes InitRobot/BuildRobots (rd is not iterable). Fall back to the
   // offline default robot, which always has a valid setup.

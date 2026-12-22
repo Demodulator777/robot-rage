@@ -1409,6 +1409,10 @@ export async function submitRaceTime(name: string, time: number, racer?: string,
 /** The session and robot chosen for racing (kept out of the URL). */
 export function raceIdentity(): { session: string; robotid: number } {
   try {
+    const w = (window as any).__rrRaceIdentity;
+    if (w && typeof w.session === 'string' && Number.isFinite(w.robotid) && w.robotid > 0) {
+      return { session: w.session, robotid: Number(w.robotid) };
+    }
     return {
       session: sessionStorage.getItem('rr_race_session') || '',
       robotid: Number(sessionStorage.getItem('rr_race_robotid') || 0) || 0,
