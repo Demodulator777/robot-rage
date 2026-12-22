@@ -1095,7 +1095,7 @@ export const TRACK_ENVIRONMENTS: Record<string, RaceEnvironment> = {
   }),
 
   arctic: envForTrack('arctic', {
-    surface: { kind: 'asphalt', color: 0xc6d6e8, tile: 950 },
+    surface: { kind: 'ice', color: 0xc6d6e8, tile: 950 },
     surfaceSide: 0x4c5a6e,
     near: { kind: 'snow', color: 0xf2f7fc, tile: 700 },
     far: { kind: 'snow', color: 0xdbe7f4, tile: 1000 },

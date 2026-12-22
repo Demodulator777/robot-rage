@@ -566,14 +566,7 @@ export function trackMap(): GameMap {
     color: '#ffffff',
     rotation: 45,
   });
-  decals.push({
-    left: checkpoint.h - 14,
-    right: checkpoint.h + 14,
-    top: checkpoint.v - W / 2,
-    bottom: checkpoint.v + W / 2,
-    color: '#ffd23f',
-    rotation: checkpoint.rotation,
-  });
+  // Mid-track checkpoint is kept for lap counting (anti-cheat) but not drawn.
   return decorateTrack({
     version: 1,
     name: 'track',
@@ -686,7 +679,7 @@ function buildTrack(name: string, uv: [number, number][]): GameMap {
     acc += s.len;
   }
   decals.push({ left: finish.h - 14, right: finish.h + 14, top: finish.v - W / 2, bottom: finish.v + W / 2, color: '#ffffff', rotation: seg[0].ang });
-  decals.push({ left: cp.h - 14, right: cp.h + 14, top: cp.v - W / 2, bottom: cp.v + W / 2, color: '#ffd23f', rotation: cp.ang });
+  // Mid-track checkpoint is kept for lap counting (anti-cheat) but not drawn.
   return decorateTrack({
     version: 1,
     name,
