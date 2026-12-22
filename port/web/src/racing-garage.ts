@@ -222,6 +222,10 @@ function renderShop() {
     desc.className = 'shop-desc';
     desc.textContent = item.description;
     name.append(desc);
+    const stats = document.createElement('span');
+    stats.className = 'shop-desc';
+    stats.textContent = `Grip +${item.grip} · Turn +${item.turn} · Speed +${item.speed}`;
+    name.append(stats);
     const price = document.createElement('span');
     price.className = 'shop-price';
     price.textContent = `${item.price} cr`;
@@ -665,7 +669,7 @@ function render() {
       if (it.id !== current && ownedCount <= 0) continue;
       const o = document.createElement('option');
       o.value = it.id;
-      o.textContent = `${it.name}${ownedCount > 0 ? '' : ' (not owned)'}`;
+      o.textContent = `${it.name} (Grip +${it.grip} · Turn +${it.turn} · Speed +${it.speed})${ownedCount > 0 ? '' : ' (not owned)'}`;
       if (it.id === current) { o.selected = true; hasCurrent = true; }
       sel.append(o);
     }
