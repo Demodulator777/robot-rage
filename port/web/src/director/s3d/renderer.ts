@@ -17,6 +17,7 @@ import { Shockwave3dMember } from './member';
 import { rgb255, type Texture3D } from './resources';
 import { directorBasis, s3dCompat } from './vector';
 import { Camera3D, Model, type Node3D, type Overlay } from './nodes';
+import { setting } from '../../settings';
 
 /** A rect in CSS pixels, relative to the player's element. */
 export interface ViewRect {
@@ -86,9 +87,11 @@ export class Shockwave3dRenderer implements SpriteRenderer {
     // it shows. High-DPI screens are capped at 1.6M pixels; 1x screens on very large
     // windows can drop as far as 0.75x, while 1080p stays at full resolution.
     const ratio =
-      dpr <= 1
-        ? Math.min(1, Math.max(0.75, Math.sqrt(3_000_000 / area)))
-        : Math.min(dpr, Math.max(1, Math.sqrt(1_600_000 / area)));
+      setting('graphics') === 'low'
+        ? Math.min(1, Math.max(0.5, Math.sqrt(1_000_000 / area)))
+        : dpr <= 1
+          ? Math.min(1, Math.max(0.75, Math.sqrt(3_000_000 / area)))
+          : Math.min(dpr, Math.max(1, Math.sqrt(1_600_000 / area)));
     const size = `${Math.round(r.w)}x${Math.round(r.h)}@${dpr}`;
     if (v.size !== size) {
       v.size = size;

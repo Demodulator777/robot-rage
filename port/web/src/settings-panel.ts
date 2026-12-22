@@ -27,6 +27,15 @@ const SECTIONS: [string, Row[]][] = [
   [
     'Display',
     [
+      {
+        key: 'graphics',
+        label: 'Graphics quality',
+        hint: 'Low hides the scenery props around race tracks and lowers 3D resolution.',
+        options: [
+          ['high', 'High'],
+          ['low', 'Low'],
+        ],
+      },
       { key: 'wide', label: 'Widescreen arena', hint: "The 3D view fills the window's width. L switches it in the arena." },
       { key: 'smooth', label: 'Smooth 3D motion', hint: "Draws the arena at your screen's refresh rate." },
       { key: 'flame', label: 'Flames stream forward', hint: 'The flames go where the robot faces. Looks only: hits are the same.' },
