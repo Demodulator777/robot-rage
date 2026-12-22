@@ -246,6 +246,7 @@ interface LapRaceState {
 
 let lapRace: LapRaceState | null = null;
 let lapHud: HTMLDivElement | null = null;
+let batteryHud: HTMLDivElement | null = null;
 let lapBoard: HTMLDivElement | null = null;
 let wrongWayEl: HTMLDivElement | null = null;
 let countdownEl: HTMLDivElement | null = null;
@@ -253,6 +254,10 @@ let hudStyle: HTMLStyleElement | null = null;
 
 const HUD_CSS = `
 #lap-race-hud { position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:9999; padding:9px 24px; color:#d8f6ff; font:700 15px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:center;
+  background: linear-gradient(145deg, rgba(5,10,20,0.9), rgba(8,20,35,0.9)); border:1px solid rgba(0,255,255,0.55);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  box-shadow: 0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); text-shadow: 0 0 8px rgba(0,255,255,0.45); }
+#lap-race-battery { position:fixed; bottom:48px; left:12px; z-index:9999; padding:9px 18px; color:#d8f6ff; font:700 15px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:left;
   background: linear-gradient(145deg, rgba(5,10,20,0.9), rgba(8,20,35,0.9)); border:1px solid rgba(0,255,255,0.55);
   clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
   box-shadow: 0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); text-shadow: 0 0 8px rgba(0,255,255,0.45); }
@@ -287,6 +292,7 @@ export function resetLapRace() {
   lapTopMap = '';
   lapTopSeq++;
   if (lapHud) lapHud.style.display = 'none';
+  if (batteryHud) batteryHud.style.display = 'none';
   if (lapBoard) lapBoard.style.display = 'none';
   if (wrongWayEl) wrongWayEl.style.display = 'none';
 }
@@ -295,6 +301,7 @@ export function resetLapRace() {
 export function cleanupLapRace() {
   resetLapRace();
   lapHud?.remove(); lapHud = null;
+  batteryHud?.remove(); batteryHud = null;
   lapBoard?.remove(); lapBoard = null;
   countdownEl?.remove(); countdownEl = null;
   wrongWayEl?.remove(); wrongWayEl = null;
@@ -439,6 +446,7 @@ export function updateLapRace() {
   const target = map.laps ?? 0;
   if (!line || target <= 0) {
     if (lapHud) lapHud.style.display = 'none';
+    if (batteryHud) batteryHud.style.display = 'none';
     if (wrongWayEl) wrongWayEl.style.display = 'none';
     return;
   }
@@ -448,7 +456,14 @@ export function updateLapRace() {
     lapHud.id = 'lap-race-hud';
     document.body.append(lapHud);
   }
+  if (!batteryHud) {
+    ensureHudStyle();
+    batteryHud = document.createElement('div');
+    batteryHud.id = 'lap-race-battery';
+    document.body.append(batteryHud);
+  }
   lapHud.style.display = '';
+  batteryHud.style.display = '';
   if (!lapBoard) renderLapBoard();
   if (lapBoard) lapBoard.style.display = (lapRace?.finished) ? '' : 'none';
   const sp = sprite(10);
@@ -504,6 +519,7 @@ export function updateLapRace() {
       countdownEl.style.display = '';
       countdownEl.textContent = text;
       if (lapHud) lapHud.style.display = 'none';
+      if (batteryHud) batteryHud.style.display = 'none';
       if (Number.isFinite(h) && Number.isFinite(v)) { st.prevH = h; st.prevV = v; }
       return;
     }
@@ -640,7 +656,7 @@ export function updateLapRace() {
     st.shown = now;
     const leagueTag = `  [${st.league}]`;
     if (st.finished) {
-      lapHud.textContent = `Race complete!  Best ${formatLapTime(st.best ?? 0)}  (${st.target} laps)${leagueTag}`;
+      lapHud.textContent = `Race complete!  Best ${formatLapTime(st.best ?? 0)}  Total ${formatLapTime(now - st.raceStart)}  (${st.target} laps)${leagueTag}`;
     } else if (!st.started) {
       lapHud.textContent =
         `Lap 1/${st.target}   Cross the line to start   ` +
@@ -649,8 +665,18 @@ export function updateLapRace() {
       const lapNum = Math.min(st.done + 1, st.target);
       lapHud.textContent =
         `Lap ${lapNum}/${st.target}   Time ${formatLapTime(now - st.lapStart)}   ` +
+        `Total ${formatLapTime(now - st.raceStart)}   ` +
         `Last ${st.last !== null ? formatLapTime(st.last) : '-:--.--'}   ` +
         `Best ${st.best !== null ? formatLapTime(st.best) : '-:--.--'}${leagueTag}`;
+    }
+    // Battery indicator (left bottom corner).
+    if (batteryHud) {
+      let energy = 0;
+      try {
+        const ds = sprite(10).getProp('damageStatus');
+        if (ds && typeof (ds as any).getaProp === 'function') energy = Math.max(0, Number((ds as any).getaProp(sym('energy')) ?? 0));
+      } catch { /* ignore */ }
+      batteryHud.textContent = `Battery ${Math.round(energy)}%`;
     }
   }
 }
