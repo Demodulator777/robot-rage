@@ -31,7 +31,8 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { Store } from "./store.mjs";
 import { createApi } from "./api.mjs";
-import { queueCredit, payCredits, EMPTY_ROBOT_PROPLIST, isRobotData } from "./economy.mjs";
+import { queueCredit, EMPTY_ROBOT_PROPLIST, isRobotData, memberCredits, payQueuedCredits, syncRobotMoney } from "./economy.mjs";
+import { RACE_LEAGUES, RACE_SLOTS, RACE_SHOP, shopItem, regularConfigOf, setupsOf, setupOf, ownedPartsOf, validateRacingSetup, inventoryOf, migrateLeagueBuckets, setupKey } from "./garages.mjs";
 import { IrcServer, robotNameOfNick } from "./irc.mjs";
 import { Relay } from "./relay.mjs";
 import { LIMITS, SocketGuard, clientAddress } from "./limits.mjs";
@@ -80,7 +81,6 @@ const BUILTIN_RACE_TRACKS = ["track", "speedway", "neon", "canyon", "harbor", "a
 
 /** Read the all-time lap times store: { [map]: { [league]: [{ time, at, name?, league? }] } }. */
 function readLapsStore() {
-  const LEAGUES = ['Beginner', 'Advanced', 'Expert'];
   try {
     const raw = JSON.parse(readFileSync(LAPS_FILE, "utf8"));
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
@@ -89,10 +89,9 @@ function readLapsStore() {
         if (Array.isArray(value)) {
           out[key] = { Beginner: topLaps(value) };
         } else if (value && typeof value === "object") {
+          const migrated = migrateLeagueBuckets(value);
           const buckets = {};
-          for (const [league, list] of Object.entries(value)) {
-            if (Array.isArray(list)) buckets[league] = topLaps(list);
-          }
+          for (const [league, list] of Object.entries(migrated)) buckets[league] = topLaps(list);
           out[key] = buckets;
         }
       }
@@ -131,10 +130,9 @@ function readRacesStore() {
       for (const [key, value] of Object.entries(raw)) {
         if (Array.isArray(value)) out[key] = { Beginner: topLaps(value) };
         else if (value && typeof value === "object") {
+          const migrated = migrateLeagueBuckets(value);
           const buckets = {};
-          for (const [league, list] of Object.entries(value)) {
-            if (Array.isArray(list)) buckets[league] = topLaps(list);
-          }
+          for (const [league, list] of Object.entries(migrated)) buckets[league] = topLaps(list);
           out[key] = buckets;
         }
       }
@@ -154,7 +152,12 @@ function readHourlyStore() {
   try {
     const raw = JSON.parse(readFileSync(HOURLY_FILE, "utf8"));
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-      return { hours: raw.hours && typeof raw.hours === "object" ? raw.hours : {}, paid: raw.paid && typeof raw.paid === "object" ? raw.paid : {} };
+      const hours = raw.hours && typeof raw.hours === "object" ? raw.hours : {};
+      for (const maps of Object.values(hours)) {
+        if (!maps || typeof maps !== "object") continue;
+        for (const [mapKey, buckets] of Object.entries(maps)) maps[mapKey] = migrateLeagueBuckets(buckets);
+      }
+      return { hours, paid: raw.paid && typeof raw.paid === "object" ? raw.paid : {} };
     }
   } catch { /* no file yet */ }
   return { hours: {}, paid: {} };
@@ -995,12 +998,126 @@ const server = createServer(async (req, res) => {
       const robot = store.robot(data.robotid);
       if (!robot || robot.memberId !== member.id) return send(res, 403, "forbidden", { "Content-Type": "application/json" });
       if (settleRaceHours(store)) store.save();
-      if (!isRobotData(robot.propertyList)) robot.propertyList = EMPTY_ROBOT_PROPLIST;
-      const amount = payCredits(robot);
+      const robots = store.robotsOf(member.id);
+      const balance = memberCredits(member, robots);
+      if (!isRobotData(robot.propertyList)) {
+        robot.propertyList = EMPTY_ROBOT_PROPLIST;
+        syncRobotMoney(robot, balance);
+      }
+      const amount = payQueuedCredits(robot, member, robots);
       if (amount) store.save();
-      const money = robot.ledger ? robot.ledger.money : 0;
+      const money = memberCredits(member, robots);
       const pending = (robot.credits || []).reduce((s, c) => s + (Number(c.amount) || 0), 0);
       return send(res, 200, JSON.stringify({ amount, money, pending }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    }
+
+    // One shared credit balance for the whole account (Regular Garage and Custom Garage).
+    if (pathname === "/credits/balance" && req.method === "GET") {
+      const sid = String(url.searchParams.get("sessionid") || "");
+      const member = store.memberForSession(sid);
+      if (!member) return send(res, 401, JSON.stringify({ error: "login required" }), { "Content-Type": "application/json" });
+      const money = memberCredits(member, store.robotsOf(member.id));
+      return send(res, 200, JSON.stringify({ money }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    }
+
+    // Regular Garage: the robot's actual saved configuration (read only here; it is
+    // saved through the game's authenticated setrobot action).
+    if (pathname === "/garage/regular" && req.method === "GET") {
+      const sid = String(url.searchParams.get("sessionid") || "");
+      const member = store.memberForSession(sid);
+      if (!member) return send(res, 401, JSON.stringify({ error: "login required" }), { "Content-Type": "application/json" });
+      const robot = store.robot(Number(url.searchParams.get("robotid")) || String(url.searchParams.get("robotid") || ""));
+      if (!robot) return send(res, 404, JSON.stringify({ error: "robot not found" }), { "Content-Type": "application/json" });
+      if (robot.memberId !== member.id) return send(res, 403, JSON.stringify({ error: "forbidden" }), { "Content-Type": "application/json" });
+      return send(res, 200, JSON.stringify({ robotid: robot.robotid, robotname: robot.robotname, ...regularConfigOf(robot) }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    }
+
+    // Custom Garage (Racing Garage): owned robots, their regular config, all nine
+    // racing setup slots, the shared credit balance and the racing shop.
+    if (pathname === "/garage/racing" && req.method === "GET") {
+      const sid = String(url.searchParams.get("sessionid") || "");
+      const member = store.memberForSession(sid);
+      if (!member) return send(res, 401, JSON.stringify({ error: "login required" }), { "Content-Type": "application/json" });
+      const owned = store.robotsOf(member.id);
+      const credits = memberCredits(member, owned);
+      const robots = owned.map((r) => {
+        const regular = regularConfigOf(r);
+        return { robotid: r.robotid, robotname: r.robotname, regular, owned: ownedPartsOf(r), setups: setupsOf(store, r) };
+      });
+      return send(res, 200, JSON.stringify({ credits, robots, inventory: inventoryOf(member), shop: RACE_SHOP, leagues: RACE_LEAGUES, slots: RACE_SLOTS }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    }
+
+    // Save one racing setup slot (player's own robot only). The robot's actual
+    // Regular Garage configuration is never changed.
+    if (pathname === "/garage/racing/save" && req.method === "POST") {
+      let data;
+      try {
+        const body = Buffer.from(await readBody(req, 16 * 1024), "latin1").toString("utf8");
+        data = body ? JSON.parse(body) : {};
+      } catch (err) {
+        if (err instanceof TooLarge) { res.setHeader("Connection", "close"); return send(res, 413, JSON.stringify({ error: "too large" }), { "Content-Type": "application/json" }); }
+        return send(res, 400, JSON.stringify({ error: "bad json" }), { "Content-Type": "application/json" });
+      }
+      const member = store.memberForSession(String(data.sessionid || ""));
+      if (!member) return send(res, 401, JSON.stringify({ error: "login required" }), { "Content-Type": "application/json" });
+      const robot = store.robot(Number(data.robotid) || String(data.robotid || ""));
+      if (!robot) return send(res, 404, JSON.stringify({ error: "robot not found" }), { "Content-Type": "application/json" });
+      if (robot.memberId !== member.id) return send(res, 403, JSON.stringify({ error: "forbidden" }), { "Content-Type": "application/json" });
+      const league = String(data.league || "");
+      const slot = Number(data.slot);
+      if (!RACE_LEAGUES.includes(league)) return send(res, 400, JSON.stringify({ error: "bad league" }), { "Content-Type": "application/json" });
+      if (!RACE_SLOTS.includes(slot)) return send(res, 400, JSON.stringify({ error: "bad slot" }), { "Content-Type": "application/json" });
+      const checked = validateRacingSetup(robot, slot, data.setup);
+      if (!checked.ok) return send(res, 400, JSON.stringify({ error: checked.error }), { "Content-Type": "application/json" });
+      const key = setupKey(robot.robotid, league, slot);
+      const existing = store.db.raceSetups[key];
+      const record = { id: existing?.id ?? store.nextId(), memberId: member.id, robotid: robot.robotid, league, slot, ...checked.setup, updatedAt: Date.now() };
+      store.db.raceSetups[key] = record;
+      store.save();
+      return send(res, 200, JSON.stringify({ ok: true, setup: record }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    }
+
+    // Read one saved racing setup (used when starting a race). Ownership checked.
+    if (pathname === "/garage/racing/setup" && req.method === "GET") {
+      const sid = String(url.searchParams.get("sessionid") || "");
+      const member = store.memberForSession(sid);
+      if (!member) return send(res, 401, JSON.stringify({ error: "login required" }), { "Content-Type": "application/json" });
+      const robot = store.robot(Number(url.searchParams.get("robotid")) || String(url.searchParams.get("robotid") || ""));
+      if (!robot) return send(res, 404, JSON.stringify({ error: "robot not found" }), { "Content-Type": "application/json" });
+      if (robot.memberId !== member.id) return send(res, 403, JSON.stringify({ error: "forbidden" }), { "Content-Type": "application/json" });
+      const league = String(url.searchParams.get("league") || "");
+      const slot = Number(url.searchParams.get("slot"));
+      if (!RACE_LEAGUES.includes(league) || !RACE_SLOTS.includes(slot)) return send(res, 400, JSON.stringify({ error: "bad league or slot" }), { "Content-Type": "application/json" });
+      const saved = setupOf(store, robot.robotid, league, slot);
+      if (!saved) return send(res, 200, JSON.stringify({ setup: null }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      const owned = new Set(ownedPartsOf(robot));
+      const parts = [saved.ram, saved.torn, saved.hjul, saved.motor, saved.batteri].filter(Boolean);
+      if (parts.some((p) => !owned.has(p))) return send(res, 200, JSON.stringify({ setup: null }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      return send(res, 200, JSON.stringify({ setup: saved }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    }
+
+    // Racing shop purchase: deducts from the same shared account balance, atomically.
+    if (pathname === "/shop/race/buy" && req.method === "POST") {
+      let data;
+      try {
+        const body = Buffer.from(await readBody(req, 4 * 1024), "latin1").toString("utf8");
+        data = body ? JSON.parse(body) : {};
+      } catch (err) {
+        if (err instanceof TooLarge) { res.setHeader("Connection", "close"); return send(res, 413, JSON.stringify({ error: "too large" }), { "Content-Type": "application/json" }); }
+        return send(res, 400, JSON.stringify({ error: "bad json" }), { "Content-Type": "application/json" });
+      }
+      const member = store.memberForSession(String(data.sessionid || ""));
+      if (!member) return send(res, 401, JSON.stringify({ error: "login required" }), { "Content-Type": "application/json" });
+      const item = shopItem(String(data.item || ""));
+      if (!item) return send(res, 400, JSON.stringify({ error: "unknown item" }), { "Content-Type": "application/json" });
+      const robots = store.robotsOf(member.id);
+      const balance = memberCredits(member, robots);
+      if (balance < item.price) return send(res, 402, JSON.stringify({ error: "Not enough credits", money: balance }), { "Content-Type": "application/json" });
+      member.credits = balance - item.price;
+      const inv = inventoryOf(member);
+      inv[item.id] = (inv[item.id] || 0) + 1;
+      store.save();
+      return send(res, 200, JSON.stringify({ ok: true, money: member.credits, owned: inv[item.id] }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
 
     // Weapon texture overrides (asset editor): GET the saved document, POST the whole

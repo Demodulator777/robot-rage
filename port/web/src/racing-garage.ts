@@ -1,52 +1,83 @@
+// Custom Garage (Racing Garage): prepares owned robots for the three competitive
+// leagues. Every robot has three independent setup slots per league (nine total).
+// All setups live on the server (garage/racing endpoints) and are independent of
+// the Regular Garage configuration (the robot's actual saved data).
 import type { Player } from './director';
 import { sym } from './lingo/values';
 import { parts } from './parts';
-import { getMyRobots, type RaceLeague, RACE_LEAGUES } from './mapdata';
-import { value } from './lingo';
+import {
+  getRacingGarage,
+  saveRacingSetup,
+  buyRacingShopItem,
+  RACE_LEAGUES,
+  type RaceLeague,
+  type RaceSetupValues,
+  type RacingGarageData,
+  type RacingGarageRobot,
+  type SavedRaceSetup,
+} from './mapdata';
 
-interface RacingSetup {
-  ram: string;
-  torn: string;
-  hjul: string;
-  motor: string;
-  batteri: string;
-  pansar: number;
-}
+const LEAGUE_LABEL: Record<RaceLeague, string> = {
+  Beginner: 'Beginner League',
+  Intermediate: 'Intermediate League',
+  Advanced: 'Advanced League',
+};
 
-const SETUP_KEY = (rid: string) => 'rr-race-setups.' + rid;
+const ARMOUR_TABLE: Record<string, [number, number, number, number]> = {
+  r1: [83, 126, 146, 166],
+  r2: [125, 167, 187, 208],
+  r3: [166, 209, 229, 249],
+};
 
-export function getRacingSetup(rid: string, league: RaceLeague): RacingSetup | null {
-  const s = loadSetups(rid);
-  return s[league] ?? null;
-}
-
-function loadSetups(rid: string): Partial<Record<RaceLeague, RacingSetup>> {
-  try {
-    const raw = localStorage.getItem(SETUP_KEY(rid));
-    if (!raw) return {};
-    const o = JSON.parse(raw);
-    return o && typeof o === 'object' ? o : {};
-  } catch { return {}; }
-}
-function saveSetups(rid: string, s: Partial<Record<RaceLeague, RacingSetup>>) {
-  try { localStorage.setItem(SETUP_KEY(rid), JSON.stringify(s)); } catch { /* ignore */ }
+function maxArmour(chassis: string, tower: string): number {
+  const table = ARMOUR_TABLE[chassis];
+  if (!table) return 0;
+  const idx = tower === 't1' ? 1 : tower === 't2' ? 2 : tower === 't3' ? 3 : 0;
+  return table[idx];
 }
 
 function partsByType(typ: string): string[] {
   return Object.keys(parts).filter((k) => parts[k]?.typ === typ);
 }
+
 function fits(partId: string, chassisId: string): boolean {
-  const p = parts[partId];
-  const mon = p?.monteras;
+  const mon = parts[partId]?.monteras;
   if (!Array.isArray(mon)) return true;
   return mon.includes(chassisId);
 }
 
+function partName(id: string): string {
+  if (!id) return 'None';
+  return parts[id]?.namn ? `${parts[id].namn}` : id;
+}
+
+function emptySetup(robot: RacingGarageRobot | undefined, slot: number): RaceSetupValues {
+  const r = robot?.regular;
+  return {
+    name: `Setup ${slot}`,
+    ram: r?.ram || 'r1',
+    torn: r?.torn || '',
+    hjul: r?.hjul || 'h2',
+    motor: r?.motor || 'ma1',
+    batteri: r?.batteri || 'b1',
+    pansar: Number.isFinite(r?.pansar) ? Number(r?.pansar) : 50,
+  };
+}
+
 let playerRef: Player | null = null;
 let dialog: HTMLDialogElement | null = null;
-let robots: { robotid: number; robotname: string }[] = [];
+let data: RacingGarageData | null = null;
+let loading = false;
+let errorMsg = '';
 let selectedRobotId = '';
 let selectedLeague: RaceLeague = 'Beginner';
+let selectedSlot = 1;
+let editor: RaceSetupValues = emptySetup(undefined, 1);
+let dirty = false;
+let message = '';
+let messageKind: 'ok' | 'err' = 'ok';
+let busy = false;
+let loadSeq = 0;
 
 function sid(): string {
   try {
@@ -55,25 +86,12 @@ function sid(): string {
   } catch { return ''; }
 }
 
-function currentSetupFromRobot(robot: any): RacingSetup {
-  try {
-    const pl = robot.getaProp(sym('propertyList'));
-    const rd = pl.getaProp(sym('robotDescription'));
-    const get = (k: string) => {
-      const l = rd.getaProp(sym(k));
-      return (l && typeof l.getAt === 'function') ? String(l.getAt(1)).replace('#', '') : '';
-    };
-    return {
-      ram: get('ram') || 'r1',
-      torn: get('torn') || '',
-      hjul: get('hjul') || 'h2',
-      motor: get('motor') || 'ma1',
-      batteri: get('batteri') || 'b1',
-      pansar: Number(pl.getaProp(sym('pansar'))) || 50,
-    };
-  } catch {
-    return { ram: 'r1', torn: '', hjul: 'h2', motor: 'ma1', batteri: 'b1', pansar: 50 };
-  }
+function currentRobot(): RacingGarageRobot | undefined {
+  return data?.robots.find((r) => String(r.robotid) === selectedRobotId);
+}
+
+function slotSetup(robot: RacingGarageRobot | undefined, league: RaceLeague, slot: number): SavedRaceSetup | null {
+  return robot?.setups?.[league]?.[slot - 1] ?? null;
 }
 
 function ensureStyle() {
@@ -81,24 +99,324 @@ function ensureStyle() {
   const s = document.createElement('style');
   s.id = 'rr-rg-style';
   s.textContent = `
-#racing-garage { width: min(780px, calc(100vw - 24px)); max-height: calc(100dvh - 20px); box-sizing: border-box; padding: 18px 22px 20px; overflow-y: auto; outline: none;
+#racing-garage { width: min(920px, calc(100vw - 24px)); max-height: calc(100dvh - 20px); box-sizing: border-box; padding: 18px 22px 20px; overflow-y: auto; outline: none;
   background: linear-gradient(145deg, #05080f 0%, #0a1020 48%, #070a14 100%); color: #d8f6ff; border: 1px solid rgba(0,255,255,0.55);
   clip-path: polygon(0 14px, 14px 0, calc(100% - 14px) 0, 100% 14px, 100% calc(100% - 14px), calc(100% - 14px) 100%, 14px 100%, 0 calc(100% - 14px));
   font: 13px/1.45 'Segoe UI', sans-serif; }
+#racing-garage::backdrop { background: radial-gradient(circle at center, rgba(0, 40, 60, 0.55), rgba(0, 0, 0, 0.85)); backdrop-filter: blur(2px); }
 #racing-garage header { display:flex; align-items:center; gap:12px; padding-bottom:10px; border-bottom:1px solid rgba(0,255,255,0.25); }
-#racing-garage h2 { margin:0; flex:1; font:900 20px/1 ui-monospace,Consolas,monospace; letter-spacing:0.16em; text-transform:uppercase; color:#6ffcff; }
-#racing-garage .done { padding:5px 14px; background:rgba(0,255,255,0.08); color:#aff; border:1px solid rgba(0,255,255,0.45); border-radius:3px; cursor:pointer; }
+#racing-garage h2 { margin:0; flex:1; font:900 20px/1 ui-monospace,Consolas,monospace; letter-spacing:0.12em; text-transform:uppercase; color:#6ffcff; }
+#racing-garage h3 { margin:14px 0 6px; font:800 11px/1.3 ui-monospace,Consolas,monospace; letter-spacing:0.12em; text-transform:uppercase; color:#ffe66d; }
+#racing-garage .done { padding:5px 14px; background:rgba(0,255,255,0.08); color:#aff; border:1px solid rgba(0,255,255,0.45); border-radius:3px; cursor:pointer; font:700 11px/1 ui-monospace,Consolas,monospace; letter-spacing:0.08em; text-transform:uppercase; }
+#racing-garage .done:hover { background:#6ffcff; color:#061018; }
+#racing-garage .credits { padding:5px 12px; border:1px solid rgba(255,220,60,0.55); border-radius:3px; color:#ffe66d; font:800 13px/1 ui-monospace,Consolas,monospace; background:rgba(60,45,0,0.35); white-space:nowrap; }
+#racing-garage .note { color:#7f9fb0; font-size:12px; margin:8px 0; }
+#racing-garage .subtitle { color:#9fe9f5; font-size:12px; margin:8px 0 4px; }
 #racing-garage .row { display:flex; align-items:center; gap:10px; margin:8px 0; flex-wrap:wrap; }
-#racing-garage label { color:#9fe9f5; font:700 11px/1 ui-monospace,Consolas,monospace; text-transform:uppercase; letter-spacing:0.08em; min-width:90px; }
-#racing-garage select { padding:5px 8px; background:rgba(0,30,45,0.85); color:#d8f6ff; border:1px solid rgba(0,255,255,0.4); border-radius:2px; }
-#racing-garage .leagues { display:flex; gap:6px; margin:10px 0; }
-#racing-garage .league { padding:5px 12px; border:1px solid rgba(0,255,255,0.32); border-radius:2px; background:rgba(0,30,45,0.55); color:#9fe9f5; cursor:pointer; font:700 11px/1 ui-monospace,Consolas,monospace; text-transform:uppercase; letter-spacing:0.08em; }
-#racing-garage .league.on { background:linear-gradient(135deg,#ffe45c,#ffb300); color:#1a1200; }
+#racing-garage label { color:#9fe9f5; font:700 11px/1 ui-monospace,Consolas,monospace; text-transform:uppercase; letter-spacing:0.08em; min-width:100px; }
+#racing-garage select, #racing-garage input[type=text], #racing-garage input[type=number] { padding:5px 8px; background:rgba(0,30,45,0.85); color:#d8f6ff; border:1px solid rgba(0,255,255,0.4); border-radius:2px; font:600 13px/1.3 ui-monospace,Consolas,monospace; }
+#racing-garage input[type=text] { flex:1; min-width:160px; }
+#racing-garage .robot-select { min-width:220px; }
+#racing-garage .robot-box { display:flex; align-items:center; gap:12px; padding:8px 10px; border:1px solid rgba(0,255,255,0.2); border-radius:3px; background:rgba(0,25,40,0.4); }
+#racing-garage .robot-box canvas { background:rgba(0,10,18,0.6); border-radius:3px; flex:none; }
+#racing-garage .robot-info { flex:1; font-size:12px; color:#bfeef8; }
+#racing-garage .robot-info b { color:#fff; font-size:13px; }
+#racing-garage .setup-info { color:#ffd866; font:700 12px/1.4 ui-monospace,Consolas,monospace; margin:6px 0; }
+#racing-garage .leagues { display:flex; gap:6px; margin:10px 0; flex-wrap:wrap; }
+#racing-garage .league, #racing-garage .slot-btn { padding:6px 12px; border:1px solid rgba(0,255,255,0.32); border-radius:2px; background:rgba(0,30,45,0.55); color:#9fe9f5; cursor:pointer; font:700 11px/1 ui-monospace,Consolas,monospace; letter-spacing:0.06em; text-transform:uppercase; }
+#racing-garage .league.on { background:linear-gradient(135deg,#ffe45c,#ffb300); color:#1a1200; border-color:#fff3a0; }
+#racing-garage .slots { display:flex; gap:8px; margin:8px 0 10px; flex-wrap:wrap; }
+#racing-garage .slot-btn { text-transform:none; letter-spacing:0.02em; }
+#racing-garage .slot-btn.on { background:linear-gradient(135deg,#00e5ff,#0090ff); color:#03131a; border-color:#9ff; }
+#racing-garage .slot-btn .slot-num { opacity:0.75; margin-right:4px; }
+#racing-garage .slot-btn:disabled { opacity:0.5; cursor:default; }
 #racing-garage .btn { padding:6px 14px; border:1px solid rgba(0,255,255,0.45); border-radius:2px; background:rgba(0,255,255,0.08); color:#aff; cursor:pointer; font:700 11px/1 ui-monospace,Consolas,monospace; text-transform:uppercase; letter-spacing:0.08em; }
 #racing-garage .btn:hover { background:#6ffcff; color:#061018; }
-#racing-garage .msg { color:#7f9fb0; font-size:12px; margin:8px 0; }
-  `;
+#racing-garage .btn.primary { background:linear-gradient(135deg,#ffe45c,#ffb300); color:#1a1200; border-color:#fff3a0; }
+#racing-garage .btn:disabled { opacity:0.5; cursor:default; }
+#racing-garage .msg { color:#7f9fb0; font-size:12px; margin:8px 0; min-height:16px; }
+#racing-garage .msg.ok { color:#8dffb0; }
+#racing-garage .msg.err { color:#ff8d8d; }
+#racing-garage .editor { padding:10px 12px; border:1px solid rgba(0,255,255,0.22); border-radius:3px; background:rgba(0,18,30,0.45); }
+#racing-garage .hint-inline { color:#6c8796; font-size:11px; }
+#racing-garage .shop { margin-top:14px; }
+#racing-garage .shop-row { display:flex; align-items:center; gap:10px; padding:5px 0; border-bottom:1px solid rgba(0,255,255,0.08); }
+#racing-garage .shop-name { flex:1; color:#d8f6ff; }
+#racing-garage .shop-desc { color:#7f9fb0; font-size:11px; margin-left:8px; }
+#racing-garage .shop-price { color:#ffe66d; font:700 12px/1 ui-monospace,Consolas,monospace; }
+#racing-garage .shop-owned { color:#8dffb0; font:700 11px/1 ui-monospace,Consolas,monospace; min-width:60px; text-align:right; }
+#racing-garage .shop-row .btn { padding:4px 10px; }
+#racing-garage .loading { color:#9fe9f5; padding:16px 0; }
+#racing-garage::-webkit-scrollbar { width:8px; }
+#racing-garage::-webkit-scrollbar-thumb { background:linear-gradient(#00f0ff,#ff4ad8); border-radius:4px; }
+`;
   document.head.append(s);
+}
+
+function drawRobotPreview(canvas: HTMLCanvasElement, robot: RacingGarageRobot) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  const ram = robot.regular.ram || 'r1';
+  const hjul = robot.regular.hjul || 'h2';
+  const torn = robot.regular.torn || '';
+  const bodyW = ram === 'r3' ? 76 : ram === 'r2' ? 62 : 48;
+  const bodyH = ram === 'r3' ? 34 : ram === 'r2' ? 28 : 22;
+  const cx = w / 2;
+  const cy = h / 2 + 4;
+  // wheels
+  const wheelCount = hjul === 'h1' ? 3 : hjul === 'h3' || hjul === 'h5' ? 6 : 4;
+  ctx.fillStyle = hjul === 'h6' ? '#7fd7ff' : '#2b3a46';
+  ctx.strokeStyle = '#9fe9f5';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < wheelCount; i++) {
+    const side = i < Math.ceil(wheelCount / 2) ? -1 : 1;
+    const idx = i % Math.ceil(wheelCount / 2);
+    const perSide = Math.ceil(wheelCount / 2);
+    const x = cx + side * (bodyW / 2 + 4);
+    const y = cy - bodyH / 2 + 4 + (perSide === 1 ? bodyH / 2 - 4 : (idx * (bodyH - 4)) / (perSide - 1));
+    ctx.beginPath();
+    ctx.arc(x, y, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  // chassis
+  const grad = ctx.createLinearGradient(cx - bodyW / 2, cy - bodyH / 2, cx + bodyW / 2, cy + bodyH / 2);
+  grad.addColorStop(0, ram === 'r3' ? '#e58bff' : ram === 'r2' ? '#7fd7ff' : '#8dffb0');
+  grad.addColorStop(1, '#0b3a52');
+  ctx.fillStyle = grad;
+  ctx.strokeStyle = '#d8f6ff';
+  ctx.beginPath();
+  ctx.roundRect(cx - bodyW / 2, cy - bodyH / 2, bodyW, bodyH, 5);
+  ctx.fill();
+  ctx.stroke();
+  // tower
+  if (torn) {
+    const tw = torn === 't3' ? 28 : torn === 't2' ? 20 : 14;
+    const th = torn === 't3' ? 14 : torn === 't2' ? 11 : 8;
+    ctx.fillStyle = '#ffd866';
+    ctx.beginPath();
+    ctx.roundRect(cx - tw / 2, cy - bodyH / 2 - th, tw, th, 3);
+    ctx.fill();
+    ctx.stroke();
+  }
+  // front marker
+  ctx.fillStyle = '#00f0ff';
+  ctx.fillRect(cx + bodyW / 2 - 4, cy - 3, 4, 6);
+}
+
+function renderShop() {
+  const box = document.getElementById('rg-shop');
+  if (!box || !data) return;
+  box.replaceChildren();
+  for (const item of data.shop) {
+    const row = document.createElement('div');
+    row.className = 'shop-row';
+    const name = document.createElement('span');
+    name.className = 'shop-name';
+    name.textContent = item.name;
+    const desc = document.createElement('span');
+    desc.className = 'shop-desc';
+    desc.textContent = item.description;
+    name.append(desc);
+    const price = document.createElement('span');
+    price.className = 'shop-price';
+    price.textContent = `${item.price} cr`;
+    const owned = document.createElement('span');
+    owned.className = 'shop-owned';
+    owned.textContent = `Owned: ${data.inventory[item.id] || 0}`;
+    const buy = document.createElement('button');
+    buy.type = 'button';
+    buy.className = 'btn';
+    buy.textContent = 'Buy';
+    buy.disabled = busy || data.credits < item.price;
+    buy.title = data.credits < item.price ? 'Not enough credits' : `Buy for ${item.price} credits`;
+    buy.addEventListener('click', async () => {
+      if (!data || busy) return;
+      const s = sid();
+      if (!s) return;
+      const itemId = item.id;
+      buy.disabled = true;
+      buy.textContent = '…';
+      const res = await buyRacingShopItem(s, itemId);
+      if (!res.ok) {
+        setMessage(res.error, 'err');
+        renderShop();
+        return;
+      }
+      data.credits = res.money;
+      data.inventory[itemId] = res.owned;
+      updateBalance();
+      setMessage(`Bought ${item.name}. Shared balance: ${res.money} credits.`, 'ok');
+      renderShop();
+    });
+    row.append(name, price, owned, buy);
+    box.append(row);
+  }
+}
+
+function updateBalance() {
+  const el = document.getElementById('rg-credits');
+  if (el && data) el.textContent = `Credits: ${data.credits}`;
+}
+
+function setMessage(text: string, kind: 'ok' | 'err' = 'ok') {
+  message = text;
+  messageKind = kind;
+  const el = document.getElementById('rg-msg');
+  if (el) {
+    el.textContent = text;
+    el.className = 'msg ' + kind;
+  }
+}
+
+function updateDirtyIndicator() {
+  const el = document.getElementById('rg-dirty');
+  if (el) el.textContent = dirty ? 'Unsaved changes' : '';
+}
+
+function loadSlotToEditor() {
+  const robot = currentRobot();
+  const saved = slotSetup(robot, selectedLeague, selectedSlot);
+  if (saved) {
+    editor = {
+      name: saved.name || `Setup ${selectedSlot}`,
+      ram: saved.ram,
+      torn: saved.torn || '',
+      hjul: saved.hjul,
+      motor: saved.motor,
+      batteri: saved.batteri,
+      pansar: Number(saved.pansar) || 0,
+    };
+  } else {
+    editor = emptySetup(robot, selectedSlot);
+  }
+  dirty = false;
+}
+
+async function loadGarage() {
+  const seq = ++loadSeq;
+  const s = sid();
+  data = null;
+  loading = true;
+  errorMsg = '';
+  message = '';
+  dirty = false;
+  render();
+  if (!s) {
+    loading = false;
+    errorMsg = 'Log in to use the Racing Garage.';
+    render();
+    return;
+  }
+  const res = await getRacingGarage(s);
+  if (seq !== loadSeq) return;
+  loading = false;
+  if (!res.ok) {
+    errorMsg = res.error;
+    render();
+    return;
+  }
+  data = res.data;
+  if (!data.robots.length) {
+    selectedRobotId = '';
+    render();
+    return;
+  }
+  if (!data.robots.some((r) => String(r.robotid) === selectedRobotId)) selectedRobotId = String(data.robots[0].robotid);
+  if (!data.leagues.includes(selectedLeague)) selectedLeague = data.leagues[0] ?? RACE_LEAGUES[0];
+  if (!data.slots.includes(selectedSlot)) selectedSlot = data.slots[0] ?? 1;
+  loadSlotToEditor();
+  render();
+}
+
+function guardDirty(): boolean {
+  if (!dirty) return true;
+  return window.confirm('You have unsaved changes in this setup. Discard them?');
+}
+
+function selectRobot(id: string) {
+  if (id === selectedRobotId) return;
+  if (!guardDirty()) { render(); return; }
+  selectedRobotId = id;
+  loadSlotToEditor();
+  message = '';
+  render();
+}
+
+function selectLeague(league: RaceLeague) {
+  if (league === selectedLeague) return;
+  if (!guardDirty()) { render(); return; }
+  selectedLeague = league;
+  loadSlotToEditor();
+  message = '';
+  render();
+}
+
+function selectSlot(slot: number) {
+  if (slot === selectedSlot) return;
+  if (!guardDirty()) { render(); return; }
+  selectedSlot = slot;
+  loadSlotToEditor();
+  message = '';
+  render();
+}
+
+function partSelect(
+  label: string,
+  field: keyof RaceSetupValues,
+  typ: string,
+  owned: string[],
+  allowNone = false,
+): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'row';
+  const lab = document.createElement('label');
+  lab.textContent = label;
+  const sel = document.createElement('select');
+  const current = String(editor[field] ?? '');
+  const chassis = editor.ram || 'r1';
+  const opts: { id: string; owned: boolean; fit: boolean }[] = [];
+  if (allowNone) opts.push({ id: '', owned: true, fit: true });
+  for (const id of partsByType(typ)) {
+    if (parts[id]?.typ === 'paket') continue;
+    opts.push({ id, owned: owned.includes(id), fit: fits(id, chassis) });
+  }
+  if (current && !opts.some((o) => o.id === current)) {
+    opts.unshift({ id: current, owned: false, fit: fits(current, chassis) });
+  }
+  for (const opt of opts) {
+    if (!opt.owned || !opt.fit) {
+      if (opt.id !== current) continue;
+    }
+    const o = document.createElement('option');
+    o.value = opt.id;
+    o.textContent = opt.id === '' ? 'None' : `${partName(opt.id)}${opt.owned ? '' : ' (not owned)'}${opt.fit ? '' : ' (does not fit)'}`;
+    if (opt.id === current) o.selected = true;
+    sel.append(o);
+  }
+  if (!opts.some((o) => o.id === current && o.owned && o.fit) && current) {
+    // keep the current value selectable so the user can see what is wrong
+    sel.value = current;
+  }
+  sel.addEventListener('change', () => {
+    if (field === 'ram' || field === 'torn') {
+      (editor as any)[field] = sel.value;
+      // keep armor within the new limit
+      const max = maxArmour(editor.ram, editor.torn);
+      if (editor.pansar > max) editor.pansar = max;
+      dirty = true;
+      render();
+    } else {
+      (editor as any)[field] = sel.value;
+      dirty = true;
+      updateDirtyIndicator();
+    }
+  });
+  row.append(lab, sel);
+  return row;
 }
 
 function render() {
@@ -106,161 +424,325 @@ function render() {
   dialog.replaceChildren();
   const header = document.createElement('header');
   const title = document.createElement('h2');
-  title.textContent = 'Racing Garage';
+  title.textContent = 'Custom Garage · Racing Garage';
+  header.append(title);
+  if (data) {
+    const credits = document.createElement('span');
+    credits.className = 'credits';
+    credits.id = 'rg-credits';
+    credits.textContent = `Credits: ${data.credits}`;
+    header.append(credits);
+  }
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'done';
   close.textContent = 'Close';
   close.addEventListener('click', () => dialog?.close());
-  header.append(title, close);
+  header.append(close);
+  dialog.append(header);
 
-  if (!sid()) {
-    const m = document.createElement('div');
-    m.className = 'msg';
-    m.textContent = 'Log in to use the racing garage.';
-    dialog.append(header, m);
+  const note = document.createElement('div');
+  note.className = 'note';
+  note.textContent = 'Racing setups only. Your actual robots and configurations stay unchanged in the Regular Garage.';
+  dialog.append(note);
+
+  if (loading) {
+    const l = document.createElement('div');
+    l.className = 'loading';
+    l.textContent = 'Loading your robots…';
+    dialog.append(l);
     return;
   }
 
-  const rRow = document.createElement('div');
-  rRow.className = 'row';
-  const rLabel = document.createElement('label');
-  rLabel.textContent = 'Robot';
-  const rSelect = document.createElement('select');
-  for (const r of robots) {
+  if (errorMsg && !data) {
+    const m = document.createElement('div');
+    m.className = 'msg err';
+    m.textContent = errorMsg;
+    dialog.append(m);
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'btn';
+    retry.textContent = 'Retry';
+    retry.addEventListener('click', () => void loadGarage());
+    dialog.append(retry);
+    return;
+  }
+
+  if (!data) return;
+
+  if (!data.robots.length) {
+    const m = document.createElement('div');
+    m.className = 'msg';
+    m.textContent = 'You have no robots yet. Create one in the game first.';
+    dialog.append(m);
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'btn';
+    retry.textContent = 'Refresh';
+    retry.addEventListener('click', () => void loadGarage());
+    dialog.append(retry);
+    return;
+  }
+
+  const robot = currentRobot();
+  if (!robot) return;
+
+  // Robot selector and visual preview
+  const robotRow = document.createElement('div');
+  robotRow.className = 'row';
+  const robotLabel = document.createElement('label');
+  robotLabel.textContent = 'Robot';
+  const robotSelect = document.createElement('select');
+  robotSelect.className = 'robot-select';
+  robotSelect.id = 'rg-robot';
+  for (const r of data.robots) {
     const o = document.createElement('option');
     o.value = String(r.robotid);
     o.textContent = r.robotname;
-    rSelect.append(o);
+    if (String(r.robotid) === selectedRobotId) o.selected = true;
+    robotSelect.append(o);
   }
-  if (!selectedRobotId && robots[0]) selectedRobotId = String(robots[0].robotid);
-  rSelect.value = selectedRobotId;
-  rSelect.addEventListener('change', () => { selectedRobotId = rSelect.value; renderEditor(); });
-  rRow.append(rLabel, rSelect);
+  robotSelect.addEventListener('change', () => selectRobot(robotSelect.value));
+  robotRow.append(robotLabel, robotSelect);
+  dialog.append(robotRow);
 
-  const lTabs = document.createElement('div');
-  lTabs.className = 'leagues';
-  for (const lg of RACE_LEAGUES) {
+  const robotBox = document.createElement('div');
+  robotBox.className = 'robot-box';
+  const canvas = document.createElement('canvas');
+  canvas.width = 150;
+  canvas.height = 78;
+  canvas.setAttribute('aria-label', `${robot.robotname} preview`);
+  drawRobotPreview(canvas, robot);
+  const info = document.createElement('div');
+  info.className = 'robot-info';
+  const nameLine = document.createElement('b');
+  nameLine.textContent = robot.robotname;
+  const reg = robot.regular;
+  const summary = document.createElement('div');
+  summary.textContent = `Regular Garage: ${partName(reg.ram)} · ${partName(reg.motor)} · ${partName(reg.hjul)} · ${partName(reg.batteri)} · Armor ${reg.pansar}`;
+  info.append(nameLine, summary);
+  robotBox.append(canvas, info);
+  dialog.append(robotBox);
+
+  // League tabs
+  const leagueTabs = document.createElement('div');
+  leagueTabs.className = 'leagues';
+  for (const lg of data.leagues) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'league' + (lg === selectedLeague ? ' on' : '');
-    b.textContent = lg;
-    b.addEventListener('click', () => { selectedLeague = lg; render(); });
-    lTabs.append(b);
+    b.textContent = LEAGUE_LABEL[lg] ?? lg;
+    b.addEventListener('click', () => selectLeague(lg));
+    leagueTabs.append(b);
   }
+  dialog.append(leagueTabs);
 
-  const editor = document.createElement('div');
-  editor.id = 'rg-editor';
+  // Setup slots (three per league)
+  const slotsTitle = document.createElement('h3');
+  slotsTitle.textContent = `${LEAGUE_LABEL[selectedLeague] ?? selectedLeague} — setup slots`;
+  dialog.append(slotsTitle);
+  const slots = document.createElement('div');
+  slots.className = 'slots';
+  for (const slot of data.slots) {
+    const saved = slotSetup(robot, selectedLeague, slot);
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'slot-btn' + (slot === selectedSlot ? ' on' : '');
+    b.disabled = busy;
+    const num = document.createElement('span');
+    num.className = 'slot-num';
+    num.textContent = `Setup ${slot}:`;
+    b.append(num, document.createTextNode(saved ? saved.name : 'Empty'));
+    b.addEventListener('click', () => selectSlot(slot));
+    slots.append(b);
+  }
+  dialog.append(slots);
+
+  const savedNow = slotSetup(robot, selectedLeague, selectedSlot);
+  const setupInfo = document.createElement('div');
+  setupInfo.className = 'setup-info';
+  setupInfo.textContent = `Selected: ${robot.robotname} · ${LEAGUE_LABEL[selectedLeague] ?? selectedLeague} · Setup ${selectedSlot}${savedNow ? ` (${savedNow.name})` : ' (empty)'}`;
+  dialog.append(setupInfo);
+
+  // Editor
+  const editorBox = document.createElement('div');
+  editorBox.className = 'editor';
+
+  const nameRow = document.createElement('div');
+  nameRow.className = 'row';
+  const nameLabel = document.createElement('label');
+  nameLabel.textContent = 'Setup name';
+  const nameInput = document.createElement('input');
+  nameInput.type = 'text';
+  nameInput.id = 'rg-name';
+  nameInput.maxLength = 40;
+  nameInput.value = editor.name;
+  nameInput.placeholder = `Setup ${selectedSlot}`;
+  nameInput.addEventListener('input', () => {
+    editor.name = nameInput.value;
+    dirty = true;
+    updateDirtyIndicator();
+  });
+  nameRow.append(nameLabel, nameInput);
+  editorBox.append(nameRow);
+
+  const owned = robot.owned || [];
+  const chassisSel = partSelect('Chassis', 'ram', 'ram', owned);
+  const chassisEl = chassisSel.querySelector('select') as HTMLSelectElement | null;
+  if (chassisEl) chassisEl.id = 'rg-ram';
+  editorBox.append(chassisSel);
+
+  const towerSel = partSelect('Tower (optional)', 'torn', 'torn', owned, true);
+  const towerEl = towerSel.querySelector('select') as HTMLSelectElement | null;
+  if (towerEl) towerEl.id = 'rg-torn';
+  editorBox.append(towerSel);
+
+  const engineSel = partSelect('Engine', 'motor', 'motor', owned);
+  editorBox.append(engineSel);
+  const wheelsSel = partSelect('Wheels', 'hjul', 'hjul', owned);
+  editorBox.append(wheelsSel);
+  const batterySel = partSelect('Battery', 'batteri', 'batteri', owned);
+  editorBox.append(batterySel);
+
+  const maxA = maxArmour(editor.ram, editor.torn);
+  const armourRow = document.createElement('div');
+  armourRow.className = 'row';
+  const armourLabel = document.createElement('label');
+  armourLabel.textContent = 'Armor';
+  const armourInput = document.createElement('input');
+  armourInput.type = 'number';
+  armourInput.id = 'rg-pansar';
+  armourInput.min = '0';
+  armourInput.max = String(maxA);
+  armourInput.value = String(Math.min(editor.pansar, maxA));
+  armourInput.addEventListener('input', () => {
+    const v = Number(armourInput.value);
+    editor.pansar = Number.isFinite(v) ? v : 0;
+    dirty = true;
+    updateDirtyIndicator();
+  });
+  const armourHint = document.createElement('span');
+  armourHint.className = 'hint-inline';
+  armourHint.textContent = `0–${maxA} for this chassis and tower`;
+  armourRow.append(armourLabel, armourInput, armourHint);
+  editorBox.append(armourRow);
+
+  const msgEl = document.createElement('div');
+  msgEl.id = 'rg-msg';
+  msgEl.className = 'msg ' + messageKind;
+  msgEl.textContent = message;
+  editorBox.append(msgEl);
 
   const btnRow = document.createElement('div');
   btnRow.className = 'row';
+  const dirtyEl = document.createElement('span');
+  dirtyEl.id = 'rg-dirty';
+  dirtyEl.className = 'hint-inline';
+  dirtyEl.textContent = dirty ? 'Unsaved changes' : '';
+
   const saveBtn = document.createElement('button');
   saveBtn.type = 'button';
-  saveBtn.className = 'btn';
-  saveBtn.textContent = 'Save setup';
-  saveBtn.addEventListener('click', () => saveEditor());
-  const loadBtn = document.createElement('button');
-  loadBtn.type = 'button';
-  loadBtn.className = 'btn';
-  loadBtn.textContent = 'Load from robot';
-  loadBtn.addEventListener('click', () => loadFromRobot());
-  btnRow.append(saveBtn, loadBtn);
+  saveBtn.className = 'btn primary';
+  saveBtn.textContent = busy ? 'Saving…' : 'Save setup';
+  saveBtn.disabled = busy;
+  saveBtn.addEventListener('click', () => void saveEditor());
 
-  dialog.append(header, rRow, lTabs, editor, btnRow);
-  renderEditor();
+  const loadRegBtn = document.createElement('button');
+  loadRegBtn.type = 'button';
+  loadRegBtn.className = 'btn';
+  loadRegBtn.textContent = 'Load from Regular Garage robot';
+  loadRegBtn.disabled = busy;
+  loadRegBtn.addEventListener('click', () => {
+    const r = robot.regular;
+    editor = {
+      name: `Setup ${selectedSlot}`,
+      ram: r.ram || 'r1',
+      torn: r.torn || '',
+      hjul: r.hjul || 'h2',
+      motor: r.motor || 'ma1',
+      batteri: r.batteri || 'b1',
+      pansar: Math.min(Number(r.pansar) || 50, maxArmour(r.ram || 'r1', r.torn || '')),
+    };
+    dirty = true;
+    setMessage('Loaded the Regular Garage configuration into the editor. Save to store it in this racing slot.', 'ok');
+    render();
+  });
+
+  const resetBtn = document.createElement('button');
+  resetBtn.type = 'button';
+  resetBtn.className = 'btn';
+  resetBtn.textContent = savedNow ? 'Reload saved setup' : 'Reset';
+  resetBtn.disabled = busy;
+  resetBtn.addEventListener('click', () => {
+    if (dirty && !window.confirm('Discard the unsaved changes in this setup?')) return;
+    loadSlotToEditor();
+    message = '';
+    render();
+  });
+
+  btnRow.append(saveBtn, loadRegBtn, resetBtn, dirtyEl);
+  editorBox.append(btnRow);
+  dialog.append(editorBox);
+
+  // Racing shop: uses the same shared credit balance as the Regular Garage.
+  const shopTitle = document.createElement('h3');
+  shopTitle.textContent = 'Racing shop — shared credits';
+  dialog.append(shopTitle);
+  const shopHint = document.createElement('div');
+  shopHint.className = 'note';
+  shopHint.textContent = 'Purchases come out of the same credit balance as the Regular Garage.';
+  dialog.append(shopHint);
+  const shopBox = document.createElement('div');
+  shopBox.className = 'shop';
+  shopBox.id = 'rg-shop';
+  dialog.append(shopBox);
+  renderShop();
 }
 
-function getEditorValues(): RacingSetup {
-  const g = (id: string) => (document.getElementById(id) as HTMLSelectElement)?.value || '';
-  return {
-    ram: g('rg-ram'),
-    torn: g('rg-torn'),
-    hjul: g('rg-hjul'),
-    motor: g('rg-motor'),
-    batteri: g('rg-batteri'),
-    pansar: Number((document.getElementById('rg-pansar') as HTMLInputElement)?.value || 50),
+async function saveEditor() {
+  if (!data || busy) return;
+  const robot = currentRobot();
+  const s = sid();
+  if (!robot || !s) return;
+  const existing = slotSetup(robot, selectedLeague, selectedSlot);
+  if (existing && !window.confirm(`Overwrite the saved setup "${existing.name}" in Setup ${selectedSlot} (${LEAGUE_LABEL[selectedLeague] ?? selectedLeague})?`)) return;
+  const max = maxArmour(editor.ram, editor.torn);
+  const pansar = Math.max(0, Math.min(Math.round(Number(editor.pansar) || 0), max));
+  const payload: RaceSetupValues = {
+    name: (editor.name || '').trim() || `Setup ${selectedSlot}`,
+    ram: editor.ram,
+    torn: editor.torn,
+    hjul: editor.hjul,
+    motor: editor.motor,
+    batteri: editor.batteri,
+    pansar,
   };
-}
-
-function renderEditor() {
-  const editor = document.getElementById('rg-editor');
-  if (!editor) return;
-  editor.replaceChildren();
-  const setups = selectedRobotId ? loadSetups(selectedRobotId) : {};
-  const cur = setups[selectedLeague] || null;
-
-  const chassis = cur?.ram || 'r1';
-  const mkSelect = (id: string, label: string, type: string, value: string) => {
-    const row = document.createElement('div');
-    row.className = 'row';
-    const lab = document.createElement('label');
-    lab.textContent = label;
-    const sel = document.createElement('select');
-    sel.id = id;
-    const chassisVal = (document.getElementById('rg-ram') as HTMLSelectElement)?.value || chassis;
-    for (const pid of partsByType(type)) {
-      if (type !== 'ram' && !fits(pid, type === 'ram' ? pid : chassisVal)) continue;
-      // filter by selected chassis for non-ram
-      if (type !== 'ram') {
-        const c = (document.getElementById('rg-ram') as HTMLSelectElement)?.value || chassis;
-        if (!fits(pid, c)) continue;
-      }
-      const o = document.createElement('option');
-      o.value = pid;
-      o.textContent = `${parts[pid].namn} (${pid})`;
-      if (pid === value) o.selected = true;
-      sel.append(o);
-    }
-    row.append(lab, sel);
-    editor.append(row);
+  busy = true;
+  setMessage('Saving…', 'ok');
+  render();
+  const res = await saveRacingSetup(s, robot.robotid, selectedLeague, selectedSlot, payload);
+  busy = false;
+  if (!res.ok) {
+    message = res.error;
+    messageKind = 'err';
+    render();
+    return;
+  }
+  if (!robot.setups[selectedLeague]) robot.setups[selectedLeague] = [];
+  robot.setups[selectedLeague][selectedSlot - 1] = res.setup;
+  editor = {
+    name: res.setup.name,
+    ram: res.setup.ram,
+    torn: res.setup.torn || '',
+    hjul: res.setup.hjul,
+    motor: res.setup.motor,
+    batteri: res.setup.batteri,
+    pansar: Number(res.setup.pansar) || 0,
   };
-
-  mkSelect('rg-ram', 'Chassis', 'ram', cur?.ram || chassis);
-  mkSelect('rg-torn', 'Tower', 'torn', cur?.torn || '');
-  mkSelect('rg-hjul', 'Wheels', 'hjul', cur?.hjul || 'h2');
-  mkSelect('rg-motor', 'Motor', 'motor', cur?.motor || 'ma1');
-  mkSelect('rg-batteri', 'Battery', 'batteri', cur?.batteri || 'b1');
-
-  const aRow = document.createElement('div');
-  aRow.className = 'row';
-  const aLab = document.createElement('label');
-  aLab.textContent = 'Armor';
-  const aInput = document.createElement('input');
-  aInput.type = 'number';
-  aInput.id = 'rg-pansar';
-  aInput.value = String(cur?.pansar ?? 50);
-  aInput.style.cssText = 'padding:5px 8px;background:rgba(0,30,45,0.85);color:#d8f6ff;border:1px solid rgba(0,255,255,0.4);border-radius:2px;';
-  aRow.append(aLab, aInput);
-  editor.append(aRow);
-
-  const note = document.createElement('div');
-  note.className = 'msg';
-  note.textContent = cur ? 'Saved setup loaded.' : 'No saved setup for this league yet.';
-  editor.append(note);
-}
-
-function saveEditor() {
-  if (!selectedRobotId) return;
-  const setups = loadSetups(selectedRobotId);
-  setups[selectedLeague] = getEditorValues();
-  saveSetups(selectedRobotId, setups);
-  renderEditor();
-}
-
-async function loadFromRobot() {
-  if (!selectedRobotId || !sid()) return;
-  try {
-    const body = new URLSearchParams({ action: 'getrobot', sessionid: sid(), robotid: selectedRobotId });
-    const r = await fetch('/api/main.asp', { method: 'POST', body });
-    const text = await r.text();
-    const robot = value(text) as any;
-    if (!robot) return;
-    const setup = currentSetupFromRobot(robot);
-    const setups = loadSetups(selectedRobotId);
-    setups[selectedLeague] = setup;
-    saveSetups(selectedRobotId, setups);
-    renderEditor();
-  } catch { /* ignore */ }
+  dirty = false;
+  message = `Saved "${res.setup.name}" to Setup ${selectedSlot} (${LEAGUE_LABEL[selectedLeague] ?? selectedLeague}). The Regular Garage robot did not change.`;
+  messageKind = 'ok';
+  render();
 }
 
 export function openRacingGarage() {
@@ -268,20 +750,15 @@ export function openRacingGarage() {
     ensureStyle();
     dialog = document.createElement('dialog');
     dialog.id = 'racing-garage';
+    dialog.setAttribute('aria-label', 'Custom Garage');
+    dialog.tabIndex = -1;
     document.body.append(dialog);
   }
-  render();
-  try { dialog.showModal(); } catch { /* ignore */ }
+  try { dialog.showModal(); } catch { /* already open */ }
+  void loadGarage();
 }
 
 export function installRacingGarage(player: Player) {
   playerRef = player;
-  const s = sid();
-  if (s) {
-    getMyRobots(s).then((rs) => {
-      robots = rs.map((r: any) => ({ robotid: r.robotid, robotname: r.robotname }));
-      if (robots[0] && !selectedRobotId) selectedRobotId = String(robots[0].robotid);
-    }).catch(() => {});
-  }
   (window as any).__openRacingGarage = openRacingGarage;
 }

@@ -30,7 +30,7 @@ import { LList, LPropList, TAB, item, itemCount, lingoString, propList, setItemD
 import './movies';
 import { createPartDescription } from './movies/robotwars/s049-part-description';
 import { cleanupLapRace, installCustomMap2D, resetCustomMap, useMap } from './custommap';
-import { deserializeMap, findMap, mapsReady, refreshMaps, serializeMap, ensureMapSession, ensureAdminToken, type GameMap } from './mapdata';
+import { deserializeMap, findMap, mapsReady, refreshMaps, serializeMap, ensureMapSession, ensureAdminToken, getRacingSetupForRace, type GameMap } from './mapdata';
 import { propsReady, refreshProps as refreshPropsFromServer, getProp } from './propdata';
 import { isCustomProp, isGeneratedProp } from './props3d';
 import { openMapEditor } from './editor';
@@ -180,23 +180,27 @@ async function main() {
     }
     if (!account) account = await login(query.get('user') ?? 'tester@home.lan', query.get('pass') ?? 'rage2005', query.get('robot'));
   }
-  // Apply a racing setup override (from the racing garage) without touching the saved robot.
+  // Apply the selected racing setup from the server (Custom Garage) in memory only,
+  // without touching the robot's saved Regular Garage configuration.
   if (account?.robot) {
     try {
-      const raw = sessionStorage.getItem('rr_race_setup_override');
-      if (raw) {
-        const o = JSON.parse(raw);
-        const rd = prop(account.robot, 'robotDescription') as LPropList;
-        if (rd instanceof LPropList) {
-          rd.setaProp(sym('ram'), new LList([sym(o.ram)]));
-          rd.setaProp(sym('torn'), new LList(o.torn ? [sym(o.torn)] : []));
-          rd.setaProp(sym('hjul'), new LList([sym(o.hjul)]));
-          rd.setaProp(sym('motor'), new LList([sym(o.motor)]));
-          rd.setaProp(sym('batteri'), new LList([sym(o.batteri)]));
+      const league = query.get('rl') || '';
+      const slot = Number(query.get('rs') || 0);
+      const rid = Number(prop(account.robot, 'robotid'));
+      if (league && Number.isFinite(slot) && slot >= 1 && slot <= 3 && rid > 0) {
+        const o = await getRacingSetupForRace(account.sid, rid, league, slot);
+        if (o && o.ram && o.hjul && o.motor && o.batteri) {
+          const rd = prop(account.robot, 'robotDescription') as LPropList;
+          if (rd instanceof LPropList) {
+            rd.setaProp(sym('ram'), new LList([sym(o.ram)]));
+            rd.setaProp(sym('torn'), new LList(o.torn ? [sym(o.torn)] : []));
+            rd.setaProp(sym('hjul'), new LList([sym(o.hjul)]));
+            rd.setaProp(sym('motor'), new LList([sym(o.motor)]));
+            rd.setaProp(sym('batteri'), new LList([sym(o.batteri)]));
+          }
+          const pl = account.robot.getaProp(sym('propertyList')) as LPropList;
+          if (pl instanceof LPropList) pl.setaProp(sym('pansar'), o.pansar);
         }
-        const pl = account.robot.getaProp(sym('propertyList')) as LPropList;
-        if (pl instanceof LPropList) pl.setaProp(sym('pansar'), o.pansar);
-        sessionStorage.removeItem('rr_race_setup_override');
       }
     } catch { /* ignore */ }
   }

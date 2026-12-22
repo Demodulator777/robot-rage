@@ -3,8 +3,8 @@
 import type { Player } from './director';
 import { onTouchMode } from './mobile';
 import { changeSetting, savedSetting } from './settings';
-import { getHourlyRace, getLapTimes, getMyRobots, getRaceTimes, getPendingRaceCredits, claimPendingRaceCredits, RACE_LEAGUES, racetrackNames, type HourlyRace, type LapEntry, type RaceLeague } from './mapdata';
-import { openRacingGarage, getRacingSetup } from './racing-garage';
+import { getHourlyRace, getLapTimes, getMyRobots, getRaceTimes, getPendingRaceCredits, claimPendingRaceCredits, getRacingGarage, RACE_LEAGUES, racetrackNames, type HourlyRace, type LapEntry, type RaceLeague, type RacingGarageData } from './mapdata';
+import { openRacingGarage } from './racing-garage';
 import { sym } from './lingo/values';
 
 const CSS = `
@@ -373,7 +373,11 @@ export function installRacing(player: Player) {
     changeSetting('gameMode', 'race');
     changeSetting('raceTrack', track);
     const sid = sessionId();
-    const robots = sid ? await getMyRobots(sid) : [];
+    const [robots, garageRes] = await Promise.all([
+      sid ? getMyRobots(sid) : Promise.resolve([]),
+      sid ? getRacingGarage(sid) : Promise.resolve(null),
+    ]);
+    const garage: RacingGarageData | null = garageRes && garageRes.ok ? garageRes.data : null;
     try { dialog.close(); } catch { /* ignore */ }
 
     const overlay = document.createElement('div');
@@ -389,6 +393,38 @@ export function installRacing(player: Player) {
     const choices = [{ value: '', label: 'Test robot (Crusher)' }, ...robots.map((r) => ({ value: String(r.robotid), label: r.robotname }))];
     const presetId = ((): string => { try { return localStorage.getItem('rr-race-preset-robot.' + league) || ''; } catch { return ''; } })();
     let robotId = choices.some((c) => c.value === presetId) ? presetId : '';
+    let setupSlot = 0;
+    const setupRow = document.createElement('div');
+    setupRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:10px;';
+    const setupLabel = document.createElement('span');
+    setupLabel.textContent = 'Setup:';
+    setupLabel.style.cssText = 'color:#7f9fb0;font-size:12px;';
+    const setupSelect = document.createElement('select');
+    setupSelect.id = 'race-setup-select';
+    setupSelect.style.cssText = 'flex:1;padding:6px 8px;background:rgba(0,30,45,0.85);color:#d8f6ff;border:1px solid rgba(0,255,255,0.4);border-radius:2px;font:600 12px/1.3 ui-monospace,Consolas,monospace;';
+    setupRow.append(setupLabel, setupSelect);
+    const refreshSetupOptions = () => {
+      setupSelect.replaceChildren();
+      const g = robotId ? garage?.robots.find((r) => String(r.robotid) === robotId) : undefined;
+      const slots = g?.setups?.[league] || [];
+      const regular = document.createElement('option');
+      regular.value = '0';
+      regular.textContent = 'Regular Garage setup';
+      setupSelect.append(regular);
+      const saved: { slot: number; name: string }[] = [];
+      slots.forEach((s, i) => {
+        if (!s) return;
+        saved.push({ slot: i + 1, name: s.name });
+        const o = document.createElement('option');
+        o.value = String(i + 1);
+        o.textContent = `Setup ${i + 1}: ${s.name}`;
+        setupSelect.append(o);
+      });
+      setupSlot = saved.length ? saved[0].slot : 0;
+      setupSelect.value = String(setupSlot);
+      setupSelect.disabled = saved.length === 0;
+    };
+    setupSelect.addEventListener('change', () => { setupSlot = Number(setupSelect.value) || 0; });
     const dropdown = document.createElement('div');
     dropdown.className = 'race-select';
     const picker = document.createElement('button');
@@ -416,6 +452,7 @@ export function installRacing(player: Player) {
         e.stopPropagation();
         robotId = c.value;
         showChoice();
+        refreshSetupOptions();
         closeMenu();
       });
       menu.append(opt);
@@ -427,6 +464,7 @@ export function installRacing(player: Player) {
     box.addEventListener('click', (e) => { if (!dropdown.contains(e.target as Node)) closeMenu(); });
     dropdown.append(picker, menu);
     showChoice();
+    refreshSetupOptions();
     const remember = document.createElement('label');
     remember.style.cssText = 'display:flex;align-items:center;gap:6px;margin:10px 0 0;color:#7f9fb0;font-size:12px;';
     const rememberCb = document.createElement('input');
@@ -453,10 +491,11 @@ export function installRacing(player: Player) {
           sessionStorage.setItem('rr_race_session', sid);
           sessionStorage.setItem('rr_race_robotid', robotId);
           if (rememberCb.checked) localStorage.setItem('rr-race-preset-robot.' + league, robotId);
-          const setup = getRacingSetup(robotId, league);
-          if (setup) sessionStorage.setItem('rr_race_setup_override', JSON.stringify(setup));
-          else sessionStorage.removeItem('rr_race_setup_override');
         } catch { /* ignore */ }
+        if (setupSlot > 0) {
+          p.set('rl', league);
+          p.set('rs', String(setupSlot));
+        }
       } else {
         p.set('parts', 'r1,h2,ma1,b1,v6');
         p.set('pos', 'f');
@@ -465,7 +504,7 @@ export function installRacing(player: Player) {
       location.href = `index?${p.toString()}`;
     });
     row.append(cancel, go);
-    box.append(t, h, dropdown, remember, row);
+    box.append(t, h, dropdown, setupRow, remember, row);
     overlay.append(box);
     overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
     document.body.append(overlay);

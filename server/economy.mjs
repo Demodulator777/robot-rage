@@ -195,7 +195,7 @@ export function withMoney(text, money) {
  * refuse, or { ok: true, text, money, ledger, notes } with the text to store
  * (money clamped to what the ledger allows, armour to its limit).
  */
-export function checkSave(ledger, text, previousText) {
+export function checkSave(ledger, text, previousText, mirror) {
   let r;
   try {
     r = parseRobot(text);
@@ -225,8 +225,12 @@ export function checkSave(ledger, text, previousText) {
   if (allowed < 0) return { ok: false, reason: `parts worth more than the robot's money (${added.join(" ")})` };
 
   const notes = [];
-  const money = Math.min(Math.max(r.money, 0), allowed);
-  if (money !== r.money) notes.push(`money ${r.money} -> ${money}`);
+  // The player's credits are shared by all robots; the client's money is a delta
+  // from the balance this robot was last loaded with (the mirror), applied to the
+  // account's current balance so other robots' spending is kept.
+  const claimed = Number.isFinite(mirror) && Number.isFinite(r.money) ? ledger.money + (r.money - mirror) : r.money;
+  const money = Math.min(Math.max(claimed, 0), allowed);
+  if (money !== r.money && claimed === r.money) notes.push(`money ${r.money} -> ${money}`);
   const changes = [];
   if (money !== r.money || (r.info1 !== undefined && r.info1 !== 1112 - r.money)) {
     changes.push([r.spans.money, money], [r.spans.info1, 1112 - money]);
@@ -244,6 +248,40 @@ export function checkSave(ledger, text, previousText) {
 /** A stored robot's ledger, made from its saved data the first time (the migration of robots saved before the ledger). */
 export function ledgerOf(robot) {
   return (robot.ledger ||= ledgerFor(robot.propertyList));
+}
+
+// ---------------------------------------------------------------- shared player credits
+
+/** The account's one credit balance. Existing accounts start from their first robot's money. */
+export function memberCredits(member, robots = []) {
+  if (!Number.isFinite(member.credits)) {
+    const first = robots[0];
+    member.credits = first ? ledgerOf(first).money : EMPTY_ROBOT.money;
+  }
+  member.credits = Math.max(0, Math.trunc(member.credits));
+  return member.credits;
+}
+
+/** Write the shared balance into a robot's saved data (its #money/#info1 and ledger mirror). */
+export function syncRobotMoney(robot, money) {
+  if (!isRobotData(robot.propertyList)) {
+    if (robot.ledger) robot.ledger.money = money;
+    return;
+  }
+  const parts = robot.ledger?.parts ?? ledgerOf(robot).parts;
+  robot.propertyList = withMoney(robot.propertyList, money);
+  robot.ledger = { money, parts };
+}
+
+/** Move a robot's queued prizes/grants into the shared account balance. Returns the amount paid. */
+export function payQueuedCredits(robot, member, robots) {
+  if (!robot.credits?.length || !isRobotData(robot.propertyList)) return 0;
+  const total = robot.credits.reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
+  const balance = Math.max(0, memberCredits(member, robots) + total);
+  member.credits = balance;
+  robot.credits = [];
+  syncRobotMoney(robot, balance);
+  return total;
 }
 
 /**

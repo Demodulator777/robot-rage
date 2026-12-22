@@ -1281,13 +1281,13 @@ export function racetrackNames(): string[] {
 }
 
 /** One all-time lap entry of a track's top 10. */
-export type RaceLeague = 'Beginner' | 'Advanced' | 'Expert';
-export const RACE_LEAGUES: RaceLeague[] = ['Beginner', 'Advanced', 'Expert'];
+export type RaceLeague = 'Beginner' | 'Intermediate' | 'Advanced';
+export const RACE_LEAGUES: RaceLeague[] = ['Beginner', 'Intermediate', 'Advanced'];
 
 /** Map an engine part id to one of the three race leagues. */
 export function engineLeague(motor: string): RaceLeague {
-  if (motor === 'mb3') return 'Expert';
-  if (motor === 'mb2') return 'Advanced';
+  if (motor === 'mb3') return 'Advanced';
+  if (motor === 'mb2') return 'Intermediate';
   return 'Beginner';
 }
 
@@ -1396,6 +1396,145 @@ export async function claimPendingRaceCredits(robotid: number, sessionId?: strin
   } catch { return null; }
 }
 
+/** One racing setup's editable values (Custom Garage / Racing Garage). */
+export interface RaceSetupValues {
+  name: string;
+  ram: string;
+  torn: string;
+  hjul: string;
+  motor: string;
+  batteri: string;
+  pansar: number;
+}
+
+export interface SavedRaceSetup extends RaceSetupValues {
+  id: number;
+  memberId?: number;
+  robotid: number;
+  league: RaceLeague;
+  slot: number;
+  updatedAt: number;
+}
+
+export interface RegularGarageConfig {
+  ram: string;
+  torn: string;
+  hjul: string;
+  motor: string;
+  batteri: string;
+  pansar: number;
+  owned: string[];
+  updatedAt: number;
+}
+
+export interface RacingGarageRobot {
+  robotid: number;
+  robotname: string;
+  regular: RegularGarageConfig;
+  owned: string[];
+  setups: Record<RaceLeague, (SavedRaceSetup | null)[]>;
+}
+
+export interface RacingShopItem {
+  id: string;
+  name: string;
+  price: number;
+  description: string;
+}
+
+export interface RacingGarageData {
+  credits: number;
+  robots: RacingGarageRobot[];
+  inventory: Record<string, number>;
+  shop: RacingShopItem[];
+  leagues: RaceLeague[];
+  slots: number[];
+}
+
+export type GarageResult<T> = ({ ok: true } & T) | { ok: false; error: string; status?: number };
+
+async function postJson<T>(url: string, body: unknown): Promise<GarageResult<T>> {
+  try {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    let data: any = null;
+    try { data = await res.json(); } catch { /* not json */ }
+    if (!res.ok) return { ok: false, error: String(data?.error || `Server error (${res.status})`), status: res.status };
+    if (!data || typeof data !== 'object') return { ok: false, error: 'Bad server reply' };
+    return { ok: true, ...data } as GarageResult<T>;
+  } catch {
+    return { ok: false, error: 'Network error. Check your connection and try again.' };
+  }
+}
+
+/** Everything the Custom Garage (Racing Garage) needs for the logged-in player. */
+export async function getRacingGarage(sessionId?: string | null): Promise<GarageResult<{ data: RacingGarageData }>> {
+  const sid = sessionId ?? mapSession();
+  if (!sid) return { ok: false, error: 'Log in to use the Racing Garage.', status: 401 };
+  try {
+    const res = await fetch(`/garage/racing?sessionid=${encodeURIComponent(sid)}`);
+    let data: any = null;
+    try { data = await res.json(); } catch { /* not json */ }
+    if (!res.ok) return { ok: false, error: String(data?.error || `Server error (${res.status})`), status: res.status };
+    if (!data || !Array.isArray(data.robots)) return { ok: false, error: 'Bad server reply' };
+    return {
+      ok: true,
+      data: {
+        credits: Number(data.credits) || 0,
+        robots: data.robots,
+        inventory: data.inventory && typeof data.inventory === 'object' ? data.inventory : {},
+        shop: Array.isArray(data.shop) ? data.shop : [],
+        leagues: Array.isArray(data.leagues) ? data.leagues : RACE_LEAGUES,
+        slots: Array.isArray(data.slots) ? data.slots : [1, 2, 3],
+      },
+    };
+  } catch {
+    return { ok: false, error: 'Network error. Check your connection and try again.' };
+  }
+}
+
+/** Save one racing setup slot on the server (never changes the Regular Garage robot). */
+export async function saveRacingSetup(
+  sessionId: string | null | undefined,
+  robotid: number,
+  league: RaceLeague,
+  slot: number,
+  setup: RaceSetupValues,
+): Promise<GarageResult<{ setup: SavedRaceSetup }>> {
+  const sid = sessionId ?? mapSession();
+  if (!sid) return { ok: false, error: 'Log in to save a setup.', status: 401 };
+  return postJson<{ setup: SavedRaceSetup }>('/garage/racing/save', { sessionid: sid, robotid, league, slot, setup });
+}
+
+/** One saved racing setup for starting a race, from the server. */
+export async function getRacingSetupForRace(sessionId: string | null | undefined, robotid: number, league: string, slot: number): Promise<RaceSetupValues | null> {
+  if (!sessionId || !robotid) return null;
+  try {
+    const res = await fetch(`/garage/racing/setup?sessionid=${encodeURIComponent(sessionId)}&robotid=${robotid}&league=${encodeURIComponent(league)}&slot=${slot}`);
+    if (!res.ok) return null;
+    const data: any = await res.json();
+    const s = data?.setup;
+    if (!s || typeof s !== 'object') return null;
+    return {
+      name: String(s.name || ''),
+      ram: String(s.ram || ''),
+      torn: String(s.torn || ''),
+      hjul: String(s.hjul || ''),
+      motor: String(s.motor || ''),
+      batteri: String(s.batteri || ''),
+      pansar: Number(s.pansar) || 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Buy a Racing shop item; deducts from the same shared credit balance. */
+export async function buyRacingShopItem(sessionId: string | null | undefined, item: string): Promise<GarageResult<{ money: number; owned: number }>> {
+  const sid = sessionId ?? mapSession();
+  if (!sid) return { ok: false, error: 'Log in to buy items.', status: 401 };
+  return postJson<{ money: number; owned: number }>('/shop/race/buy', { sessionid: sid, item });
+}
+
 /** The session and robot chosen for racing (kept out of the URL). */
 export function raceIdentity(): { session: string; robotid: number } {
   try {
@@ -1436,7 +1575,7 @@ export async function getHourlyRace(league: RaceLeague, track?: string): Promise
       track: typeof d.track === 'string' ? d.track : '',
       currentTrack: typeof d.currentTrack === 'string' ? d.currentTrack : (typeof d.track === 'string' ? d.track : ''),
       tracks: Array.isArray(d.tracks) ? d.tracks.filter((n): n is string => typeof n === 'string') : [],
-      league: (d.league === 'Beginner' || d.league === 'Advanced' || d.league === 'Expert' ? d.league : league),
+      league: (d.league === 'Beginner' || d.league === 'Intermediate' || d.league === 'Advanced' ? d.league : league),
       hourStart: Number(d.hourStart) || 0,
       endsAt: Number(d.endsAt) || 0,
       prize: Number(d.prize) || 100,

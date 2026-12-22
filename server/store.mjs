@@ -18,8 +18,11 @@ export class Store {
   constructor(path, { sessionTtlMs = LIMITS.sessionTtlMs } = {}) {
     this.path = path;
     this.sessionTtlMs = sessionTtlMs;
-    this.db = { nextId: 1000, members: {}, robots: {}, sessions: {}, matches: {}, bans: [] };
+    this.db = { nextId: 1000, members: {}, robots: {}, sessions: {}, matches: {}, bans: [], raceSetups: {} };
     if (existsSync(path)) this.db = { ...this.db, ...JSON.parse(readFileSync(path, "utf8")) };
+    if (!this.db.raceSetups || typeof this.db.raceSetups !== "object") this.db.raceSetups = {};
+    // Safe migration: existing accounts have no shared balance yet; it is made from
+    // their first robot's money the first time it is needed (economy.mjs memberCredits).
     this.saveTimer = null;
   }
 
@@ -50,6 +53,7 @@ export class Store {
       name,
       salt,
       hash: scryptSync(password, salt, 32).toString("hex"),
+      credits: 50,
     };
     this.db.members[name.toLowerCase()] = member;
     this.save();
@@ -192,6 +196,11 @@ export class Store {
 
   deleteRobot(robotid) {
     delete this.db.robots[String(robotid)];
+    if (this.db.raceSetups) {
+      for (const key of Object.keys(this.db.raceSetups)) {
+        if (key.startsWith(`${robotid}:`)) delete this.db.raceSetups[key];
+      }
+    }
     this.save();
   }
 }

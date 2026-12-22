@@ -31,7 +31,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { toLingo, raw, parseLingo, LingoPropList } from "./lingo.mjs";
-import { checkSave, ledgerOf, payCredits, queueCredit } from "./economy.mjs";
+import { checkSave, ledgerOf, memberCredits, payQueuedCredits, queueCredit, syncRobotMoney, isRobotData, withMoney, EMPTY_ROBOT_PROPLIST } from "./economy.mjs";
 import { createResults } from "./results.mjs";
 import { LIMITS, Lockout, Window } from "./limits.mjs";
 import { mapProblem, memberProblem, robotDataProblem, robotNameProblem } from "./robotdata.mjs";
@@ -144,10 +144,10 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
   // Walkovers count once their report window has passed (results.mjs).
   setInterval(() => results.resolveAll(), Math.min(5000, Math.max(250, limits.reportWindowMs / 2))).unref();
 
-  /** Pay a robot's prizes for settled matches and its queued credits into its saved data. */
-  function settleAndPay(robot) {
+  /** Pay a robot's prizes for settled matches and its queued credits into the shared account balance. */
+  function settleAndPay(robot, member) {
     for (const prize of results.settle(robot.robotid)) queueCredit(robot, prize.amount, prize.reason);
-    const paid = payCredits(robot);
+    const paid = payQueuedCredits(robot, member, store.robotsOf(member.id));
     if (paid) log(`economy: ${robot.robotname} credited ${paid}`);
     return paid;
   }
@@ -238,8 +238,19 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
     getrobot(p, member) {
       const robot = ownRobot(p, member);
       if (!robot) return { err: -1 };
-      if (settleAndPay(robot)) store.save();
-      const propertyList = robot.propertyList || "[]";
+      const robots = store.robotsOf(member.id);
+      memberCredits(member, robots);
+      if (settleAndPay(robot, member)) store.save();
+      const balance = memberCredits(member, robots);
+      let propertyList;
+      if (isRobotData(robot.propertyList)) {
+        syncRobotMoney(robot, balance);
+        propertyList = robot.propertyList;
+      } else {
+        // A never-saved robot gets the empty robot data, showing the shared balance.
+        if (robot.ledger) robot.ledger.money = balance;
+        propertyList = withMoney(EMPTY_ROBOT_PROPLIST, balance);
+      }
       const friendslist = robot.friendslist || "[]";
       const gameStats = gameStatsOf(robot);
       return {
@@ -306,7 +317,10 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
         log(`save of ${robot.robotname} refused: ${shape}`);
         return { err: -1 };
       }
-      const check = checkSave(ledgerOf(robot), p.proplist, robot.propertyList);
+      const robots = store.robotsOf(member.id);
+      const balance = memberCredits(member, robots);
+      const mirror = robot.ledger ? robot.ledger.money : balance;
+      const check = checkSave({ money: balance, parts: ledgerOf(robot).parts }, p.proplist, robot.propertyList, mirror);
       if (!check.ok) {
         log(`economy: save of ${robot.robotname} refused: ${check.reason}`);
         return { err: -1 };
@@ -314,9 +328,11 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
       if (check.notes.length) log(`economy: save of ${robot.robotname} corrected: ${check.notes.join(", ")}`);
       robot.propertyList = check.text;
       robot.ledger = check.ledger;
-      if (p.economy === "1") settleAndPay(robot);
+      robot.updatedAt = Date.now();
+      member.credits = check.money;
+      if (p.economy === "1") settleAndPay(robot, member);
       store.save();
-      return { err: 0, money: robot.ledger.money };
+      return { err: 0, money: memberCredits(member, robots) };
     },
 
     // The garage sends the paint map without a session, only the robot's id and name
