@@ -4,6 +4,7 @@ import type { Player } from './director';
 import { onTouchMode } from './mobile';
 import { changeSetting, savedSetting } from './settings';
 import { getHourlyRace, getLapTimes, getMyRobots, getRaceTimes, getPendingRaceCredits, claimPendingRaceCredits, RACE_LEAGUES, racetrackNames, type HourlyRace, type LapEntry, type RaceLeague } from './mapdata';
+import { openRacingGarage, canRaceWithEquipped } from './racing-garage';
 import { sym } from './lingo/values';
 
 const CSS = `
@@ -257,6 +258,11 @@ export function installRacing(player: Player) {
 
     const startRow = document.createElement('div');
     startRow.className = 'start-row';
+    const garageBtn = document.createElement('button');
+    garageBtn.type = 'button';
+    garageBtn.className = 'done';
+    garageBtn.textContent = 'Garage';
+    garageBtn.addEventListener('click', () => openRacingGarage());
     const startBtn = document.createElement('button');
     startBtn.type = 'button';
     startBtn.className = 'start';
@@ -265,7 +271,7 @@ export function installRacing(player: Player) {
     const startHint = document.createElement('span');
     startHint.className = 'hint';
     startHint.textContent = 'Racetracks are not used in the PvP map rotation.';
-    startRow.append(startBtn, startHint);
+    startRow.append(garageBtn, startBtn, startHint);
 
     const pendingBox = document.createElement('div');
     pendingBox.className = 'pending';
@@ -360,6 +366,8 @@ export function installRacing(player: Player) {
   };
 
   const startRace = async () => {
+    const gate = canRaceWithEquipped(league);
+    if (!gate.ok) { alert(gate.reason); return; }
     if (!info) info = await getHourlyRace(league);
     if (!selectedTrack) selectedTrack = info?.currentTrack || info?.track || racetrackNames()[0] || 'track';
     const track = selectedTrack || info?.currentTrack || info?.track || racetrackFallback();

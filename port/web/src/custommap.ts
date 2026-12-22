@@ -25,6 +25,7 @@ import { newMember, type BitmapMember } from './director/members';
 import type { Model, Shockwave3dMember } from './director/s3d';
 import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, submitRaceTime, raceIdentity, engineLeague, FENCE_OFFSET, FENCE_WIDTH, KERB_HEIGHT, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague } from './mapdata';
 import { raceEnvironment } from './raceenv';
+import { consumeRacingParts } from './racing-garage';
 import { setFallBounds, setFallFloor } from './robot';
 import { GROUND, buildMapScene, stageX, stageZ, type Trap } from './mapscene';
 import { ARENA_MODELS } from './arenaworld';
@@ -551,6 +552,7 @@ export function updateLapRace() {
               }
               if (st.done >= st.target) {
                 st.finished = true;
+                try { consumeRacingParts(); } catch { /* ignore */ }
                 void sendRaceTime(map.name, now - st.raceStart, racerName(), currentLeague());
               }
               void sendLapTime(map.name, lapTime, racerName(), currentLeague());
