@@ -3,7 +3,7 @@
 import type { Player } from './director';
 import { onTouchMode } from './mobile';
 import { changeSetting, savedSetting } from './settings';
-import { getHourlyRace, getLapTimes, getMyRobots, getRaceTimes, RACE_LEAGUES, racetrackNames, type HourlyRace, type LapEntry, type RaceLeague } from './mapdata';
+import { getHourlyRace, getLapTimes, getMyRobots, getRaceTimes, getPendingRaceCredits, claimPendingRaceCredits, RACE_LEAGUES, racetrackNames, type HourlyRace, type LapEntry, type RaceLeague } from './mapdata';
 import { sym } from './lingo/values';
 
 const CSS = `
@@ -61,6 +61,15 @@ html.touch.in-arena #race-link { display: none; }
 #racing::-webkit-scrollbar { width: 8px; }
 #racing::-webkit-scrollbar-track { background: rgba(0, 255, 255, 0.04); }
 #racing::-webkit-scrollbar-thumb { background: linear-gradient(#00f0ff, #ff4ad8); border-radius: 4px; }
+#racing .pending { margin: 12px 0 4px; padding: 10px 12px; border: 1px solid rgba(255, 220, 60, 0.4); border-radius: 3px; background: rgba(40, 30, 0, 0.35); }
+#racing .pending h3 { margin: 0 0 6px; font: 800 11px/1.3 ui-monospace, Consolas, monospace; letter-spacing: 0.12em; text-transform: uppercase; color: #ffe66d; }
+#racing .pending .prow { display: flex; align-items: center; gap: 10px; margin: 4px 0; font: 12px/1.5 ui-monospace, Consolas, monospace; }
+#racing .pending .pname { flex: 1; }
+#racing .pending .pamt { color: #ffe66d; font-weight: 700; }
+#racing .pending .claim { padding: 4px 12px; border: 1px solid rgba(255, 220, 60, 0.6); border-radius: 2px; background: rgba(255, 220, 60, 0.15); color: #ffe66d; cursor: pointer; font: 700 11px/1 ui-monospace, Consolas, monospace; letter-spacing: 0.08em; text-transform: uppercase; }
+#racing .pending .claim:hover { background: #ffe66d; color: #1a1200; }
+#racing .pending .claim:disabled { opacity: 0.5; cursor: default; }
+#racing .pending .empty { color: #6c8796; font-size: 12px; font-style: italic; }
 .race-chooser { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at center, rgba(0, 40, 60, 0.6), rgba(0, 0, 0, 0.88)); backdrop-filter: blur(3px); }
 .race-chooser-box { width: min(430px, calc(100vw - 32px)); box-sizing: border-box; padding: 20px 24px 22px; color: #d8f6ff;
   background:
@@ -258,10 +267,13 @@ export function installRacing(player: Player) {
     startHint.textContent = 'Racetracks are not used in the PvP map rotation.';
     startRow.append(startBtn, startHint);
 
+    const pendingBox = document.createElement('div');
+    pendingBox.className = 'pending';
+    pendingBox.id = 'race-pending';
     const boards = document.createElement('div');
     boards.className = 'boards';
     boards.id = 'race-boards';
-    dialog.replaceChildren(header, trackLine, hint, leagues, trackRow, startRow, boards);
+    dialog.replaceChildren(header, trackLine, hint, leagues, trackRow, startRow, pendingBox, boards);
   };
 
   const loadRecords = async () => {
@@ -285,6 +297,57 @@ export function installRacing(player: Player) {
     boards.replaceChildren(...list);
   };
 
+  const loadPending = async () => {
+    const box = dialog.querySelector('#race-pending');
+    if (!box) return;
+    const sid = sessionId();
+    const rows = sid ? await getPendingRaceCredits(sid) : [];
+    const h = document.createElement('h3');
+    h.textContent = 'Pending race credits';
+    const total = rows.reduce((s, r) => s + (r.pending || 0), 0);
+    const sub = document.createElement('div');
+    sub.className = 'empty';
+    if (!sid) sub.textContent = 'Log in to view and claim pending credits.';
+    else if (!rows.length || total <= 0) sub.textContent = 'No pending credits.';
+    else sub.textContent = `${total} credits waiting to be claimed.`;
+    const children: HTMLElement[] = [h];
+    if (sid && rows.length && total > 0) {
+      for (const r of rows) {
+        if (!r.pending || r.pending <= 0) continue;
+        const row = document.createElement('div');
+        row.className = 'prow';
+        const name = document.createElement('span');
+        name.className = 'pname';
+        name.textContent = r.robotname || `Robot ${r.robotid}`;
+        const amt = document.createElement('span');
+        amt.className = 'pamt';
+        amt.textContent = `${r.pending} credits`;
+        const claim = document.createElement('button');
+        claim.type = 'button';
+        claim.className = 'claim';
+        claim.textContent = 'Claim';
+        claim.addEventListener('click', async () => {
+          claim.disabled = true;
+          claim.textContent = '…';
+          const res = await claimPendingRaceCredits(r.robotid, sid);
+          if (res && res.amount > 0) {
+            claim.textContent = `+${res.amount}`;
+            await loadPending();
+          } else {
+            claim.textContent = 'Claim';
+            claim.disabled = false;
+            if (res && res.pending <= 0) await loadPending();
+          }
+        });
+        row.append(name, amt, claim);
+        children.push(row);
+      }
+    } else {
+      children.push(sub);
+    }
+    box.replaceChildren(...children);
+  };
+
   const load = async () => {
     const my = ++seq;
     const got = await getHourlyRace(league);
@@ -293,6 +356,7 @@ export function installRacing(player: Player) {
     if (!selectedTrack) selectedTrack = got?.currentTrack || got?.track || racetrackNames()[0] || 'track';
     render();
     await loadRecords();
+    await loadPending();
   };
 
   const startRace = async () => {

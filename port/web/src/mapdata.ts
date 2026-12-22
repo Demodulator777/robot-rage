@@ -1356,6 +1356,46 @@ export async function submitRaceTime(name: string, time: number, racer?: string,
   }
 }
 
+/** Pending race credits for the logged-in member's robots. */
+export interface PendingCredits {
+  robotid: number;
+  robotname: string;
+  pending: number;
+}
+
+export async function getPendingRaceCredits(sessionId?: string | null): Promise<PendingCredits[]> {
+  const sid = sessionId ?? mapSession();
+  if (!sid) return [];
+  try {
+    const res = await fetch(`/credits/pending?sessionid=${encodeURIComponent(sid)}`);
+    if (!res.ok) return [];
+    const data: unknown = await res.json();
+    if (!Array.isArray(data)) return [];
+    return (data as any[]).filter((r) => r && typeof r.robotid === 'number') as PendingCredits[];
+  } catch { return []; }
+}
+
+export async function claimPendingRaceCredits(robotid: number, sessionId?: string | null): Promise<{ amount: number; money: number; pending: number } | null> {
+  const sid = sessionId ?? mapSession();
+  if (!sid) return null;
+  try {
+    const res = await fetch('/credits/claim', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionid: sid, robotid }),
+    });
+    if (!res.ok) return null;
+    const data: unknown = await res.json();
+    if (!data || typeof data !== 'object') return null;
+    const d = data as { amount?: unknown; money?: unknown; pending?: unknown };
+    return {
+      amount: Number(d.amount) || 0,
+      money: Number(d.money) || 0,
+      pending: Number(d.pending) || 0,
+    };
+  } catch { return null; }
+}
+
 /** The session and robot chosen for racing (kept out of the URL). */
 export function raceIdentity(): { session: string; robotid: number } {
   try {

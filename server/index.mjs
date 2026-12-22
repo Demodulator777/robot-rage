@@ -31,7 +31,7 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { Store } from "./store.mjs";
 import { createApi } from "./api.mjs";
-import { queueCredit } from "./economy.mjs";
+import { queueCredit, payCredits, EMPTY_ROBOT_PROPLIST, isRobotData } from "./economy.mjs";
 import { IrcServer, robotNameOfNick } from "./irc.mjs";
 import { Relay } from "./relay.mjs";
 import { LIMITS, SocketGuard, clientAddress } from "./limits.mjs";
@@ -966,6 +966,41 @@ const server = createServer(async (req, res) => {
         addHourlyEntry(hourlyEntry, hourStartOf(entry.at), hourlyTrack, bucketName);
       }
       return send(res, 200, JSON.stringify(buckets[bucketName].map(({ robotid, ...rest }) => rest)), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    }
+
+    // Pending race credits: list and claim queued credits for the logged-in member's robots.
+    if (pathname === "/credits/pending" && req.method === "GET") {
+      const sid = String(url.searchParams.get("sessionid") || "");
+      const member = store.memberForSession(sid);
+      if (!member) return send(res, 401, "login required", { "Content-Type": "application/json" });
+      if (settleRaceHours(store)) store.save();
+      const robots = store.robotsOf(member.id).map((r) => ({
+        robotid: r.robotid,
+        robotname: r.robotname,
+        pending: (r.credits || []).reduce((s, c) => s + (Number(c.amount) || 0), 0),
+      }));
+      return send(res, 200, JSON.stringify(robots), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    }
+    if (pathname === "/credits/claim" && req.method === "POST") {
+      let body = "";
+      try { body = Buffer.from(await readBody(req, 8 * 1024), "latin1").toString("utf8"); } catch (err) {
+        if (err instanceof TooLarge) { res.setHeader("Connection", "close"); return send(res, 413, "too large"); }
+        throw err;
+      }
+      let data = {};
+      try { data = body ? JSON.parse(body) : {}; } catch { return send(res, 400, "bad json", { "Content-Type": "application/json" }); }
+      const sid = String(data.sessionid || "");
+      const member = store.memberForSession(sid);
+      if (!member) return send(res, 401, "login required", { "Content-Type": "application/json" });
+      const robot = store.robot(data.robotid);
+      if (!robot || robot.memberId !== member.id) return send(res, 403, "forbidden", { "Content-Type": "application/json" });
+      if (settleRaceHours(store)) store.save();
+      if (!isRobotData(robot.propertyList)) robot.propertyList = EMPTY_ROBOT_PROPLIST;
+      const amount = payCredits(robot);
+      if (amount) store.save();
+      const money = robot.ledger ? robot.ledger.money : 0;
+      const pending = (robot.credits || []).reduce((s, c) => s + (Number(c.amount) || 0), 0);
+      return send(res, 200, JSON.stringify({ amount, money, pending }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
 
     // Weapon texture overrides (asset editor): GET the saved document, POST the whole

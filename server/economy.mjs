@@ -50,6 +50,8 @@ export const saleValue = (part) => Math.round(PARTS[part].pris * 0.9);
 
 /** robotwars clearRobotProplist: what a never-saved robot starts as (the client fills it in). */
 export const EMPTY_ROBOT = { money: 50, parts: ["r1", "h2", "ma1", "b1"] };
+/** Lingo property list for a never-saved robot that the server can store (matches emptyRobotProplist). */
+export const EMPTY_ROBOT_PROPLIST = "[#robotDescription: [#ram: [#r1], #torn: [], #hjul: [#h2], #motor: [#ma1], #batteri: [#b1], #vapen: [], #wpnPos: [], #special: [], #ammunition: []], #inventory: [], #money: 50, #space: 100, #spaceleft: 10, #maxSpeed: 40, #pansar: 50, #info1: 1062]";
 
 /** The robotDescription slots that hold parts, and the part type each takes. */
 const SLOTS = { ram: "ram", torn: "torn", hjul: "hjul", motor: "motor", batteri: "batteri", vapen: "vapen" };
