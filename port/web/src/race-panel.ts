@@ -389,7 +389,8 @@ export function installRacing(player: Player) {
       ? 'Pick one of your robots to race with.'
       : 'You are not logged in, so the test robot is used. Log in to race with your own robot.';
     const choices = [{ value: '', label: 'Test robot (Crusher)' }, ...robots.map((r) => ({ value: String(r.robotid), label: r.robotname }))];
-    let robotId = '';
+    const presetId = ((): string => { try { return localStorage.getItem('rr-race-preset-robot.' + league) || ''; } catch { return ''; } })();
+    let robotId = choices.some((c) => c.value === presetId) ? presetId : '';
     const dropdown = document.createElement('div');
     dropdown.className = 'race-select';
     const picker = document.createElement('button');
@@ -428,6 +429,11 @@ export function installRacing(player: Player) {
     box.addEventListener('click', (e) => { if (!dropdown.contains(e.target as Node)) closeMenu(); });
     dropdown.append(picker, menu);
     showChoice();
+    const remember = document.createElement('label');
+    remember.style.cssText = 'display:flex;align-items:center;gap:6px;margin:10px 0 0;color:#7f9fb0;font-size:12px;';
+    const rememberCb = document.createElement('input');
+    rememberCb.type = 'checkbox';
+    remember.append(rememberCb, document.createTextNode(`Remember this robot for ${league} races`));
     const row = document.createElement('div');
     row.className = 'race-chooser-row';
     const cancel = document.createElement('button');
@@ -448,6 +454,7 @@ export function installRacing(player: Player) {
         try {
           sessionStorage.setItem('rr_race_session', sid);
           sessionStorage.setItem('rr_race_robotid', robotId);
+          if (rememberCb.checked) localStorage.setItem('rr-race-preset-robot.' + league, robotId);
         } catch { /* ignore */ }
       } else {
         p.set('parts', 'r1,h2,ma1,b1,v6');
@@ -457,7 +464,7 @@ export function installRacing(player: Player) {
       location.href = `index?${p.toString()}`;
     });
     row.append(cancel, go);
-    box.append(t, h, dropdown, row);
+    box.append(t, h, dropdown, remember, row);
     overlay.append(box);
     overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
     document.body.append(overlay);
