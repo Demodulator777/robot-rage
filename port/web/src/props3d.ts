@@ -2851,6 +2851,13 @@ const THEMES: Record<Exclude<MapBackground, 'none'>, Theme> = {
   desert: { label: 'Desert horizon', sky: [0x2d4a6b, 0xe8b06a], silhouettes: 0x8a6238 },
   space: { label: 'Deep space', sky: [0x000004, 0x101a3a], silhouettes: null, stars: true },
   grid: { label: 'Virtual grid', sky: [0x000000, 0x0a2a44], silhouettes: null, pillars: true },
+  canyon: { label: 'Canyon sunset', sky: [0x221832, 0xe09962], silhouettes: null },
+  harbor: { label: 'Harbour dusk', sky: [0x0b1c2e, 0xd98a52], silhouettes: 0x122330, stars: true },
+  alpine: { label: 'Alpine daylight', sky: [0x1a2c52, 0x9fc3e8], silhouettes: null },
+  volcano: { label: 'Volcanic glare', sky: [0x140608, 0x9a2b16], silhouettes: null },
+  arctic: { label: 'Arctic twilight', sky: [0x040b1e, 0x5fa4cf], silhouettes: null, stars: true },
+  metro: { label: 'Metro evening', sky: [0x070f1d, 0x33568c], silhouettes: 0x0d1624, stars: true },
+  zenith: { label: 'Grand prix night', sky: [0x060b1a, 0x2c4f86], silhouettes: null, stars: true },
 };
 
 export const BACKGROUNDS: { id: MapBackground; label: string }[] = [

@@ -8,6 +8,8 @@
 import * as THREE from 'three';
 import { ARENA_LAYOUT, FLOOR, KERB_HEIGHT, MAP, mapExtents, rectCorners, type GameMap, type ImageLayer, type Prop, type Rect } from './mapdata';
 import { applyPropSkin, buildBackdrop, buildBelow, buildProp, isGeneratedProp, isCustomProp, isGroundProp, type GroundHole } from './props3d';
+import { raceEnvironment, buildRaceEnvironment, environmentBackdropBounds } from './raceenv';
+import { kerbMaterial, racingSurfaceMaterial, sideMaterial } from './racetextures';
 import {
   buildWarningTexture,
   firePitShapePoints,
@@ -170,6 +172,9 @@ export function buildMapScene(map: GameMap): MapScene {
   // A map on a base world (the local arena) plays on that world's own floor, so only the
   // pieces the map adds are built: a floor slab here would cover the arena's.
   const ownFloor = map.base !== 'arena';
+  // Built-in race tracks have an environment: racing surface material, unique kerbs,
+  // and the drivable outside floor with its own terrain, water and scenery.
+  const env = raceEnvironment(map.name);
 
   // The floor's edge is the behavior's fall bound, so there is no floor to drive on past
   // the edge: robots fall exactly where the floor stops. A map with its own floor builds
@@ -211,6 +216,9 @@ export function buildMapScene(map: GameMap): MapScene {
   // thickness of the floor reads at the pit and at the arena's edge.
   const floorSide = new THREE.MeshBasicMaterial({ color: 0x4a545f, side: THREE.DoubleSide });
   const floorMaterials = [floorTop, floorSide];
+  const pieceMaterials = env
+    ? [racingSurfaceMaterial(env.surface), sideMaterial(env.surfaceSide)]
+    : floorMaterials;
 
   if (ownFloor && baseFloor) {
     const floor = new THREE.Mesh(
@@ -246,7 +254,7 @@ export function buildMapScene(map: GameMap): MapScene {
     shape.closePath();
     const mesh = new THREE.Mesh(
       new THREE.ExtrudeGeometry(shape, { depth: 200, bevelEnabled: false }),
-      floorMaterials,
+      pieceMaterials,
     );
     mesh.rotation.x = -Math.PI / 2;
     mesh.position.y = GROUND - 200;
@@ -304,7 +312,12 @@ export function buildMapScene(map: GameMap): MapScene {
     const skin = isKerb ? kerbSkin : wallSkin;
     const geometry = new THREE.BoxGeometry(w, s.height, d);
     let material: THREE.MeshBasicMaterial;
-    if (skin) {
+    if (isKerb && env && !skin) {
+      // The track's own kerb design: one patterned tile (240 world units along the
+      // kerb, full height up the side), repeated along the actual kerb length.
+      material = kerbMaterial(env.kerb);
+      tileBox(geometry, w, s.height, d, 240, 150);
+    } else if (skin) {
       const opacity = Math.max(0, Math.min(1, skin.opacity));
       material = new THREE.MeshBasicMaterial({
         map: tiledImageTexture(skin.src),
@@ -373,6 +386,10 @@ export function buildMapScene(map: GameMap): MapScene {
     group.add(built);
   });
 
+  // Built-in race tracks: outside floor (with its own terrain and water), accent ground
+  // patches, unique themed scenery and terrain formations around the circuit.
+  if (env) group.add(buildRaceEnvironment(map, env));
+
   // What the floor tops: the building's walls and the city below, so a robot that drives
   // off the edge falls past something instead of into black. The local arena is its own
   // world, so a map built on it keeps whatever stands under that world unless it asks for
@@ -398,14 +415,16 @@ export function buildMapScene(map: GameMap): MapScene {
   );
   if (below) group.add(below);
 
-  // The map's sky and distant scenery, drawn around the floor's centre.
+  // The map's sky and distant scenery, drawn around the floor's centre (or the whole
+  // terrain on a race track, so the skyline sits outside the outside ground too).
   const extents = mapExtents(map);
+  const envBounds = env ? environmentBackdropBounds(map.name, extents) : null;
   const backdrop = buildBackdrop(
     map.background ?? 'none',
-    stageX((FLOOR.left + FLOOR.right) / 2),
-    stageZ((FLOOR.top + FLOOR.bottom) / 2),
+    envBounds?.centreX ?? stageX((FLOOR.left + FLOOR.right) / 2),
+    envBounds?.centreZ ?? stageZ((FLOOR.top + FLOOR.bottom) / 2),
     // The skyline stands outside the arena's own footprint, in proportion to it.
-    Math.max(Math.abs(stageX(extents.right) - stageX(extents.left)), Math.abs(stageZ(extents.bottom) - stageZ(extents.top))) / 2,
+    envBounds?.spread ?? Math.max(Math.abs(stageX(extents.right) - stageX(extents.left)), Math.abs(stageZ(extents.bottom) - stageZ(extents.top))) / 2,
   );
   if (backdrop) group.add(backdrop);
 

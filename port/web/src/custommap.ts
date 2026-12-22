@@ -23,7 +23,8 @@ import { sym, vector } from './lingo';
 import { DImage } from './director/image';
 import { newMember, type BitmapMember } from './director/members';
 import type { Model, Shockwave3dMember } from './director/s3d';
-import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, submitRaceTime, raceIdentity, engineLeague, FENCE_OFFSET, FENCE_WIDTH, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague } from './mapdata';
+import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, submitRaceTime, raceIdentity, engineLeague, FENCE_OFFSET, FENCE_WIDTH, KERB_HEIGHT, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague } from './mapdata';
+import { raceEnvironment } from './raceenv';
 import { setFallBounds, setFallFloor } from './robot';
 import { GROUND, buildMapScene, stageX, stageZ, type Trap } from './mapscene';
 import { ARENA_MODELS } from './arenaworld';
@@ -835,8 +836,14 @@ function wallMask(dir: Face): DImage {
   img.data.fill(0);
   const dirIndex = (['left', 'right', 'up', 'down'] as Face[]).indexOf(dir);
 
+  // On a built-in race track the kerbs are visual only: the robot can drive over them
+  // onto the surrounding outside floor (mapFloorRects adds that floor as drivable).
+  const kerbEnv = map.racetrack === true ? raceEnvironment(map.name) : null;
+  const openKerbs = kerbEnv !== null && kerbEnv.solidKerbs !== true;
+
   // Axis-aligned walls (and rotated ones via oriented bands).
   for (const w of map.walls) {
+    if (openKerbs && w.height <= KERB_HEIGHT) continue;
     const rot = w.rotation ?? 0;
     if (Math.abs(rot) < 0.001) {
       fillRects(img, [faceBand(w, dir)], bounds);

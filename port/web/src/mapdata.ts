@@ -8,6 +8,7 @@
 import { LPropList, LList, sym, num, lingoString } from './lingo';
 import { isCustomProp, customProps, registerCustomProp, type CustomPropDef } from './props3d';
 import type { PitStyle, SpikeTrapStyle, FirePitStyle } from './trapstyles';
+import { environmentDrivableRect } from './raceenv';
 
 // Coordinates are the hidden collision maps' own pixels (locH/locV), the same units the
 // arena's sprites use: MONDO's left/top/right/bottom are map pixels, and the 3D world is
@@ -88,6 +89,25 @@ export function mapFloorRects(map: GameMap): (Rect & { rotation?: number })[] {
   const rects: (Rect & { rotation?: number })[] = [];
   if (!map.trackFloor) rects.push(map.extents ?? FLOOR);
   for (const p of map.floorPieces ?? []) rects.push(p);
+  // Built-in race tracks add their surrounding outside floor: a continuous drivable
+  // area around the racing surface, so a robot that leaves the road can keep driving
+  // on the ground instead of falling at the road edge.
+  if (map.trackFloor && map.racetrack && (map.floorPieces ?? []).length) {
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    for (const p of map.floorPieces ?? []) {
+      for (const [h, v] of rectCorners(p)) {
+        if (h < left) left = h;
+        if (h > right) right = h;
+        if (v < top) top = v;
+        if (v > bottom) bottom = v;
+      }
+    }
+    const outside = environmentDrivableRect(map.name, { left, top, right, bottom });
+    if (outside) rects.push(outside);
+  }
   return rects;
 }
 
@@ -214,7 +234,7 @@ export interface Prop {
 }
 
 /** The sky and distant scenery drawn behind a map (props3d.ts). */
-export type MapBackground = 'none' | 'city-night' | 'sunset' | 'industrial' | 'desert' | 'space' | 'grid';
+export type MapBackground = 'none' | 'city-night' | 'sunset' | 'industrial' | 'desert' | 'space' | 'grid' | 'canyon' | 'harbor' | 'alpine' | 'volcano' | 'arctic' | 'metro' | 'zenith';
 
 /** Every background a map may choose, for validation and the editor's menu. */
 export const MAP_BACKGROUNDS: readonly MapBackground[] = [
@@ -225,6 +245,13 @@ export const MAP_BACKGROUNDS: readonly MapBackground[] = [
   'desert',
   'space',
   'grid',
+  'canyon',
+  'harbor',
+  'alpine',
+  'volcano',
+  'arctic',
+  'metro',
+  'zenith',
 ];
 
 /**
@@ -405,70 +432,35 @@ export function arenaMap(): GameMap {
   };
 }
 
-/** A race track's scenery: its sky, what stands under it, and props around the road. */
+/** A race track's sky and what stands under it. The ground, kerbs and scenery are built
+ *  from its environment (raceenv.ts), which also adds the drivable outside floor. */
 interface TrackScenery {
   background: MapBackground;
   below: MapBelow;
-  props: string[];
 }
 
 const TRACK_SCENERY: Record<string, TrackScenery> = {
-  track: { background: 'city-night', below: 'city', props: ['billboard', 'neon-pylon', 'tire-stack', 'floodlight', 'container', 'hologram', 'barrier'] },
-  speedway: { background: 'sunset', below: 'industrial', props: ['floodlight', 'tire-stack', 'barrier', 'traffic-cones', 'billboard', 'palm-tree', 'generator'] },
-  neon: { background: 'city-night', below: 'neon', props: ['neon-pylon', 'billboard', 'hologram', 'neon-arch', 'portal-ring', 'floodlight'] },
-  canyon: { background: 'sunset', below: 'dusk', props: ['rock-cluster', 'boulder', 'dead-tree', 'shrub', 'palm-tree'] },
-  harbor: { background: 'industrial', below: 'harbor', props: ['container', 'floodlight', 'barrel-cluster', 'water-tower', 'generator', 'dumpster', 'crate-stack', 'pallet-stack'] },
-  alpine: { background: 'sunset', below: 'arctic', props: ['pine-tree', 'crystal-cluster', 'rock-cluster', 'boulder', 'shrub', 'dead-tree'] },
-  desert: { background: 'desert', below: 'bazaar', props: ['palm-tree', 'rock-cluster', 'boulder', 'dead-tree', 'shrub', 'container'] },
-  volcano: { background: 'industrial', below: 'lava', props: ['rock-cluster', 'boulder', 'crystal-cluster', 'generator', 'container', 'barrel-cluster', 'floodlight'] },
-  arctic: { background: 'city-night', below: 'arctic', props: ['crystal-cluster', 'rock-cluster', 'boulder', 'radar-tower', 'satellite-dish', 'floodlight'] },
-  metro: { background: 'city-night', below: 'city', props: ['billboard', 'neon-pylon', 'traffic-cones', 'container', 'floodlight', 'hologram', 'dumpster'] },
-  industrial: { background: 'industrial', below: 'industrial', props: ['container', 'generator', 'barrel-cluster', 'dumpster', 'pipe-stack', 'pallet-stack', 'floodlight', 'water-tower'] },
-  zenith: { background: 'space', below: 'space', props: ['neon-pylon', 'hologram', 'portal-ring', 'crystal-cluster', 'radar-tower', 'satellite-dish', 'billboard', 'monument'] },
+  track: { background: 'city-night', below: 'city' },
+  speedway: { background: 'sunset', below: 'industrial' },
+  neon: { background: 'city-night', below: 'neon' },
+  canyon: { background: 'canyon', below: 'dusk' },
+  harbor: { background: 'harbor', below: 'harbor' },
+  alpine: { background: 'alpine', below: 'arctic' },
+  desert: { background: 'desert', below: 'bazaar' },
+  volcano: { background: 'volcano', below: 'lava' },
+  arctic: { background: 'arctic', below: 'arctic' },
+  metro: { background: 'metro', below: 'city' },
+  industrial: { background: 'industrial', below: 'industrial' },
+  zenith: { background: 'zenith', below: 'space' },
 };
 
-/** Add themed sky, city below and roadside props to a built-in track, away from the road. */
+/** Add themed sky to a built-in track. Its surface, kerbs, outside floor and scenery are
+ *  built by raceenv.ts from the track's environment configuration. */
 function decorateTrack(map: GameMap, key: string): GameMap {
   const theme = TRACK_SCENERY[key] ?? TRACK_SCENERY.track;
   map.background = theme.background;
   map.below = theme.below;
-  const ext = mapExtents(map);
-  const cx = (ext.left + ext.right) / 2;
-  const cy = (ext.top + ext.bottom) / 2;
-  // Keep props inside the floor's cornice and clear of every track piece.
-  const pad = 120;
-  const rects = (map.floorPieces ?? []).map((r) => ({
-    left: r.left - pad,
-    right: r.right + pad,
-    top: r.top - pad,
-    bottom: r.bottom + pad,
-    rotation: r.rotation,
-  }));
-  let seed = 2166136261;
-  for (let i = 0; i < key.length; i++) seed = Math.imul(seed ^ key.charCodeAt(i), 16777619) >>> 0;
-  const rnd = () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  const inset = 32;
-  const step = 430;
-  const props: Prop[] = [];
-  let pick = Math.floor(rnd() * theme.props.length);
-  for (let v = ext.top + inset + step / 2; v < ext.bottom - inset; v += step) {
-    for (let h = ext.left + inset + step / 2; h < ext.right - inset; h += step) {
-      const ph = h + (rnd() - 0.5) * step * 0.35;
-      const pv = v + (rnd() - 0.5) * step * 0.35;
-      if (rnd() < 0.2) continue;
-      if (rects.some((r) => insideRotatedRect(r, ph, pv))) continue;
-      const model = theme.props[pick % theme.props.length];
-      pick++;
-      const dx = (cx - ph) * 20;
-      const dz = (cy - pv) * 20;
-      const rotation = (Math.atan2(dx, dz) * 180) / Math.PI + (rnd() - 0.5) * 20;
-      props.push({ model, h: ph, v: pv, elevation: -210, rotation, scale: 1, visible: true });
-    }
-  }
-  map.props = props;
+  map.props = [];
   return map;
 }
 
