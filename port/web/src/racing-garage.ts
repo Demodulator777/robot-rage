@@ -253,7 +253,7 @@ function renderShop() {
       data.inventory[itemId] = res.owned;
       updateBalance();
       setMessage(`Bought ${item.name}. Shared balance: ${res.money} credits.`, 'ok');
-      renderShop();
+      render();
     });
     row.append(name, price, owned, buy);
     box.append(row);
@@ -341,14 +341,42 @@ async function loadGarage() {
   render();
 }
 
-function guardDirty(): boolean {
-  if (!dirty) return true;
-  return window.confirm('You have unsaved changes in this setup. Discard them?');
+function confirmDialog(message: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.6);display:flex;align-items:center;justify-content:center;z-index:9999;';
+    const box = document.createElement('div');
+    box.style.cssText = 'background:#0b1a24;border:1px solid #2a4a5a;border-radius:6px;padding:16px;max-width:360px;color:#d8f6ff;font:13px/1.4 ui-monospace,Consolas,monospace;';
+    const p = document.createElement('p');
+    p.style.cssText = 'margin:0 0 12px;';
+    p.textContent = message;
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;';
+    const cancel = document.createElement('button');
+    cancel.textContent = 'No';
+    cancel.style.cssText = 'padding:6px 12px;background:#1a2a34;color:#d8f6ff;border:1px solid #2a4a5a;border-radius:4px;cursor:pointer;';
+    const ok = document.createElement('button');
+    ok.textContent = 'Yes';
+    ok.style.cssText = 'padding:6px 12px;background:#1f6f8b;color:#fff;border:1px solid #2a4a5a;border-radius:4px;cursor:pointer;';
+    row.append(cancel, ok);
+    box.append(p, row);
+    overlay.append(box);
+    document.body.append(overlay);
+    const done = (v: boolean) => { overlay.remove(); resolve(v); };
+    ok.addEventListener('click', () => done(true));
+    cancel.addEventListener('click', () => done(false));
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) done(false); });
+  });
 }
 
-function selectRobot(id: string) {
+async function guardDirty(): Promise<boolean> {
+  if (!dirty) return true;
+  return confirmDialog('You have unsaved changes in this setup. Discard them?');
+}
+
+async function selectRobot(id: string) {
   if (id === selectedRobotId) return;
-  if (!guardDirty()) { render(); return; }
+  if (!(await guardDirty())) { render(); return; }
   selectedRobotId = id;
   if (data?.inventories) data.inventory = data.inventories[id] || {};
   const r = data?.robots.find((x) => String(x.robotid) === id);
@@ -358,18 +386,18 @@ function selectRobot(id: string) {
   render();
 }
 
-function selectLeague(league: RaceLeague) {
+async function selectLeague(league: RaceLeague) {
   if (league === selectedLeague) return;
-  if (!guardDirty()) { render(); return; }
+  if (!(await guardDirty())) { render(); return; }
   selectedLeague = league;
   loadSlotToEditor();
   message = '';
   render();
 }
 
-function selectSlot(slot: number) {
+async function selectSlot(slot: number) {
   if (slot === selectedSlot) return;
-  if (!guardDirty()) { render(); return; }
+  if (!(await guardDirty())) { render(); return; }
   selectedSlot = slot;
   loadSlotToEditor();
   message = '';
@@ -517,7 +545,7 @@ function render() {
     if (String(r.robotid) === selectedRobotId) o.selected = true;
     robotSelect.append(o);
   }
-  robotSelect.addEventListener('change', () => selectRobot(robotSelect.value));
+  robotSelect.addEventListener('change', () => void selectRobot(robotSelect.value));
   robotRow.append(robotLabel, robotSelect);
   dialog.append(robotRow);
 
@@ -547,7 +575,7 @@ function render() {
     b.type = 'button';
     b.className = 'league' + (lg === selectedLeague ? ' on' : '');
     b.textContent = LEAGUE_LABEL[lg] ?? lg;
-    b.addEventListener('click', () => selectLeague(lg));
+    b.addEventListener('click', () => void selectLeague(lg));
     leagueTabs.append(b);
   }
   dialog.append(leagueTabs);
@@ -568,7 +596,7 @@ function render() {
     num.className = 'slot-num';
     num.textContent = `Setup ${slot}:`;
     b.append(num, document.createTextNode(saved ? saved.name : 'Empty'));
-    b.addEventListener('click', () => selectSlot(slot));
+    b.addEventListener('click', () => void selectSlot(slot));
     slots.append(b);
   }
   dialog.append(slots);
@@ -649,12 +677,27 @@ function render() {
       o.selected = true;
       sel.append(o);
     }
+    const wearSpan = document.createElement('span');
+    wearSpan.className = 'note';
+    wearSpan.style.cssText = 'margin-left:8px;font-size:12px;color:#7f9fb0;';
+    const updateWear = () => {
+      const saved = slotSetup(currentRobot(), selectedLeague, selectedSlot);
+      const currentPart = String(editor[field] ?? '');
+      let left = 0;
+      if (currentPart) {
+        if (saved && saved[field] === currentPart) left = Number(saved.wear?.[field] ?? 10);
+        else left = 10;
+      }
+      wearSpan.textContent = currentPart ? `${left} race${left === 1 ? '' : 's'} left` : '';
+    };
+    updateWear();
     sel.addEventListener('change', () => {
       (editor as any)[field] = sel.value;
       dirty = true;
       updateDirtyIndicator();
+      updateWear();
     });
-    row.append(lab, sel);
+    row.append(lab, sel, wearSpan);
     return row;
   };
   editorBox.append(itemSelect('Front wing', 'frontWing', 'frontWing'));
@@ -733,8 +776,8 @@ function render() {
   resetBtn.className = 'btn';
   resetBtn.textContent = savedNow ? 'Reload saved setup' : 'Reset';
   resetBtn.disabled = busy;
-  resetBtn.addEventListener('click', () => {
-    if (dirty && !window.confirm('Discard the unsaved changes in this setup?')) return;
+  resetBtn.addEventListener('click', async () => {
+    if (dirty && !(await confirmDialog('Discard the unsaved changes in this setup?'))) return;
     loadSlotToEditor();
     message = '';
     render();
@@ -771,7 +814,7 @@ async function saveEditor() {
     render();
     return;
   }
-  if (existing && !window.confirm(`Overwrite the saved setup "${existing.name}" in Setup ${selectedSlot} (${LEAGUE_LABEL[selectedLeague] ?? selectedLeague})?`)) return;
+  if (existing && !(await confirmDialog(`Overwrite the saved setup "${existing.name}" in Setup ${selectedSlot} (${LEAGUE_LABEL[selectedLeague] ?? selectedLeague})?`))) return;
   const max = maxArmour(editor.ram, editor.torn);
   const pansar = Math.max(0, Math.min(Math.round(Number(editor.pansar) || 0), max));
   const payload: RaceSetupValues = {
