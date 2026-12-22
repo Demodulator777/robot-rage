@@ -1003,6 +1003,8 @@ export function recordBattleOutcome() {
 /** Build the house robots for Training on the custom map (called from BuildRobots). */
 export function buildHouseRobot() {
   if (!G.gCustomMap) return;
+  // Race tracks are time attack only: no house robots spawn on them.
+  if (currentMap().racetrack) return;
   const w = G.world as Shockwave3dMember | undefined;
   const opponent = G.gopponentdata;
   const pl = pget(opponent, 'propertyList');
