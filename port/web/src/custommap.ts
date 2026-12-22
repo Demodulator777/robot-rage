@@ -232,6 +232,8 @@ interface LapRaceState {
   lapStart: number;
   /** milliSeconds value when the race timer started (after countdown). */
   raceStart: number;
+  /** milliSeconds value when the race finished, or null while still racing. */
+  raceEnd: number | null;
   last: number | null;
   best: number | null;
   prevH: number | null;
@@ -266,6 +268,7 @@ const HUD_CSS = `
   clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
   box-shadow: inset 0 0 24px rgba(0,255,255,0.06), 0 8px 20px rgba(0,0,0,0.35); }
 #lap-race-top10 > div:first-child { color:#ffe66d; margin-bottom:4px; font-weight:800; letter-spacing:0.06em; text-transform:uppercase; text-shadow:0 0 8px rgba(255,220,60,0.4); }
+@media (max-width: 768px) { #lap-race-top10 { top:50%; left:50%; right:auto; transform:translate(-50%,-50%); } }
 #race-countdown { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); z-index:10000; padding:30px 64px; color:#ffe66d; text-align:center;
   background: radial-gradient(circle at 50% 0%, rgba(0,240,255,0.18), rgba(4,8,16,0.96) 70%); border:2px solid #00f0ff;
   clip-path: polygon(18px 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%, 0 18px);
@@ -491,6 +494,7 @@ export function updateLapRace() {
       countdownUntil: now + 4000,
       lapStart: now,
       raceStart: now,
+      raceEnd: null,
       last: null,
       best,
       prevH: Number.isFinite(h) ? h : null,
@@ -527,6 +531,7 @@ export function updateLapRace() {
     st.started = true;
     st.lapStart = now;
     st.raceStart = now;
+    st.raceEnd = null;
   }
   if (Number.isFinite(h) && Number.isFinite(v)) {
     if (st.prevH === null || st.prevV === null) {
@@ -577,6 +582,7 @@ export function updateLapRace() {
               }
               if (st.done >= st.target) {
                 st.finished = true;
+                st.raceEnd = now;
                 void sendRaceTime(map.name, now - st.raceStart, racerName(), st.league);
               }
               void sendLapTime(map.name, lapTime, racerName(), st.league);
@@ -656,7 +662,8 @@ export function updateLapRace() {
     st.shown = now;
     const leagueTag = `  [${st.league}]`;
     if (st.finished) {
-      lapHud.textContent = `Race complete!  Best ${formatLapTime(st.best ?? 0)}  Total ${formatLapTime(now - st.raceStart)}  (${st.target} laps)${leagueTag}`;
+      const totalMs = (st.raceEnd ?? now) - st.raceStart;
+      lapHud.textContent = `Race complete!  Best ${formatLapTime(st.best ?? 0)}  Total ${formatLapTime(totalMs)}  (${st.target} laps)${leagueTag}`;
     } else if (!st.started) {
       lapHud.textContent =
         `Lap 1/${st.target}   Cross the line to start   ` +
