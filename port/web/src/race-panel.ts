@@ -4,7 +4,7 @@ import type { Player } from './director';
 import { onTouchMode } from './mobile';
 import { changeSetting, savedSetting } from './settings';
 import { getHourlyRace, getLapTimes, getMyRobots, getRaceTimes, getPendingRaceCredits, claimPendingRaceCredits, RACE_LEAGUES, racetrackNames, type HourlyRace, type LapEntry, type RaceLeague } from './mapdata';
-import { openRacingGarage, canRaceWithEquipped } from './racing-garage';
+import { openRacingGarage, getRacingSetup } from './racing-garage';
 import { sym } from './lingo/values';
 
 const CSS = `
@@ -366,8 +366,6 @@ export function installRacing(player: Player) {
   };
 
   const startRace = async () => {
-    const gate = canRaceWithEquipped(league);
-    if (!gate.ok) { alert(gate.reason); return; }
     if (!info) info = await getHourlyRace(league);
     if (!selectedTrack) selectedTrack = info?.currentTrack || info?.track || racetrackNames()[0] || 'track';
     const track = selectedTrack || info?.currentTrack || info?.track || racetrackFallback();
@@ -455,6 +453,9 @@ export function installRacing(player: Player) {
           sessionStorage.setItem('rr_race_session', sid);
           sessionStorage.setItem('rr_race_robotid', robotId);
           if (rememberCb.checked) localStorage.setItem('rr-race-preset-robot.' + league, robotId);
+          const setup = getRacingSetup(robotId, league);
+          if (setup) sessionStorage.setItem('rr_race_setup_override', JSON.stringify(setup));
+          else sessionStorage.removeItem('rr_race_setup_override');
         } catch { /* ignore */ }
       } else {
         p.set('parts', 'r1,h2,ma1,b1,v6');

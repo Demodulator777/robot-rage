@@ -1,168 +1,109 @@
-// A separate racing garage: racing-specific parts (front wing, rear wing,
-// bargeboard) with wear, tiers and league gating. Battle robot setups are
-// untouched; racing setups live in their own storage.
 import type { Player } from './director';
 import { sym } from './lingo/values';
-import { RACE_LEAGUES, type RaceLeague } from './mapdata';
+import { parts } from './parts';
+import { getMyRobots, type RaceLeague, RACE_LEAGUES } from './mapdata';
+import { value } from './lingo';
 
-type Slot = 'frontWing' | 'rearWing' | 'bargeboard';
-
-interface RacingPart {
-  id: string;
-  name: string;
-  slot: Slot;
-  tier: RaceLeague;
-  cost: number;
-  uses: number;
-  grip: number;
-  turn: number;
-  speed: number;
+interface RacingSetup {
+  ram: string;
+  torn: string;
+  hjul: string;
+  motor: string;
+  batteri: string;
+  pansar: number;
 }
 
-const TIER_RANK: Record<RaceLeague, number> = { Beginner: 0, Advanced: 1, Expert: 2 };
+const SETUP_KEY = (rid: string) => 'rr-race-setups.' + rid;
 
-const CATALOG: RacingPart[] = [
-  // Front wings
-  { id: 'fw-b', name: 'Novice Front Wing', slot: 'frontWing', tier: 'Beginner', cost: 100, uses: 10, grip: 1, turn: 1, speed: 0 },
-  { id: 'fw-a', name: 'Pro Front Wing', slot: 'frontWing', tier: 'Advanced', cost: 400, uses: 8, grip: 2, turn: 2, speed: 1 },
-  { id: 'fw-e', name: 'Elite Front Wing', slot: 'frontWing', tier: 'Expert', cost: 1200, uses: 6, grip: 3, turn: 3, speed: 2 },
-  // Rear wings
-  { id: 'rw-b', name: 'Novice Rear Wing', slot: 'rearWing', tier: 'Beginner', cost: 100, uses: 10, grip: 1, turn: 0, speed: 1 },
-  { id: 'rw-a', name: 'Pro Rear Wing', slot: 'rearWing', tier: 'Advanced', cost: 400, uses: 8, grip: 2, turn: 1, speed: 2 },
-  { id: 'rw-e', name: 'Elite Rear Wing', slot: 'rearWing', tier: 'Expert', cost: 1200, uses: 6, grip: 3, turn: 2, speed: 3 },
-  // Bargeboards
-  { id: 'bb-b', name: 'Novice Bargeboard', slot: 'bargeboard', tier: 'Beginner', cost: 80, uses: 12, grip: 1, turn: 1, speed: 0 },
-  { id: 'bb-a', name: 'Pro Bargeboard', slot: 'bargeboard', tier: 'Advanced', cost: 320, uses: 10, grip: 2, turn: 2, speed: 1 },
-  { id: 'bb-e', name: 'Elite Bargeboard', slot: 'bargeboard', tier: 'Expert', cost: 960, uses: 8, grip: 3, turn: 3, speed: 2 },
-];
-
-const SLOT_LABEL: Record<Slot, string> = { frontWing: 'Front wing', rearWing: 'Rear wing', bargeboard: 'Bargeboard' };
-
-interface Setup { frontWing: string | null; rearWing: string | null; bargeboard: string | null; }
-
-const CREDITS_KEY = 'rr-race-credits';
-const INVENTORY_KEY = 'rr-race-inventory';
-const SETUP_KEY = 'rr-race-setup';
-
-function loadCredits(): number {
-  try { const v = Number(localStorage.getItem(CREDITS_KEY)); return Number.isFinite(v) ? v : 1000; } catch { return 1000; }
+export function getRacingSetup(rid: string, league: RaceLeague): RacingSetup | null {
+  const s = loadSetups(rid);
+  return s[league] ?? null;
 }
-function saveCredits(v: number) { try { localStorage.setItem(CREDITS_KEY, String(v)); } catch { /* ignore */ } }
 
-function loadInventory(): Record<string, number> {
+function loadSetups(rid: string): Partial<Record<RaceLeague, RacingSetup>> {
   try {
-    const raw = localStorage.getItem(INVENTORY_KEY);
+    const raw = localStorage.getItem(SETUP_KEY(rid));
     if (!raw) return {};
     const o = JSON.parse(raw);
     return o && typeof o === 'object' ? o : {};
   } catch { return {}; }
 }
-function saveInventory(inv: Record<string, number>) { try { localStorage.setItem(INVENTORY_KEY, JSON.stringify(inv)); } catch { /* ignore */ } }
-
-function loadSetup(): Setup {
-  try {
-    const raw = localStorage.getItem(SETUP_KEY);
-    if (!raw) return { frontWing: null, rearWing: null, bargeboard: null };
-    const o = JSON.parse(raw);
-    return { frontWing: o?.frontWing ?? null, rearWing: o?.rearWing ?? null, bargeboard: o?.bargeboard ?? null };
-  } catch { return { frontWing: null, rearWing: null, bargeboard: null }; }
-}
-function saveSetup(s: Setup) { try { localStorage.setItem(SETUP_KEY, JSON.stringify(s)); } catch { /* ignore */ } }
-
-let setup = loadSetup();
-let inventory = loadInventory();
-let credits = loadCredits();
-
-export function racingBonuses(): { grip: number; turn: number; speed: number } {
-  const owned = equippedParts().map((id) => CATALOG.find((p) => p.id === id)).filter(Boolean) as RacingPart[];
-  return owned.reduce((a, p) => ({ grip: a.grip + p.grip, turn: a.turn + p.turn, speed: a.speed + p.speed }), { grip: 0, turn: 0, speed: 0 });
+function saveSetups(rid: string, s: Partial<Record<RaceLeague, RacingSetup>>) {
+  try { localStorage.setItem(SETUP_KEY(rid), JSON.stringify(s)); } catch { /* ignore */ }
 }
 
-export function equippedParts(): string[] {
-  return [setup.frontWing, setup.rearWing, setup.bargeboard].filter((x): x is string => !!x);
+function partsByType(typ: string): string[] {
+  return Object.keys(parts).filter((k) => parts[k]?.typ === typ);
+}
+function fits(partId: string, chassisId: string): boolean {
+  const p = parts[partId];
+  const mon = p?.monteras;
+  if (!Array.isArray(mon)) return true;
+  return mon.includes(chassisId);
 }
 
-export function highestEquippedTier(): RaceLeague | null {
-  const tiers = equippedParts().map((id) => CATALOG.find((p) => p.id === id)?.tier).filter(Boolean) as RaceLeague[];
-  if (!tiers.length) return null;
-  return tiers.reduce((a, b) => (TIER_RANK[a] >= TIER_RANK[b] ? a : b));
-}
-
-export function canRaceWithEquipped(league: RaceLeague): { ok: boolean; reason?: string } {
-  const t = highestEquippedTier();
-  if (t && TIER_RANK[t] > TIER_RANK[league]) {
-    return { ok: false, reason: `Equipped ${t} parts cannot be used in a ${league} race. Unequip or choose a higher league.` };
-  }
-  return { ok: true };
-}
-
-export function consumeRacingParts() {
-  const inv = loadInventory();
-  let changed = false;
-  for (const slot of ['frontWing', 'rearWing', 'bargeboard'] as Slot[]) {
-    const id = setup[slot];
-    if (!id) continue;
-    if (inv[id] !== undefined) {
-      inv[id] = Math.max(0, inv[id] - 1);
-      if (inv[id] <= 0) {
-        delete inv[id];
-        setup[slot] = null;
-        changed = true;
-      }
-      changed = true;
-    }
-  }
-  if (changed) {
-    saveInventory(inv);
-    saveSetup(setup);
-    inventory = inv;
-  }
-}
-
-let garageDialog: HTMLDialogElement | null = null;
 let playerRef: Player | null = null;
+let dialog: HTMLDialogElement | null = null;
+let robots: { robotid: number; robotname: string }[] = [];
+let selectedRobotId = '';
+let selectedLeague: RaceLeague = 'Beginner';
+
+function sid(): string {
+  try {
+    const g = playerRef?.globals as any;
+    return String(g?.gLobby?.getaProp?.(sym('session')) ?? '');
+  } catch { return ''; }
+}
+
+function currentSetupFromRobot(robot: any): RacingSetup {
+  try {
+    const pl = robot.getaProp(sym('propertyList'));
+    const rd = pl.getaProp(sym('robotDescription'));
+    const get = (k: string) => {
+      const l = rd.getaProp(sym(k));
+      return (l && typeof l.getAt === 'function') ? String(l.getAt(1)).replace('#', '') : '';
+    };
+    return {
+      ram: get('ram') || 'r1',
+      torn: get('torn') || '',
+      hjul: get('hjul') || 'h2',
+      motor: get('motor') || 'ma1',
+      batteri: get('batteri') || 'b1',
+      pansar: Number(pl.getaProp(sym('pansar'))) || 50,
+    };
+  } catch {
+    return { ram: 'r1', torn: '', hjul: 'h2', motor: 'ma1', batteri: 'b1', pansar: 50 };
+  }
+}
 
 function ensureStyle() {
-  if (document.getElementById('rr-racing-garage-style')) return;
+  if (document.getElementById('rr-rg-style')) return;
   const s = document.createElement('style');
-  s.id = 'rr-racing-garage-style';
+  s.id = 'rr-rg-style';
   s.textContent = `
-#racing-garage { width: min(760px, calc(100vw - 24px)); max-height: calc(100dvh - 20px); box-sizing: border-box; padding: 18px 22px 20px; overflow-y: auto; outline: none;
+#racing-garage { width: min(780px, calc(100vw - 24px)); max-height: calc(100dvh - 20px); box-sizing: border-box; padding: 18px 22px 20px; overflow-y: auto; outline: none;
   background: linear-gradient(145deg, #05080f 0%, #0a1020 48%, #070a14 100%); color: #d8f6ff; border: 1px solid rgba(0,255,255,0.55);
   clip-path: polygon(0 14px, 14px 0, calc(100% - 14px) 0, 100% 14px, 100% calc(100% - 14px), calc(100% - 14px) 100%, 14px 100%, 0 calc(100% - 14px));
   font: 13px/1.45 'Segoe UI', sans-serif; }
 #racing-garage header { display:flex; align-items:center; gap:12px; padding-bottom:10px; border-bottom:1px solid rgba(0,255,255,0.25); }
 #racing-garage h2 { margin:0; flex:1; font:900 20px/1 ui-monospace,Consolas,monospace; letter-spacing:0.16em; text-transform:uppercase; color:#6ffcff; }
 #racing-garage .done { padding:5px 14px; background:rgba(0,255,255,0.08); color:#aff; border:1px solid rgba(0,255,255,0.45); border-radius:3px; cursor:pointer; }
-#racing-garage .credits { color:#ffe66d; font:700 13px/1 ui-monospace,Consolas,monospace; margin:10px 0; }
-#racing-garage .tabs { display:flex; gap:8px; margin:10px 0; }
-#racing-garage .tab { padding:6px 14px; border:1px solid rgba(0,255,255,0.32); border-radius:2px; background:rgba(0,30,45,0.55); color:#9fe9f5; cursor:pointer; font:700 11px/1 ui-monospace,Consolas,monospace; text-transform:uppercase; letter-spacing:0.1em; }
-#racing-garage .tab.on { background:linear-gradient(135deg,#ffe45c,#ffb300); color:#1a1200; }
-#racing-garage .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(220px,1fr)); gap:12px; margin-top:10px; }
-#racing-garage .card { background:rgba(4,26,40,0.88); border:1px solid rgba(0,255,255,0.28); border-radius:3px; padding:10px 12px; }
-#racing-garage .card h4 { margin:0 0 4px; font:800 12px/1.3 ui-monospace,Consolas,monospace; color:#ffe66d; }
-#racing-garage .card .meta { color:#7f9fb0; font-size:11px; margin-bottom:6px; }
-#racing-garage .card .stats { font:11px/1.5 ui-monospace,Consolas,monospace; color:#d8f6ff; margin-bottom:8px; }
-#racing-garage .card button { padding:4px 12px; border:1px solid rgba(0,255,255,0.45); border-radius:2px; background:rgba(0,255,255,0.08); color:#aff; cursor:pointer; font:700 11px/1 ui-monospace,Consolas,monospace; text-transform:uppercase; letter-spacing:0.08em; }
-#racing-garage .card button:hover { background:#6ffcff; color:#061018; }
-#racing-garage .card button:disabled { opacity:0.4; cursor:default; }
-#racing-garage .setup { margin-top:14px; }
-#racing-garage .setup h3 { color:#ffe66d; font:800 12px/1 ui-monospace,Consolas,monospace; letter-spacing:0.1em; text-transform:uppercase; margin:0 0 6px; }
-#racing-garage .setup .slot { display:flex; align-items:center; gap:10px; margin:4px 0; font:12px/1.5 ui-monospace,Consolas,monospace; }
-#racing-garage .setup .slot label { width:110px; color:#9fe9f5; }
-#racing-garage .setup select { padding:4px 8px; background:rgba(0,30,45,0.85); color:#d8f6ff; border:1px solid rgba(0,255,255,0.4); border-radius:2px; }
+#racing-garage .row { display:flex; align-items:center; gap:10px; margin:8px 0; flex-wrap:wrap; }
+#racing-garage label { color:#9fe9f5; font:700 11px/1 ui-monospace,Consolas,monospace; text-transform:uppercase; letter-spacing:0.08em; min-width:90px; }
+#racing-garage select { padding:5px 8px; background:rgba(0,30,45,0.85); color:#d8f6ff; border:1px solid rgba(0,255,255,0.4); border-radius:2px; }
+#racing-garage .leagues { display:flex; gap:6px; margin:10px 0; }
+#racing-garage .league { padding:5px 12px; border:1px solid rgba(0,255,255,0.32); border-radius:2px; background:rgba(0,30,45,0.55); color:#9fe9f5; cursor:pointer; font:700 11px/1 ui-monospace,Consolas,monospace; text-transform:uppercase; letter-spacing:0.08em; }
+#racing-garage .league.on { background:linear-gradient(135deg,#ffe45c,#ffb300); color:#1a1200; }
+#racing-garage .btn { padding:6px 14px; border:1px solid rgba(0,255,255,0.45); border-radius:2px; background:rgba(0,255,255,0.08); color:#aff; cursor:pointer; font:700 11px/1 ui-monospace,Consolas,monospace; text-transform:uppercase; letter-spacing:0.08em; }
+#racing-garage .btn:hover { background:#6ffcff; color:#061018; }
+#racing-garage .msg { color:#7f9fb0; font-size:12px; margin:8px 0; }
   `;
   document.head.append(s);
 }
 
-function partById(id: string | null): RacingPart | undefined {
-  if (!id) return undefined;
-  return CATALOG.find((p) => p.id === id);
-}
-
-function renderGarage() {
-  if (!garageDialog) return;
-  garageDialog.replaceChildren();
+function render() {
+  if (!dialog) return;
+  dialog.replaceChildren();
   const header = document.createElement('header');
   const title = document.createElement('h2');
   title.textContent = 'Racing Garage';
@@ -170,145 +111,177 @@ function renderGarage() {
   close.type = 'button';
   close.className = 'done';
   close.textContent = 'Close';
-  close.addEventListener('click', () => garageDialog?.close());
+  close.addEventListener('click', () => dialog?.close());
   header.append(title, close);
 
-  const creditsEl = document.createElement('div');
-  creditsEl.className = 'credits';
-  creditsEl.textContent = `Race credits: ${credits}`;
+  if (!sid()) {
+    const m = document.createElement('div');
+    m.className = 'msg';
+    m.textContent = 'Log in to use the racing garage.';
+    dialog.append(header, m);
+    return;
+  }
 
-  const tabs = document.createElement('div');
-  tabs.className = 'tabs';
-  const tabBuy = document.createElement('button');
-  tabBuy.type = 'button';
-  tabBuy.className = 'tab on';
-  tabBuy.textContent = 'Buy parts';
-  const tabEquip = document.createElement('button');
-  tabEquip.type = 'button';
-  tabEquip.className = 'tab';
-  tabEquip.textContent = 'Equip';
-  tabs.append(tabBuy, tabEquip);
+  const rRow = document.createElement('div');
+  rRow.className = 'row';
+  const rLabel = document.createElement('label');
+  rLabel.textContent = 'Robot';
+  const rSelect = document.createElement('select');
+  for (const r of robots) {
+    const o = document.createElement('option');
+    o.value = String(r.robotid);
+    o.textContent = r.robotname;
+    rSelect.append(o);
+  }
+  if (!selectedRobotId && robots[0]) selectedRobotId = String(robots[0].robotid);
+  rSelect.value = selectedRobotId;
+  rSelect.addEventListener('change', () => { selectedRobotId = rSelect.value; renderEditor(); });
+  rRow.append(rLabel, rSelect);
 
-  const content = document.createElement('div');
-  content.id = 'rg-content';
+  const lTabs = document.createElement('div');
+  lTabs.className = 'leagues';
+  for (const lg of RACE_LEAGUES) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'league' + (lg === selectedLeague ? ' on' : '');
+    b.textContent = lg;
+    b.addEventListener('click', () => { selectedLeague = lg; render(); });
+    lTabs.append(b);
+  }
 
-  const renderBuy = () => {
-    content.replaceChildren();
-    const grid = document.createElement('div');
-    grid.className = 'grid';
-    for (const p of CATALOG) {
-      const owned = inventory[p.id] ?? 0;
-      const card = document.createElement('div');
-      card.className = 'card';
-      const h = document.createElement('h4');
-      h.textContent = p.name;
-      const meta = document.createElement('div');
-      meta.className = 'meta';
-      meta.textContent = `${SLOT_LABEL[p.slot]} · ${p.tier} · ${p.uses} uses`;
-      const stats = document.createElement('div');
-      stats.className = 'stats';
-      stats.textContent = `Grip +${p.grip} · Turn +${p.turn} · Speed +${p.speed} · Cost ${p.cost}`;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = owned > 0 ? `Owned (${owned})` : 'Buy';
-      btn.disabled = owned > 0 ? false : credits < p.cost;
-      btn.addEventListener('click', () => {
-        if ((inventory[p.id] ?? 0) > 0) return;
-        if (credits < p.cost) return;
-        credits -= p.cost;
-        saveCredits(credits);
-        inventory[p.id] = p.uses;
-        saveInventory(inventory);
-        renderGarage();
-      });
-      card.append(h, meta, stats, btn);
-      grid.append(card);
-    }
-    content.append(grid);
+  const editor = document.createElement('div');
+  editor.id = 'rg-editor';
+
+  const btnRow = document.createElement('div');
+  btnRow.className = 'row';
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'button';
+  saveBtn.className = 'btn';
+  saveBtn.textContent = 'Save setup';
+  saveBtn.addEventListener('click', () => saveEditor());
+  const loadBtn = document.createElement('button');
+  loadBtn.type = 'button';
+  loadBtn.className = 'btn';
+  loadBtn.textContent = 'Load from robot';
+  loadBtn.addEventListener('click', () => loadFromRobot());
+  btnRow.append(saveBtn, loadBtn);
+
+  dialog.append(header, rRow, lTabs, editor, btnRow);
+  renderEditor();
+}
+
+function getEditorValues(): RacingSetup {
+  const g = (id: string) => (document.getElementById(id) as HTMLSelectElement)?.value || '';
+  return {
+    ram: g('rg-ram'),
+    torn: g('rg-torn'),
+    hjul: g('rg-hjul'),
+    motor: g('rg-motor'),
+    batteri: g('rg-batteri'),
+    pansar: Number((document.getElementById('rg-pansar') as HTMLInputElement)?.value || 50),
   };
+}
 
-  const renderEquip = () => {
-    content.replaceChildren();
-    const grid = document.createElement('div');
-    grid.className = 'grid';
-    for (const slot of ['frontWing', 'rearWing', 'bargeboard'] as Slot[]) {
-      const card = document.createElement('div');
-      card.className = 'card';
-      const h = document.createElement('h4');
-      h.textContent = SLOT_LABEL[slot];
-      const sel = document.createElement('select');
-      const noneOpt = document.createElement('option');
-      noneOpt.value = '';
-      noneOpt.textContent = 'None';
-      sel.append(noneOpt);
-      for (const p of CATALOG.filter((x) => x.slot === slot && (inventory[x.id] ?? 0) > 0)) {
-        const opt = document.createElement('option');
-        opt.value = p.id;
-        opt.textContent = `${p.name} (${inventory[p.id]} uses)`;
-        sel.append(opt);
+function renderEditor() {
+  const editor = document.getElementById('rg-editor');
+  if (!editor) return;
+  editor.replaceChildren();
+  const setups = selectedRobotId ? loadSetups(selectedRobotId) : {};
+  const cur = setups[selectedLeague] || null;
+
+  const chassis = cur?.ram || 'r1';
+  const mkSelect = (id: string, label: string, type: string, value: string) => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const lab = document.createElement('label');
+    lab.textContent = label;
+    const sel = document.createElement('select');
+    sel.id = id;
+    const chassisVal = (document.getElementById('rg-ram') as HTMLSelectElement)?.value || chassis;
+    for (const pid of partsByType(type)) {
+      if (type !== 'ram' && !fits(pid, type === 'ram' ? pid : chassisVal)) continue;
+      // filter by selected chassis for non-ram
+      if (type !== 'ram') {
+        const c = (document.getElementById('rg-ram') as HTMLSelectElement)?.value || chassis;
+        if (!fits(pid, c)) continue;
       }
-      sel.value = setup[slot] ?? '';
-      sel.addEventListener('change', () => {
-        setup[slot] = sel.value || null;
-        saveSetup(setup);
-      });
-      card.append(h, sel);
-      grid.append(card);
+      const o = document.createElement('option');
+      o.value = pid;
+      o.textContent = `${parts[pid].namn} (${pid})`;
+      if (pid === value) o.selected = true;
+      sel.append(o);
     }
-    content.append(grid);
-
-    const setupBox = document.createElement('div');
-    setupBox.className = 'setup';
-    const sh = document.createElement('h3');
-    sh.textContent = 'Equipped setup';
-    setupBox.append(sh);
-    for (const slot of ['frontWing', 'rearWing', 'bargeboard'] as Slot[]) {
-      const row = document.createElement('div');
-      row.className = 'slot';
-      const lab = document.createElement('label');
-      lab.textContent = SLOT_LABEL[slot];
-      const val = document.createElement('span');
-      const p = partById(setup[slot]);
-      val.textContent = p ? `${p.name} (${inventory[p.id] ?? 0} uses left)` : 'None';
-      row.append(lab, val);
-      setupBox.append(row);
-    }
-    content.append(setupBox);
+    row.append(lab, sel);
+    editor.append(row);
   };
 
-  tabBuy.addEventListener('click', () => {
-    tabBuy.classList.add('on');
-    tabEquip.classList.remove('on');
-    renderBuy();
-  });
-  tabEquip.addEventListener('click', () => {
-    tabEquip.classList.add('on');
-    tabBuy.classList.remove('on');
-    renderEquip();
-  });
+  mkSelect('rg-ram', 'Chassis', 'ram', cur?.ram || chassis);
+  mkSelect('rg-torn', 'Tower', 'torn', cur?.torn || '');
+  mkSelect('rg-hjul', 'Wheels', 'hjul', cur?.hjul || 'h2');
+  mkSelect('rg-motor', 'Motor', 'motor', cur?.motor || 'ma1');
+  mkSelect('rg-batteri', 'Battery', 'batteri', cur?.batteri || 'b1');
 
-  garageDialog.append(header, creditsEl, tabs, content);
-  renderBuy();
+  const aRow = document.createElement('div');
+  aRow.className = 'row';
+  const aLab = document.createElement('label');
+  aLab.textContent = 'Armor';
+  const aInput = document.createElement('input');
+  aInput.type = 'number';
+  aInput.id = 'rg-pansar';
+  aInput.value = String(cur?.pansar ?? 50);
+  aInput.style.cssText = 'padding:5px 8px;background:rgba(0,30,45,0.85);color:#d8f6ff;border:1px solid rgba(0,255,255,0.4);border-radius:2px;';
+  aRow.append(aLab, aInput);
+  editor.append(aRow);
+
+  const note = document.createElement('div');
+  note.className = 'msg';
+  note.textContent = cur ? 'Saved setup loaded.' : 'No saved setup for this league yet.';
+  editor.append(note);
+}
+
+function saveEditor() {
+  if (!selectedRobotId) return;
+  const setups = loadSetups(selectedRobotId);
+  setups[selectedLeague] = getEditorValues();
+  saveSetups(selectedRobotId, setups);
+  renderEditor();
+}
+
+async function loadFromRobot() {
+  if (!selectedRobotId || !sid()) return;
+  try {
+    const body = new URLSearchParams({ action: 'getrobot', sessionid: sid(), robotid: selectedRobotId });
+    const r = await fetch('/api/main.asp', { method: 'POST', body });
+    const text = await r.text();
+    const robot = value(text) as any;
+    if (!robot) return;
+    const setup = currentSetupFromRobot(robot);
+    const setups = loadSetups(selectedRobotId);
+    setups[selectedLeague] = setup;
+    saveSetups(selectedRobotId, setups);
+    renderEditor();
+  } catch { /* ignore */ }
 }
 
 export function openRacingGarage() {
-  if (!garageDialog) {
+  if (!dialog) {
     ensureStyle();
-    garageDialog = document.createElement('dialog');
-    garageDialog.id = 'racing-garage';
-    document.body.append(garageDialog);
+    dialog = document.createElement('dialog');
+    dialog.id = 'racing-garage';
+    document.body.append(dialog);
   }
-  credits = loadCredits();
-  inventory = loadInventory();
-  setup = loadSetup();
-  renderGarage();
-  try { garageDialog.showModal(); } catch { /* ignore */ }
+  render();
+  try { dialog.showModal(); } catch { /* ignore */ }
 }
 
 export function installRacingGarage(player: Player) {
   playerRef = player;
-  // expose globally for race panel
+  const s = sid();
+  if (s) {
+    getMyRobots(s).then((rs) => {
+      robots = rs.map((r: any) => ({ robotid: r.robotid, robotname: r.robotname }));
+      if (robots[0] && !selectedRobotId) selectedRobotId = String(robots[0].robotid);
+    }).catch(() => {});
+  }
   (window as any).__openRacingGarage = openRacingGarage;
 }
-
-// re-export helpers already exported above

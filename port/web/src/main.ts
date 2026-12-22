@@ -180,6 +180,26 @@ async function main() {
     }
     if (!account) account = await login(query.get('user') ?? 'tester@home.lan', query.get('pass') ?? 'rage2005', query.get('robot'));
   }
+  // Apply a racing setup override (from the racing garage) without touching the saved robot.
+  if (account?.robot) {
+    try {
+      const raw = sessionStorage.getItem('rr_race_setup_override');
+      if (raw) {
+        const o = JSON.parse(raw);
+        const rd = prop(account.robot, 'robotDescription') as LPropList;
+        if (rd instanceof LPropList) {
+          rd.setaProp(sym('ram'), new LList([sym(o.ram)]));
+          rd.setaProp(sym('torn'), new LList(o.torn ? [sym(o.torn)] : []));
+          rd.setaProp(sym('hjul'), new LList([sym(o.hjul)]));
+          rd.setaProp(sym('motor'), new LList([sym(o.motor)]));
+          rd.setaProp(sym('batteri'), new LList([sym(o.batteri)]));
+        }
+        const pl = account.robot.getaProp(sym('propertyList')) as LPropList;
+        if (pl instanceof LPropList) pl.setaProp(sym('pansar'), o.pansar);
+        sessionStorage.removeItem('rr_race_setup_override');
+      }
+    } catch { /* ignore */ }
+  }
   let ud = account?.robot ?? offlineRobot();
   try {
     const sid = account?.sid;

@@ -9,7 +9,6 @@ import { FENCE_OFFSET, FENCE_WIDTH, insideRotatedRect } from './mapdata';
 import { LightRig, makeDirectorMaterial } from './director/s3d/material';
 import { parts } from './parts';
 import { setting } from './settings';
-import { racingBonuses } from './racing-garage';
 import type { W3dMember } from './director/s3d/w3d';
 
 /** A robot's parts, as in the game's robotDescription property list. */
@@ -353,11 +352,6 @@ export class RobotBehavior {
     const ram = this.rd.ram[0];
     this.battkonst *= ram === 'r1' ? 0.7 : ram === 'r2' ? 1.2 : ram === 'r3' ? 1.7 : 1;
     this.motorkonst = 0.001 * (parts[this.rd.motor[0]]?.kwh ?? 0);
-    if (setting('gameMode') === 'race') {
-      const b = racingBonuses();
-      this.friction *= 1 + 0.02 * b.grip;
-      this.motorkonst *= 1 + 0.05 * b.speed;
-    }
     this.keyQueue = [];
     this.state = 'move';
   }
