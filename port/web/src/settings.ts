@@ -27,10 +27,10 @@ const DEFS = {
   keepLogin: quirk('keeplogin'),
   /** p2p.ts: matches over a direct WebRTC connection when they can (off: always through the relay, no IP shared). */
   direct: { default: true, address: () => (query.get('p2p') === 'relay' || query.get('p2p') === 'fail' ? false : undefined) },
-  /** Graphics quality: low hides the scenery props around race tracks and lowers 3D resolution. */
+  /** Graphics quality: high shows scenery props; medium and low hide them; low also lowers 3D resolution. */
   graphics: {
-    default: 'high' as 'high' | 'low',
-    address: () => (query.has('graphics') ? (query.get('graphics') === 'low' ? ('low' as const) : ('high' as const)) : undefined),
+    default: 'high' as 'high' | 'medium' | 'low',
+    address: () => (query.has('graphics') ? (query.get('graphics') === 'low' ? ('low' as const) : query.get('graphics') === 'medium' ? ('medium' as const) : ('high' as const)) : undefined),
   },
   /** Race tracks: floating guide arrows above the road show the direction of travel. */
   raceArrows: { default: true, address: () => (query.has('arrows') ? query.get('arrows') !== '0' : undefined) },

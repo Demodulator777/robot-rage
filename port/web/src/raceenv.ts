@@ -681,7 +681,7 @@ onSettingChange('raceArrows', (v) => {
 // Low graphics hides the scenery props around the track: hidden nodes cost no draw calls.
 let propsRoot: THREE.Group | null = null;
 onSettingChange('graphics', (v) => {
-  if (propsRoot) propsRoot.visible = v !== 'low';
+  if (propsRoot) propsRoot.visible = v === 'high';
 });
 
 /** Floating direction arrows along the longer straights, all merged into two meshes. */
@@ -838,7 +838,7 @@ export function buildRaceEnvironment(map: GameMap, env: RaceEnvironment): THREE.
   // textured and transparent parts stay where they are.
   RP.mergeStaticProp(propsGroup);
   propsRoot = propsGroup;
-  propsGroup.visible = setting('graphics') !== 'low';
+  propsGroup.visible = setting('graphics') === 'high';
   const arrows = buildRaceArrows(map);
   if (arrows) group.add(arrows);
   return group;

@@ -30,9 +30,10 @@ const SECTIONS: [string, Row[]][] = [
       {
         key: 'graphics',
         label: 'Graphics quality',
-        hint: 'Low hides the scenery props around race tracks and lowers 3D resolution.',
+        hint: 'Medium and Low hide the scenery props around race tracks; Low also lowers 3D resolution.',
         options: [
           ['high', 'High'],
+          ['medium', 'Medium'],
           ['low', 'Low'],
         ],
       },
