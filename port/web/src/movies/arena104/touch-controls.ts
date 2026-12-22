@@ -505,6 +505,7 @@ class TouchControls {
       this.labels = labels.join('\n');
       labels.forEach((name, i) => {
         const b = this.fires[i];
+        if (!b) return; // race mode has no fire buttons
         b.style.display = name ? '' : 'none';
         b.innerHTML = '';
         const key = document.createElement('b');
@@ -525,6 +526,8 @@ class TouchControls {
 
   /** Size and place the controls for the window and the stage's layout. */
   private place() {
+    // Race mode's three touch zones are placed by their own CSS percentages.
+    if (this.raceMode) return;
     const p = this.p;
     const W = innerWidth;
     const H = innerHeight;

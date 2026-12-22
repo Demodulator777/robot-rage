@@ -81,9 +81,14 @@ export class Shockwave3dRenderer implements SpriteRenderer {
     this.drawn.add(s);
     const dpr = devicePixelRatio || 1;
     const area = Math.max(1, r.w * r.h);
-    // Keep the view sharp, but cap its pixel count: the full-screen race view on a
-    // high-DPI or large screen otherwise renders several times more pixels than needed.
-    const ratio = Math.min(dpr, Math.max(0.6, Math.sqrt(2_600_000 / area)));
+    // Keep the view sharp, but cap the pixel count: the full-screen race view on a phone,
+    // high-DPI screen or huge monitor otherwise renders several times more pixels than
+    // it shows. High-DPI screens are capped at 1.6M pixels; 1x screens on very large
+    // windows can drop as far as 0.75x, while 1080p stays at full resolution.
+    const ratio =
+      dpr <= 1
+        ? Math.min(1, Math.max(0.75, Math.sqrt(3_000_000 / area)))
+        : Math.min(dpr, Math.max(1, Math.sqrt(1_600_000 / area)));
     const size = `${Math.round(r.w)}x${Math.round(r.h)}@${dpr}`;
     if (v.size !== size) {
       v.size = size;
@@ -210,7 +215,8 @@ export class Shockwave3dRenderer implements SpriteRenderer {
     Object.assign(canvas.style, { position: 'absolute', pointerEvents: 'none', display: 'block' });
     canvas.dataset.sprite = String(s.spriteNum);
     p.el.append(canvas);
-    const gl = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, logarithmicDepthBuffer: true });
+    // Phones render above 2x density, where antialiasing adds little; desktop keeps it.
+    const gl = new THREE.WebGLRenderer({ canvas, antialias: (devicePixelRatio || 1) <= 2, preserveDrawingBuffer: true, logarithmicDepthBuffer: true });
     gl.outputColorSpace = THREE.LinearSRGBColorSpace;
     v = {
       canvas,

@@ -836,10 +836,10 @@ function wallMask(dir: Face): DImage {
   img.data.fill(0);
   const dirIndex = (['left', 'right', 'up', 'down'] as Face[]).indexOf(dir);
 
-  // On a built-in race track the kerbs are visual only: the robot can drive over them
-  // onto the surrounding outside floor (mapFloorRects adds that floor as drivable).
+  // Kerbs collide on every track by default. A built-in race environment can set
+  // solidKerbs: false to make its kerbs visual only.
   const kerbEnv = map.racetrack === true ? raceEnvironment(map.name) : null;
-  const openKerbs = kerbEnv !== null && kerbEnv.solidKerbs !== true;
+  const openKerbs = kerbEnv !== null && kerbEnv.solidKerbs === false;
 
   // Axis-aligned walls (and rotated ones via oriented bands).
   for (const w of map.walls) {

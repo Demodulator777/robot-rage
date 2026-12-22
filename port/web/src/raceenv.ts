@@ -132,7 +132,7 @@ export interface RaceEnvironment {
   edgeColor?: number;
   /** Kerb design for this track. */
   kerb: KerbStyle;
-  /** Kerbs still stop the robot (off for race tracks so the outside floor is reachable). */
+  /** Kerbs stop the robot by default; set false to make them visual only. */
   solidKerbs?: boolean;
   layout: (ctx: EnvContext) => void;
 }

@@ -159,6 +159,7 @@ const wideNow = (p: Player) => arenaView.wide && inArena(p) && innerWidth / inne
 function layout(p: Player) {
   // The page's Settings link keeps off the arena's screen (settings-panel.ts).
   document.documentElement.classList.toggle('in-arena', inArena(p));
+  p.skip2DRender = raceFull(p);
   const W = innerWidth;
   const H = innerHeight;
   if (raceFull(p)) {

@@ -85,6 +85,8 @@ export class Player {
   layoutHook: ((p: Player) => void) | null = null;
   /** Draws behind the sprites, in stage coordinates without the stage clip (the arena's widescreen panel). */
   renderHook: ((ctx: CanvasRenderingContext2D, p: Player) => void) | null = null;
+  /** Full-screen 3D view: skip the 2D stage bitmap and draw only the 3D sprites. */
+  skip2DRender = false;
   /** Stops the frame cycles (tools step the scripts themselves); drawing and input go on. */
   paused = false;
   // Input state.
@@ -740,6 +742,16 @@ export class Player {
   }
 
   render() {
+    if (this.skip2DRender) {
+      // The opaque 3D canvas covers the whole page, so the 2D stage underneath is not
+      // drawn at all (a full-screen 2D blit costs a lot on phones).
+      for (const s of this.drawOrder()) {
+        const r = s.member!.type === 'shockwave3d' ? this.renderers.get('shockwave3d') : undefined;
+        if (r) r.draw(s, this);
+      }
+      this.renderers.forEach((r) => r.endFrame?.(this));
+      return;
+    }
     const ctx = this.ctx;
     const dpr = devicePixelRatio || 1;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
