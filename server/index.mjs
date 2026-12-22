@@ -1113,7 +1113,15 @@ const server = createServer(async (req, res) => {
       if (!RACE_LEAGUES.includes(league) || !RACE_SLOTS.includes(slot)) return send(res, 400, JSON.stringify({ error: "bad league or slot" }), { "Content-Type": "application/json" });
       const saved = setupOf(store, robot.robotid, league, slot);
       if (!saved) return send(res, 200, JSON.stringify({ ok: true, setup: null }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      const before = {};
+      for (const eq of RACE_EQUIP_SLOTS) before[eq] = (typeof saved[eq] === 'string') ? saved[eq] : '';
       wearRacingSetup(saved);
+      const inv = inventoryOf(member, robot.robotid);
+      for (const eq of RACE_EQUIP_SLOTS) {
+        if (before[eq] && !saved[eq]) {
+          if (Number(inv[before[eq]]) > 0) inv[before[eq]] -= 1;
+        }
+      }
       store.db.raceSetups[setupKey(robot.robotid, league, slot)] = saved;
       store.save();
       return send(res, 200, JSON.stringify({ ok: true, setup: saved, bonuses: equipBonuses(saved) }), { "Content-Type": "application/json", "Cache-Control": "no-store" });

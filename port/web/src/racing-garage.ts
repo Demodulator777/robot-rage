@@ -683,12 +683,15 @@ function render() {
     const updateWear = () => {
       const saved = slotSetup(currentRobot(), selectedLeague, selectedSlot);
       const currentPart = String(editor[field] ?? '');
-      let left = 0;
-      if (currentPart) {
-        if (saved && saved[field] === currentPart) left = Number(saved.wear?.[field] ?? 10);
-        else left = 10;
-      }
-      wearSpan.textContent = currentPart ? `${left} race${left === 1 ? '' : 's'} left` : '';
+      if (!currentPart) { wearSpan.textContent = ''; return; }
+      const it = (data?.shop || []).find((s) => s.id === currentPart);
+      const ownedCount = it ? Number(data?.inventory?.[it.id] || 0) : 0;
+      const savedPart = saved ? String(saved[field] ?? '') : '';
+      const installed = savedPart === currentPart ? 1 : 0;
+      const savedLeft = installed ? Number(saved?.wear?.[field] ?? 10) : 10;
+      const spares = Math.max(0, ownedCount - installed);
+      const left = savedLeft + spares * 10;
+      wearSpan.textContent = `${left} race${left === 1 ? '' : 's'} left`;
     };
     updateWear();
     sel.addEventListener('change', () => {
