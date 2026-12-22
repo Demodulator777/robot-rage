@@ -91,7 +91,9 @@ html.touch.in-arena #race-link { display: none; }
 .race-select-button:hover, .race-select.open .race-select-button { border-color: #6ffcff; box-shadow: 0 0 14px rgba(0, 255, 255, 0.35); }
 .race-select-arrow { color: #6ffcff; font-size: 11px; margin-left: 8px; transition: transform 0.18s ease; }
 .race-select.open .race-select-arrow { transform: rotate(180deg); }
-.race-select-menu { display: none; margin-top: 6px; max-height: 190px; overflow-y: auto; background: rgba(3, 18, 28, 0.97); border: 1px solid rgba(0, 255, 255, 0.35); border-radius: 2px; box-shadow: inset 0 0 22px rgba(0, 255, 255, 0.05), 0 8px 22px rgba(0, 0, 0, 0.45); }
+.race-select-menu { display: none; margin-top: 6px; max-height: 190px; overflow-y: auto; background: rgba(3, 18, 28, 0.97); border: 1px solid rgba(0, 255, 255, 0.35); border-radius: 2px; box-shadow: inset 0 0 22px rgba(0, 255, 255, 0.05), 0 8px 22px rgba(0, 0, 0, 0.45); width: 100%; box-sizing: border-box; }
+.race-select-button > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.race-select-option { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .race-select.open .race-select-menu { display: block; }
 .race-select-option { display: block; width: 100%; box-sizing: border-box; padding: 8px 10px; background: none; border: 0; border-bottom: 1px solid rgba(0, 255, 255, 0.08); color: #bfeef8; font: 600 13px/1.3 ui-monospace, Consolas, monospace; text-align: left; cursor: pointer; }
 .race-select-option:last-child { border-bottom: 0; }
@@ -399,31 +401,36 @@ export function installRacing(player: Player) {
     const setupLabel = document.createElement('span');
     setupLabel.textContent = 'Setup:';
     setupLabel.style.cssText = 'color:#7f9fb0;font-size:12px;';
-    const setupSelect = document.createElement('select');
-    setupSelect.id = 'race-setup-select';
-    setupSelect.style.cssText = 'flex:1;padding:6px 8px;background:rgba(0,30,45,0.85);color:#d8f6ff;border:1px solid rgba(0,255,255,0.4);border-radius:2px;font:600 12px/1.3 ui-monospace,Consolas,monospace;';
-    setupRow.append(setupLabel, setupSelect);
+    const setupWrap = document.createElement('div');
+    setupWrap.className = 'race-select';
+    setupWrap.style.cssText = 'flex:1;min-width:0;';
+    const setupButton = document.createElement('button');
+    setupButton.type = 'button';
+    setupButton.className = 'race-select-button';
+    const setupButtonLabel = document.createElement('span');
+    const setupArrow = document.createElement('span');
+    setupArrow.className = 'race-select-arrow';
+    setupArrow.textContent = '\u25BE';
+    setupButton.append(setupButtonLabel, setupArrow);
+    const setupMenu = document.createElement('div');
+    setupMenu.className = 'race-select-menu';
+    setupWrap.append(setupButton, setupMenu);
+    setupRow.append(setupLabel, setupWrap);
     let goButton: HTMLButtonElement | null = null;
     const refreshSetupOptions = () => {
-      setupSelect.replaceChildren();
+      setupMenu.replaceChildren();
       const g = robotId ? garage?.robots.find((r) => String(r.robotid) === robotId) : undefined;
       const slots = g?.setups?.[league] || [];
       // Regular Garage setup is only usable when its engine fits the selected league.
       const regularAllowed = !g || engineAllowedInLeague(g.regular.motor, league);
-      const regular = document.createElement('option');
-      regular.value = '0';
-      regular.textContent = 'Regular Garage setup' + (regularAllowed ? '' : ' (engine too low)');
-      if (!regularAllowed) regular.disabled = true;
-      setupSelect.append(regular);
       const saved: { slot: number; name: string }[] = [];
+      const options: { value: string; label: string; disabled: boolean }[] = [];
+      options.push({ value: '0', label: 'Regular Garage setup' + (regularAllowed ? '' : ' (engine too low)'), disabled: !regularAllowed });
       slots.forEach((s, i) => {
         if (!s) return;
         if (RACE_LEAGUE_RANK[engineLeague(s.motor)] > RACE_LEAGUE_RANK[league]) return;
         saved.push({ slot: i + 1, name: s.name });
-        const o = document.createElement('option');
-        o.value = String(i + 1);
-        o.textContent = `Setup ${i + 1}: ${s.name}`;
-        setupSelect.append(o);
+        options.push({ value: String(i + 1), label: `Setup ${i + 1}: ${s.name}`, disabled: false });
       });
       // Prefer a valid saved setup; otherwise regular if allowed; otherwise none.
       if (saved.length) {
@@ -433,11 +440,35 @@ export function installRacing(player: Player) {
       } else {
         setupSlot = -1;
       }
-      setupSelect.value = String(Math.max(0, setupSlot));
-      setupSelect.disabled = !regularAllowed && saved.length === 0;
+      for (const opt of options) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'race-select-option';
+        btn.dataset.value = opt.value;
+        btn.textContent = opt.label;
+        if (opt.disabled) { btn.disabled = true; btn.style.opacity = '0.45'; btn.style.cursor = 'not-allowed'; }
+        if (opt.value === String(Math.max(0, setupSlot))) btn.classList.add('on');
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (opt.disabled) return;
+          setupSlot = Number(opt.value) || 0;
+          setupButtonLabel.textContent = opt.label;
+          for (const el of setupMenu.children) el.classList.toggle('on', (el as HTMLElement).dataset.value === opt.value);
+          setupWrap.classList.remove('open');
+        });
+        setupMenu.append(btn);
+      }
+      const currentOpt = options.find((o) => o.value === String(Math.max(0, setupSlot)));
+      setupButtonLabel.textContent = currentOpt?.label ?? (regularAllowed ? 'Regular Garage setup' : 'No setup available');
+      setupButton.disabled = !regularAllowed && saved.length === 0;
+      setupWrap.classList.toggle('disabled', setupButton.disabled);
       if (goButton) goButton.disabled = setupSlot < 0;
     };
-    setupSelect.addEventListener('change', () => { setupSlot = Number(setupSelect.value) || 0; });
+    setupButton.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (setupButton.disabled) return;
+      setupWrap.classList.toggle('open');
+    });
     const dropdown = document.createElement('div');
     dropdown.className = 'race-select';
     const picker = document.createElement('button');
@@ -474,7 +505,7 @@ export function installRacing(player: Player) {
       e.stopPropagation();
       dropdown.classList.toggle('open');
     });
-    box.addEventListener('click', (e) => { if (!dropdown.contains(e.target as Node)) closeMenu(); });
+    box.addEventListener('click', (e) => { if (!dropdown.contains(e.target as Node)) closeMenu(); if (!setupWrap.contains(e.target as Node)) setupWrap.classList.remove('open'); });
     dropdown.append(picker, menu);
     showChoice();
     refreshSetupOptions();
