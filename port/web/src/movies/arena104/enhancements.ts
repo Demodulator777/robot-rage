@@ -70,7 +70,6 @@
 import { BitmapMember, STAGE_H, STAGE_W, bootHooks, member, mutedSounds, sound, type Player, type Sprite } from '../../director';
 import { install3d, Shockwave3dMember, type ViewRect } from '../../director/s3d';
 import { changeSetting, onSettingChange, setByAddress, setting } from '../../settings';
-import { touchMode } from '../../mobile';
 
 const query = new URLSearchParams(location.search);
 
@@ -150,9 +149,9 @@ export const PANEL_TOP = 457;
 
 const inArena = (p: Player) => p.movie?.name === 'arena104';
 
-/** Race mode on a phone: the 3D view fills the screen and the game panel is hidden. */
+/** Race mode: the 3D view fills the screen and the game panel is hidden. */
 const raceMode = () => setting('gameMode') === 'race' || query.get('mode') === 'race';
-const raceFull = (p: Player) => raceMode() && touchMode() && inArena(p);
+const raceFull = (p: Player) => raceMode() && inArena(p);
 
 /** Widescreen applies in the arena, on a window wider than 4:3. */
 const wideNow = (p: Player) => arenaView.wide && inArena(p) && innerWidth / innerHeight > STAGE_W / STAGE_H;
