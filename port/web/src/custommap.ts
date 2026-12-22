@@ -223,6 +223,7 @@ let traps: Trap[] = [];
 interface LapRaceState {
   key: string;
   target: number;
+  league: RaceLeague;
   done: number;
   /** True after the first forward crossing of the line: lap 1 timing has started. */
   started: boolean;
@@ -457,9 +458,10 @@ export function updateLapRace() {
       const cp = map.checkpoint;
     const key = `${map.name.toLowerCase()}|${line.h},${line.v},${line.rotation},${line.length}|${cp ? `${cp.h},${cp.v},${cp.rotation},${cp.length}` : ''}`;
   if (!lapRace || lapRace.key !== key) {
+    const raceLeague = currentLeague();
     let best: number | null = null;
     try {
-      const raw = localStorage.getItem(bestLapKey(map.name, currentLeague()));
+      const raw = localStorage.getItem(bestLapKey(map.name, raceLeague));
       if (raw) {
         const n = Number(raw);
         if (Number.isFinite(n) && n > 0) best = n;
@@ -468,6 +470,7 @@ export function updateLapRace() {
           lapRace = {
       key,
       target,
+      league: raceLeague,
       done: 0,
       started: false,
       countdownUntil: now + 4000,
@@ -482,7 +485,6 @@ export function updateLapRace() {
       checkpointReached: !map.checkpoint,
       wrongWaySince: null,
     };
-    const raceLeague = currentLeague();
     if (lapTopMap !== map.name.toLowerCase() || lapTopLeague !== raceLeague) void loadLapTop(map.name, raceLeague);
   }
   const st = lapRace;
@@ -555,13 +557,13 @@ export function updateLapRace() {
               st.done++;
               if (st.best === null || lapTime < st.best) {
                 st.best = lapTime;
-                try { localStorage.setItem(bestLapKey(map.name, currentLeague()), String(lapTime)); } catch { /* ignore */ }
+                try { localStorage.setItem(bestLapKey(map.name, st.league), String(lapTime)); } catch { /* ignore */ }
               }
               if (st.done >= st.target) {
                 st.finished = true;
-                void sendRaceTime(map.name, now - st.raceStart, racerName(), currentLeague());
+                void sendRaceTime(map.name, now - st.raceStart, racerName(), st.league);
               }
-              void sendLapTime(map.name, lapTime, racerName(), currentLeague());
+              void sendLapTime(map.name, lapTime, racerName(), st.league);
             }
             st.checkpointReached = !map.checkpoint;
           }
@@ -636,7 +638,7 @@ export function updateLapRace() {
   }
   if (now - st.shown > 90) {
     st.shown = now;
-    const leagueTag = `  [${currentLeague()}]`;
+    const leagueTag = `  [${st.league}]`;
     if (st.finished) {
       lapHud.textContent = `Race complete!  Best ${formatLapTime(st.best ?? 0)}  (${st.target} laps)${leagueTag}`;
     } else if (!st.started) {

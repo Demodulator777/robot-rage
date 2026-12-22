@@ -487,13 +487,13 @@ export function installRacing(player: Player) {
       p.set('map', track);
       p.set('mode', 'race');
       try { sessionStorage.removeItem('rr_race_session'); sessionStorage.removeItem('rr_race_robotid'); } catch { /* ignore */ }
+      p.set('rl', league);
       if (robotId) {
         try {
           sessionStorage.setItem('rr_race_session', sid);
           sessionStorage.setItem('rr_race_robotid', robotId);
           if (rememberCb.checked) localStorage.setItem('rr-race-preset-robot.' + league, robotId);
         } catch { /* ignore */ }
-        p.set('rl', league);
         if (setupSlot > 0) {
           p.set('rs', String(setupSlot));
         }
