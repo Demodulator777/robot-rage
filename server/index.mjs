@@ -1011,7 +1011,8 @@ const server = createServer(async (req, res) => {
       const sid = String(url.searchParams.get("sessionid") || "");
       const member = store.memberForSession(sid);
       if (!member) return send(res, 401, JSON.stringify({ error: "login required" }), { "Content-Type": "application/json" });
-      const money = memberCredits(member, store.robotsOf(member.id));
+      const robots = store.robotsOf(member.id);
+      const money = robots[0] ? ledgerOf(robots[0]).money : 0;
       return send(res, 200, JSON.stringify({ money }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
 
@@ -1034,7 +1035,7 @@ const server = createServer(async (req, res) => {
       const member = store.memberForSession(sid);
       if (!member) return send(res, 401, JSON.stringify({ error: "login required" }), { "Content-Type": "application/json" });
       const owned = store.robotsOf(member.id);
-      const credits = memberCredits(member, owned);
+      const credits = owned[0] ? ledgerOf(owned[0]).money : 0;
       const robots = owned.map((r) => {
         const regular = regularConfigOf(r);
         return { robotid: r.robotid, robotname: r.robotname, regular, owned: ownedPartsOf(r), setups: setupsOf(store, r) };

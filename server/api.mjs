@@ -31,7 +31,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { toLingo, raw, parseLingo, LingoPropList } from "./lingo.mjs";
-import { checkSave, ledgerOf, memberCredits, payQueuedCredits, queueCredit, syncRobotMoney, isRobotData, withMoney, EMPTY_ROBOT_PROPLIST } from "./economy.mjs";
+import { checkSave, ledgerOf, queueCredit, payCredits, isRobotData, withMoney, EMPTY_ROBOT_PROPLIST } from "./economy.mjs";
 import { createResults } from "./results.mjs";
 import { LIMITS, Lockout, Window } from "./limits.mjs";
 import { mapProblem, memberProblem, robotDataProblem, robotNameProblem } from "./robotdata.mjs";
