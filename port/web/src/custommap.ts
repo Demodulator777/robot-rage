@@ -567,21 +567,20 @@ export function updateLapRace() {
       const dh = h - prevH;
       const dv = v - prevV;
       const speed = Math.hypot(dh, dv);
-      let ex = 0, ey = 0;
+      // Use the tangent of the nearest of the lap line / checkpoint as the expected track direction.
       const cp = map.checkpoint;
+      let refRot = line.rotation;
       if (cp) {
-        if (st.checkpointReached) {
-          ex = line.h - cp.h; ey = line.v - cp.v;
-        } else {
-          ex = cp.h - line.h; ey = cp.v - line.v;
-        }
-      } else {
-        const a = (line.rotation * Math.PI) / 180;
-        ex = Math.cos(a) * 0 + Math.sin(a); // fx? use forward across line
-        ey = -Math.cos(a);
+        const dLine = Math.hypot(h - line.h, v - line.v);
+        const dCp = Math.hypot(h - cp.h, v - cp.v);
+        if (dCp < dLine) refRot = cp.rotation;
       }
-      const elen = Math.hypot(ex, ey) || 1;
-      ex /= elen; ey /= elen;
+      const a = (refRot * Math.PI) / 180;
+      const ex0 = Math.sin(a);
+      const ey0 = -Math.cos(a);
+      const elen = Math.hypot(ex0, ey0) || 1;
+      const ex = ex0 / elen;
+      const ey = ey0 / elen;
       const dot = (dh * ex + dv * ey) / (speed || 1);
       const moving = speed >= 1.5;
       const wrong = moving && dot < -0.5;
