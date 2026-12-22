@@ -567,38 +567,62 @@ export function updateLapRace() {
       const dh = h - prevH;
       const dv = v - prevV;
       const speed = Math.hypot(dh, dv);
-      // Use the tangent of the nearest of the lap line / checkpoint as the expected track direction.
-      const cp = map.checkpoint;
-      let refRot = line.rotation;
-      if (cp) {
-        const dLine = Math.hypot(h - line.h, v - line.v);
-        const dCp = Math.hypot(h - cp.h, v - cp.v);
-        if (dCp < dLine) refRot = cp.rotation;
+      // Expected travel direction: use the track segment nearest to the robot. Each floor
+      // piece's rotation is the travel direction of that segment, so this stays correct
+      // everywhere on the circuit (no half-track ambiguity).
+      let ex = 0;
+      let ey = 0;
+      const pieces = map.floorPieces ?? [];
+      let bestD = Infinity;
+      for (const p of pieces) {
+        if (typeof p.rotation !== 'number') continue;
+        const cx = (p.left + p.right) / 2;
+        const cy = (p.top + p.bottom) / 2;
+        const d = Math.hypot(h - cx, v - cy);
+        if (d < bestD) {
+          bestD = d;
+          const a = (p.rotation * Math.PI) / 180;
+          ex = Math.cos(a);
+          ey = Math.sin(a);
+        }
       }
-      const a = (refRot * Math.PI) / 180;
-      const ex0 = Math.sin(a);
-      const ey0 = -Math.cos(a);
-      const elen = Math.hypot(ex0, ey0) || 1;
-      const ex = ex0 / elen;
-      const ey = ey0 / elen;
+      if (bestD === Infinity) {
+        // Fallback for tracks without floor pieces: two-half direction by checkpoint.
+        const cp = map.checkpoint;
+        if (cp) {
+          if (st.checkpointReached) {
+            ex = line.h - cp.h; ey = line.v - cp.v;
+          } else {
+            ex = cp.h - line.h; ey = cp.v - line.v;
+          }
+        } else {
+          const a = (line.rotation * Math.PI) / 180;
+          ex = Math.sin(a); ey = -Math.cos(a);
+        }
+      }
+      const elen = Math.hypot(ex, ey) || 1;
+      ex /= elen; ey /= elen;
       const dot = (dh * ex + dv * ey) / (speed || 1);
       const moving = speed >= 1.5;
       const wrong = moving && dot < -0.5;
       if (wrong) {
         if (st.wrongWaySince === null) st.wrongWaySince = now;
-      } else {
+      } else if (!moving || dot > 0.3) {
         st.wrongWaySince = null;
       }
     }
     // Show "WRONG WAY" in the center after 2 seconds of wrong-way travel.
     if (!wrongWayEl) {
       wrongWayEl = document.createElement('div');
-      wrongWayEl.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:10001;pointer-events:none;padding:18px 40px;color:#ff3b3b;font:900 56px/1 ui-monospace,Consolas,monospace;letter-spacing:0.12em;text-transform:uppercase;text-shadow:0 0 14px #ff0000,0 0 34px rgba(255,0,0,0.6);background:rgba(40,0,0,0.55);border:2px solid #ff3b3b;border-radius:6px;';
-      wrongWayEl.textContent = 'WRONG WAY';
+      wrongWayEl.style.cssText = 'position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:10001;pointer-events:none;';
+      const box = document.createElement('div');
+      box.style.cssText = 'padding:18px 40px;color:#ff3b3b;font:900 56px/1 ui-monospace,Consolas,monospace;letter-spacing:0.12em;text-transform:uppercase;text-shadow:0 0 14px #ff0000,0 0 34px rgba(255,0,0,0.6);background:rgba(40,0,0,0.55);border:2px solid #ff3b3b;border-radius:6px;';
+      box.textContent = 'WRONG WAY';
+      wrongWayEl.append(box);
       document.body.append(wrongWayEl);
     }
     const show = st.wrongWaySince !== null && now - st.wrongWaySince > 2000 && !st.finished;
-    wrongWayEl.style.display = show ? '' : 'none';
+    wrongWayEl.style.display = show ? 'flex' : 'none';
     st.prevH = h;
     st.prevV = v;
   }
