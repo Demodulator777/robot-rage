@@ -19,6 +19,7 @@ import * as THREE from 'three';
 import { buildProp, propDefaults } from './props3d';
 import { groundMaterial, glowMaterial, type KerbStyle, type SurfaceKind, type SurfaceSpec } from './racetextures';
 import * as RP from './raceprops';
+import { mergeTriangles } from './racebatch';
 import type { GameMap, Rect } from './mapdata';
 
 const GROUND = -530;
@@ -217,7 +218,26 @@ export interface EnvContext {
 
 // ------------------------------------------------------------------ the scene builder
 
-const materialsShared = { shared: true };
+const skirtMaterials = new Map<number, THREE.MeshBasicMaterial>();
+function skirtMaterial(color: number): THREE.MeshBasicMaterial {
+  let mat = skirtMaterials.get(color);
+  if (!mat) {
+    mat = materialsSharedFlag(new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }), true);
+    skirtMaterials.set(color, mat);
+  }
+  return mat;
+}
+
+/** Merge same-material ground meshes (patches) into one draw call, keeping baked UVs. */
+function mergeSurfaceMeshes(meshes: THREE.Mesh[]): THREE.Mesh | null {
+  if (!meshes.length) return null;
+  for (const m of meshes) m.updateMatrix();
+  const geometry = mergeTriangles(
+    meshes.map((m) => ({ geometry: m.geometry as THREE.BufferGeometry, matrix: m.matrix.clone() })),
+    { uv: true },
+  );
+  return new THREE.Mesh(geometry, meshes[0].material as THREE.Material);
+}
 
 function planeFor(rect: Rect, y: number, spec: SurfaceSpec): THREE.Mesh {
   const w = Math.max(1, (rect.right - rect.left) * PX);
@@ -250,8 +270,7 @@ function slabFor(rect: Rect, topY: number, depth: number, spec: SurfaceSpec, sid
   top.rotation.x = -Math.PI / 2;
   top.position.set(sx((rect.left + rect.right) / 2), topY, sz((rect.top + rect.bottom) / 2));
   // A thin dark skirt under the ground's outer edge, so the terrain has visible depth.
-  const skirtMat = materialsSharedFlag(new THREE.MeshBasicMaterial({ color: sideColor, side: THREE.DoubleSide }), false);
-  const skirt = new THREE.Mesh(new THREE.BoxGeometry(w, depth, d), skirtMat);
+  const skirt = new THREE.Mesh(new THREE.BoxGeometry(w, depth, d), skirtMaterial(sideColor));
   skirt.position.set(top.position.x, topY - depth / 2 - 2, top.position.z);
   const g = new THREE.Group();
   g.add(skirt);
@@ -305,7 +324,7 @@ interface Placed {
   r: number;
 }
 
-function createContext(map: GameMap, env: RaceEnvironment, group: THREE.Group): EnvContext {
+function createContext(map: GameMap, env: RaceEnvironment, group: THREE.Group, propsGroup: THREE.Group): EnvContext {
   const pieces = (map.floorPieces ?? []).filter((p) => p.right > p.left && p.bottom > p.top);
   const core = boundsOf(pieces);
   const drivableRect = expand(core, env.drivableMargin);
@@ -347,12 +366,13 @@ function createContext(map: GameMap, env: RaceEnvironment, group: THREE.Group): 
     const scale = opts.scale ?? 1;
     const r = item.radius * scale;
     if (!fits(h, v, r, bounds, padRoad)) return false;
-    const built = RP.mergeStaticProp(item.build());
+    const built = item.build();
     if (opts.scale !== undefined) built.scale.setScalar(opts.scale);
     built.position.set(sx(h), (opts.elevation ?? 0) + groundYAt(h, v), sz(v));
     built.rotation.y = THREE.MathUtils.degToRad(opts.yaw ?? 0);
     built.name = `env-${item.name}`;
-    group.add(built);
+    // Collected here and merged into one static mesh after the layout runs.
+    propsGroup.add(built);
     placed.push({ h, v, r });
     return true;
   };
@@ -472,6 +492,12 @@ function createContext(map: GameMap, env: RaceEnvironment, group: THREE.Group): 
       const width = opts.width ?? 1.2;
       const dash = opts.dash ?? 0;
       const gap = opts.gap ?? 0;
+      // One instanced mesh per glow colour, instead of one mesh per dash.
+      const batches = new Map<number, THREE.Matrix4[]>();
+      const pos = new THREE.Vector3();
+      const quat = new THREE.Quaternion();
+      const euler = new THREE.Euler();
+      const scale = new THREE.Vector3();
       let colorIndex = 0;
       for (const p of pieces) {
         const rot = p.rotation ?? 0;
@@ -494,25 +520,39 @@ function createContext(map: GameMap, env: RaceEnvironment, group: THREE.Group): 
           } else {
             segments.push([0, L]);
           }
+          const hex = color.getHex();
+          let list = batches.get(hex);
+          if (!list) {
+            list = [];
+            batches.set(hex, list);
+          }
           for (const [mid, len] of segments) {
             const yLocal = side * (W / 2 + offset);
             // Mid point in map space, so the strip runs along the road in world x/z.
             const mh = cx + mid * cos - yLocal * sin;
             const mv = cy + mid * sin + yLocal * cos;
-            const strip = new THREE.Mesh(
-              new THREE.BoxGeometry(len * PX, 3, width * PX),
-              glowMaterial(color.getHex()),
-            );
-            strip.position.set(sx(mh), GROUND - 1.0, sz(mv));
-            strip.rotation.y = -rad;
-            strip.renderOrder = 2;
-            group.add(strip);
+            pos.set(sx(mh), GROUND - 1.0, sz(mv));
+            euler.set(0, -rad, 0);
+            quat.setFromEuler(euler);
+            scale.set(len * PX, 3, width * PX);
+            list.push(new THREE.Matrix4().compose(pos, quat, scale));
           }
         }
+      }
+      for (const [hex, matrices] of batches) {
+        if (!matrices.length) continue;
+        const strips = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), glowMaterial(hex), matrices.length);
+        matrices.forEach((m, i) => strips.setMatrixAt(i, m));
+        strips.instanceMatrix.needsUpdate = true;
+        strips.frustumCulled = false;
+        strips.renderOrder = 2;
+        strips.name = 'env-glow';
+        group.add(strips);
       }
     },
 
     lavaPools(count, minMargin, maxMargin, radius = [40, 95]) {
+      const spots: { h: number; v: number; r: number }[] = [];
       for (let i = 0; i < count; i++) {
         const r = radius[0] + rng() * (radius[1] - radius[0]);
         let ok = false;
@@ -526,14 +566,29 @@ function createContext(map: GameMap, env: RaceEnvironment, group: THREE.Group): 
           if (h - r < outerRect.left || h + r > outerRect.right || v - r < outerRect.top || v + r > outerRect.bottom) continue;
           if (onRoad(h, v, r)) continue;
           if (placed.some((p) => Math.hypot(p.h - h, p.v - v) < p.r + r)) continue;
-          const pool = new THREE.Mesh(new THREE.CircleGeometry(r * PX, 18), groundMaterial({ kind: 'lava', tile: r * PX * 1.2 }));
-          pool.rotation.x = -Math.PI / 2;
-          pool.position.set(sx(h), groundYAt(h, v) + 2.6, sz(v));
-          group.add(pool);
+          spots.push({ h, v, r });
           placed.push({ h, v, r });
           ok = true;
         }
       }
+      if (!spots.length) return;
+      const pools = new THREE.InstancedMesh(
+        new THREE.CircleGeometry(PX, 18),
+        groundMaterial({ kind: 'lava', tile: 900 }),
+        spots.length,
+      );
+      const pos = new THREE.Vector3();
+      const quat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
+      const scale = new THREE.Vector3();
+      spots.forEach((spot, i) => {
+        pos.set(sx(spot.h), groundYAt(spot.h, spot.v) + 2.6, sz(spot.v));
+        scale.set(spot.r, spot.r, 1);
+        pools.setMatrixAt(i, new THREE.Matrix4().compose(pos, quat, scale));
+      });
+      pools.instanceMatrix.needsUpdate = true;
+      pools.frustumCulled = false;
+      pools.name = 'env-lava';
+      group.add(pools);
     },
   };
   return ctx;
@@ -592,6 +647,9 @@ function addEdgeRim(group: THREE.Group, rect: Rect, color: number) {
 export function buildRaceEnvironment(map: GameMap, env: RaceEnvironment): THREE.Group {
   const group = new THREE.Group();
   group.name = 'race-environment';
+  const propsGroup = new THREE.Group();
+  propsGroup.name = 'env-props';
+  group.add(propsGroup);
   const pieces = (map.floorPieces ?? []).filter((p) => p.right > p.left && p.bottom > p.top);
   const core = boundsOf(pieces);
   const drivableRect = expand(core, env.drivableMargin);
@@ -630,6 +688,8 @@ export function buildRaceEnvironment(map: GameMap, env: RaceEnvironment): THREE.
   const patchSpots: { h: number; v: number; r: number }[] = [];
   const patchOverlaps = (h: number, v: number, r: number) =>
     patchSpots.some((p) => Math.hypot(p.h - h, p.v - v) < (p.r + r) * 0.82);
+  const accentPatches: THREE.Mesh[] = [];
+  const accent2Patches: THREE.Mesh[] = [];
   if (env.accent) {
     let placedPatches = 0;
     for (let i = 0; i < 140 && placedPatches < 14; i++) {
@@ -637,7 +697,7 @@ export function buildRaceEnvironment(map: GameMap, env: RaceEnvironment): THREE.
       const h = nearRect.left + r + rng() * Math.max(1, nearRect.right - nearRect.left - r * 2);
       const v = nearRect.top + r + rng() * Math.max(1, nearRect.bottom - nearRect.top - r * 2);
       if (!patchBase(h, v, r) || patchOverlaps(h, v, r)) continue;
-      group.add(patchMesh(h, v, r, r * (0.55 + rng() * 0.45), 9, rng, env.accent, GROUND - 2.0));
+      accentPatches.push(patchMesh(h, v, r, r * (0.55 + rng() * 0.45), 9, rng, env.accent, GROUND - 2.0));
       patchSpots.push({ h, v, r });
       placedPatches++;
     }
@@ -660,11 +720,15 @@ export function buildRaceEnvironment(map: GameMap, env: RaceEnvironment): THREE.
         }
       }
       if (!clear) continue;
-      group.add(patchMesh(h, v, r, r * (0.5 + rng() * 0.5), 10, rng, env.accent2, GROUND - 7.2));
+      accent2Patches.push(patchMesh(h, v, r, r * (0.5 + rng() * 0.5), 10, rng, env.accent2, GROUND - 7.2));
       patchSpots.push({ h, v, r });
       placedPatches++;
     }
   }
+  const patchBatch = mergeSurfaceMeshes(accentPatches);
+  if (patchBatch) group.add(patchBatch);
+  const patchBatch2 = mergeSurfaceMeshes(accent2Patches);
+  if (patchBatch2) group.add(patchBatch2);
 
   if (env.moat) addQuay(group, drivableRect, env.edgeColor ?? 0x8d949c, env.moat.kind !== 'water');
   else {
@@ -672,8 +736,10 @@ export function buildRaceEnvironment(map: GameMap, env: RaceEnvironment): THREE.
     addEdgeRim(group, drivableRect, rimColor);
   }
 
-  const ctx = createContext(map, env, group);
+  const ctx = createContext(map, env, group, propsGroup);
   env.layout(ctx);
+  // All opaque, untextured prop parts become one mesh; textured/transparent parts stay.
+  RP.mergeStaticProp(propsGroup);
   return group;
 }
 

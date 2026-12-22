@@ -6,6 +6,7 @@
 // view and in the race. Materials and textures are shared across builds.
 
 import * as THREE from 'three';
+import { mergeOpaqueBasic } from './racebatch';
 
 // ------------------------------------------------------------------ shared helpers
 
@@ -679,51 +680,9 @@ export function tree(foliage = 0x3f7d3a, trunk = 0x6b4a2f, seed = 1): THREE.Grou
  * Merge a generated prop's flat-coloured meshes into one vertex-coloured mesh.
  * Generated props are built from many small boxes (tens per building); drawn one by
  * one they cost one draw call each. Textured and transparent meshes stay separate, so
- * window glass, signs and lamps keep their look.
+ * window glass, signs and lamps keep their look. A whole set of props can be passed
+ * in one container to merge all their static parts into a single draw call.
  */
 export function mergeStaticProp(root: THREE.Group): THREE.Group {
-  root.updateMatrixWorld(true);
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const toRemove: THREE.Mesh[] = [];
-  const v = new THREE.Vector3();
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    const mats = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as THREE.MeshBasicMaterial[];
-    const mergeable = mats.length > 0 && mats.every((m) => m && (m as any).isMeshBasicMaterial && !(m as any).map && !m.transparent && !(m as any).vertexColors);
-    if (!mergeable) return;
-    const geo = mesh.geometry as THREE.BufferGeometry;
-    const pos = geo.getAttribute('position');
-    if (!pos) return;
-    const index = geo.index;
-    const total = index ? index.count : pos.count;
-    const groups = geo.groups.length ? geo.groups : [{ start: 0, count: total, materialIndex: 0 }];
-    const matrix = mesh.matrixWorld;
-    for (const g of groups) {
-      const material = mats[Math.min(g.materialIndex ?? 0, mats.length - 1)];
-      if (!material) continue;
-      const color = material.color;
-      const end = Math.min(total, g.start + g.count);
-      for (let i = g.start; i + 2 < end; i += 3) {
-        for (let k = 0; k < 3; k++) {
-          const vi = index ? index.getX(i + k) : i + k;
-          v.fromBufferAttribute(pos, vi).applyMatrix4(matrix);
-          positions.push(v.x, v.y, v.z);
-          colors.push(color.r, color.g, color.b);
-        }
-      }
-    }
-    toRemove.push(mesh);
-  });
-  if (toRemove.length < 2) return root;
-  for (const mesh of toRemove) mesh.parent?.remove(mesh);
-  const merged = new THREE.BufferGeometry();
-  merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  merged.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  const material = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
-  const mesh = new THREE.Mesh(merged, material);
-  mesh.name = 'merged-static';
-  root.add(mesh);
-  return root;
+  return mergeOpaqueBasic(root, { side: THREE.DoubleSide });
 }

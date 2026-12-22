@@ -10,6 +10,7 @@ import { ARENA_LAYOUT, FLOOR, KERB_HEIGHT, MAP, mapExtents, rectCorners, type Ga
 import { applyPropSkin, buildBackdrop, buildBelow, buildProp, isGeneratedProp, isCustomProp, isGroundProp, type GroundHole } from './props3d';
 import { raceEnvironment, buildRaceEnvironment, environmentBackdropBounds } from './raceenv';
 import { kerbMaterial, racingSurfaceMaterial, sideMaterial } from './racetextures';
+import { mergeSegments, mergeTriangles } from './racebatch';
 import {
   buildWarningTexture,
   firePitShapePoints,
@@ -280,24 +281,31 @@ export function buildMapScene(map: GameMap): MapScene {
   }
 
   // Paint on the floor (decals): drawn just above it, never collided with. A decal can
-  // be rotated (track edge lines), so it is built from its rotated corners.
-  map.decals.forEach((d, di) => {
-    const shape = new THREE.Shape();
-    rectCorners(d).forEach(([hh, vv], i) => {
-      const x = stageX(hh);
-      const y = -stageZ(vv);
-      if (i === 0) shape.moveTo(x, y);
-      else shape.lineTo(x, y);
+  // be rotated (track edge lines), so it is built from its rotated corners. All decals
+  // share one vertex-coloured mesh, each keeping its own height step so overlapping
+  // paint never z-fights.
+  if (map.decals.length) {
+    const items = map.decals.map((d, di) => {
+      const shape = new THREE.Shape();
+      rectCorners(d).forEach(([hh, vv], i) => {
+        const x = stageX(hh);
+        const y = -stageZ(vv);
+        if (i === 0) shape.moveTo(x, y);
+        else shape.lineTo(x, y);
+      });
+      shape.closePath();
+      const matrix = new THREE.Matrix4()
+        .makeTranslation(0, GROUND + 2 + di * 0.5, 0)
+        .multiply(new THREE.Matrix4().makeRotationX(-Math.PI / 2));
+      return { geometry: new THREE.ShapeGeometry(shape), matrix, color: new THREE.Color(d.color) };
     });
-    shape.closePath();
     const paint = new THREE.Mesh(
-      new THREE.ShapeGeometry(shape),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(d.color), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+      mergeTriangles(items, { color: true }),
+      new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
     );
-    paint.rotation.x = -Math.PI / 2;
-    paint.position.y = GROUND + 2 + di * 0.5;
+    paint.name = 'map-decals';
     group.add(paint);
-  });
+  }
 
   // A wall texture skins every wall (or kerb) automatically. The topmost matching layer wins,
   // so it can be changed without touching the individual obstacles.
@@ -305,6 +313,9 @@ export function buildMapScene(map: GameMap): MapScene {
   const kerbSkin = skinLayer(map, 'kerbs');
 
   // The map's obstacles.
+  const kerbItems: { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }[] = [];
+  const kerbEdges: { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }[] = [];
+  const edgeMaterial = new THREE.LineBasicMaterial({ color: 0x161a20 });
   map.walls.forEach((s, index) => {
     const w = (s.right - s.left) * 20;
     const d = (s.bottom - s.top) * 20;
@@ -312,10 +323,11 @@ export function buildMapScene(map: GameMap): MapScene {
     const skin = isKerb ? kerbSkin : wallSkin;
     const geometry = new THREE.BoxGeometry(w, s.height, d);
     let material: THREE.MeshBasicMaterial;
-    if (isKerb && env && !skin) {
+    const ownKerb = isKerb && !!env && !skin;
+    if (ownKerb) {
       // The track's own kerb design: one patterned tile (240 world units along the
       // kerb, full height up the side), repeated along the actual kerb length.
-      material = kerbMaterial(env.kerb);
+      material = kerbMaterial(env!.kerb);
       tileBox(geometry, w, s.height, d, 240, 150);
     } else if (skin) {
       const opacity = Math.max(0, Math.min(1, skin.opacity));
@@ -331,24 +343,39 @@ export function buildMapScene(map: GameMap): MapScene {
     } else {
       material = new THREE.MeshBasicMaterial({ color: s.color ?? wallColor(s.height), side: THREE.DoubleSide });
     }
-    const box = new THREE.Mesh(geometry, material);
-    box.name = `map-${isKerb ? 'kerb' : 'wall'}-${index + 1}`;
-    box.userData.skinMode = skin?.mode ?? null;
     // Match the 2D editor and the collision test: a positive map rotation turns a local
     // +x axis towards +v, which is a negative turn about the 3D Y axis (z = +v).
     const rot = -THREE.MathUtils.degToRad(s.rotation ?? 0);
-    box.position.set(stageX((s.left + s.right) / 2), GROUND + s.height / 2, stageZ((s.top + s.bottom) / 2));
+    const px = stageX((s.left + s.right) / 2);
+    const py = GROUND + s.height / 2;
+    const pz = stageZ((s.top + s.bottom) / 2);
+    const matrix = new THREE.Matrix4().makeRotationY(rot).setPosition(px, py, pz);
+    if (ownKerb) {
+      // All kerbs of a track share one mesh and one outline (one draw call each).
+      kerbItems.push({ geometry, matrix });
+      kerbEdges.push({ geometry: new THREE.EdgesGeometry(geometry), matrix });
+      return;
+    }
+    const box = new THREE.Mesh(geometry, material);
+    box.name = `map-${isKerb ? 'kerb' : 'wall'}-${index + 1}`;
+    box.userData.skinMode = skin?.mode ?? null;
+    box.position.set(px, py, pz);
     box.rotation.y = rot;
     group.add(box);
     // A thin outline makes the walls read as walls.
-    const edges = new THREE.LineSegments(
-      new THREE.EdgesGeometry(box.geometry),
-      new THREE.LineBasicMaterial({ color: 0x161a20 }),
-    );
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(box.geometry), edgeMaterial);
     edges.position.copy(box.position);
     edges.rotation.y = rot;
     group.add(edges);
   });
+  if (kerbItems.length && env) {
+    const kerbs = new THREE.Mesh(mergeTriangles(kerbItems, { uv: true }), kerbMaterial(env.kerb));
+    kerbs.name = 'map-kerbs';
+    group.add(kerbs);
+    const outlines = new THREE.LineSegments(mergeSegments(kerbEdges), edgeMaterial);
+    outlines.name = 'map-kerb-outlines';
+    group.add(outlines);
+  }
 
   // The fire pit: the modular pit (trapstyles.ts), and the arena's smoke and flame
   // particles. They are 3D particles InitFirePit keeps below the original floor at

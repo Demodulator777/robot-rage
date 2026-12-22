@@ -15,6 +15,7 @@ import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import type { BelowTextures, MapBackground, MapBelow } from './mapdata';
+import { mergeOpaqueBasic } from './racebatch';
 
 /** A hole in a flat ground prop, as a polygon in the plate's own (u, v) space. */
 export interface GroundHole {
@@ -3020,6 +3021,8 @@ export function buildBackdrop(
     }
   }
 
+  // All skyline blocks share one vertex-coloured mesh instead of one draw call each.
+  mergeOpaqueBasic(g, { side: THREE.FrontSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   return g;
 }
 
@@ -3339,6 +3342,7 @@ export function buildBelow(
 
   if (theme.float) {
     buildFloatBase(g, cx, cz, w, d, roofY, holes, random);
+    mergeOpaqueBasic(g, { side: THREE.FrontSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
     return g;
   }
 
@@ -3451,6 +3455,7 @@ export function buildBelow(
     g.add(car);
   }
 
+  mergeOpaqueBasic(g, { side: THREE.FrontSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   return g;
 }
 

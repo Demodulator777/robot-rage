@@ -79,10 +79,15 @@ export class Shockwave3dRenderer implements SpriteRenderer {
     if (r.w < 1 || r.h < 1) return;
     const v = this.view(s, p);
     this.drawn.add(s);
-    const size = `${Math.round(r.w)}x${Math.round(r.h)}@${devicePixelRatio}`;
+    const dpr = devicePixelRatio || 1;
+    const area = Math.max(1, r.w * r.h);
+    // Keep the view sharp, but cap its pixel count: the full-screen race view on a
+    // high-DPI or large screen otherwise renders several times more pixels than needed.
+    const ratio = Math.min(dpr, Math.max(0.6, Math.sqrt(2_600_000 / area)));
+    const size = `${Math.round(r.w)}x${Math.round(r.h)}@${dpr}`;
     if (v.size !== size) {
       v.size = size;
-      v.gl.setPixelRatio(devicePixelRatio || 1);
+      v.gl.setPixelRatio(ratio);
       v.gl.setSize(Math.round(r.w), Math.round(r.h));
     }
     Object.assign(v.canvas.style, { left: `${r.x}px`, top: `${r.y}px`, display: 'block' });
