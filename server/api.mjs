@@ -145,9 +145,9 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
   setInterval(() => results.resolveAll(), Math.min(5000, Math.max(250, limits.reportWindowMs / 2))).unref();
 
   /** Pay a robot's prizes for settled matches and its queued credits into the shared account balance. */
-  function settleAndPay(robot, member) {
+  function settleAndPay(robot) {
     for (const prize of results.settle(robot.robotid)) queueCredit(robot, prize.amount, prize.reason);
-    const paid = payQueuedCredits(robot, member, store.robotsOf(member.id));
+    const paid = payCredits(robot);
     if (paid) log(`economy: ${robot.robotname} credited ${paid}`);
     return paid;
   }
@@ -238,19 +238,8 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
     getrobot(p, member) {
       const robot = ownRobot(p, member);
       if (!robot) return { err: -1 };
-      const robots = store.robotsOf(member.id);
-      memberCredits(member, robots);
-      if (settleAndPay(robot, member)) store.save();
-      const balance = memberCredits(member, robots);
-      let propertyList;
-      if (isRobotData(robot.propertyList)) {
-        syncRobotMoney(robot, balance);
-        propertyList = robot.propertyList;
-      } else {
-        // A never-saved robot gets the empty robot data, showing the shared balance.
-        if (robot.ledger) robot.ledger.money = balance;
-        propertyList = withMoney(EMPTY_ROBOT_PROPLIST, balance);
-      }
+      if (settleAndPay(robot)) store.save();
+      const propertyList = robot.propertyList || "[]";
       const friendslist = robot.friendslist || "[]";
       const gameStats = gameStatsOf(robot);
       return {
@@ -317,10 +306,7 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
         log(`save of ${robot.robotname} refused: ${shape}`);
         return { err: -1 };
       }
-      const robots = store.robotsOf(member.id);
-      const balance = memberCredits(member, robots);
-      const mirror = robot.ledger ? robot.ledger.money : balance;
-      const check = checkSave({ money: balance, parts: ledgerOf(robot).parts }, p.proplist, robot.propertyList, mirror);
+      const check = checkSave(ledgerOf(robot), p.proplist, robot.propertyList);
       if (!check.ok) {
         log(`economy: save of ${robot.robotname} refused: ${check.reason}`);
         return { err: -1 };
@@ -329,10 +315,9 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
       robot.propertyList = check.text;
       robot.ledger = check.ledger;
       robot.updatedAt = Date.now();
-      member.credits = check.money;
-      if (p.economy === "1") settleAndPay(robot, member);
+      if (p.economy === "1") settleAndPay(robot);
       store.save();
-      return { err: 0, money: memberCredits(member, robots) };
+      return { err: 0, money: ledgerOf(robot).money };
     },
 
     // The garage sends the paint map without a session, only the robot's id and name

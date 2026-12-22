@@ -255,8 +255,10 @@ export function ledgerOf(robot) {
 /** The account's one credit balance. Existing accounts start from their first robot's money. */
 export function memberCredits(member, robots = []) {
   if (!Number.isFinite(member.credits)) {
-    const first = robots[0];
-    member.credits = first ? ledgerOf(first).money : EMPTY_ROBOT.money;
+    // Preserve the player's total wealth when moving from per-robot money to one
+    // shared balance: sum every robot's money instead of keeping only the first.
+    const total = robots.reduce((sum, r) => sum + (ledgerOf(r)?.money || 0), 0);
+    member.credits = total > 0 ? total : EMPTY_ROBOT.money;
   }
   member.credits = Math.max(0, Math.trunc(member.credits));
   return member.credits;

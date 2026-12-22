@@ -248,6 +248,8 @@ function renderShop() {
         return;
       }
       data.credits = res.money;
+      const r = data.robots.find((x) => String(x.robotid) === selectedRobotId);
+      if (r) r.regular.money = res.money;
       data.inventory[itemId] = res.owned;
       updateBalance();
       setMessage(`Bought ${item.name}. Shared balance: ${res.money} credits.`, 'ok');
@@ -331,6 +333,8 @@ async function loadGarage() {
   }
   if (!data.robots.some((r) => String(r.robotid) === selectedRobotId)) selectedRobotId = String(data.robots[0].robotid);
   if (data.inventories) data.inventory = data.inventories[selectedRobotId] || {};
+  const r0 = data.robots.find((r) => String(r.robotid) === selectedRobotId);
+  data.credits = Number(r0?.regular?.money) || 0;
   if (!data.leagues.includes(selectedLeague)) selectedLeague = data.leagues[0] ?? RACE_LEAGUES[0];
   if (!data.slots.includes(selectedSlot)) selectedSlot = data.slots[0] ?? 1;
   loadSlotToEditor();
@@ -347,6 +351,8 @@ function selectRobot(id: string) {
   if (!guardDirty()) { render(); return; }
   selectedRobotId = id;
   if (data?.inventories) data.inventory = data.inventories[id] || {};
+  const r = data?.robots.find((x) => String(x.robotid) === id);
+  if (data) data.credits = Number(r?.regular?.money) || 0;
   loadSlotToEditor();
   message = '';
   render();

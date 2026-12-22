@@ -98,6 +98,7 @@ export function regularConfigOf(robot) {
     batteri: slots.batteri?.[0] || "",
     pansar,
     owned,
+    money: ledgerOf(robot).money,
     updatedAt: robot.updatedAt || robot.created || 0,
   };
 }

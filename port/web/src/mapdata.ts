@@ -1427,6 +1427,7 @@ export interface RegularGarageConfig {
   batteri: string;
   pansar: number;
   owned: string[];
+  money: number;
   updatedAt: number;
 }
 

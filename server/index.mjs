@@ -31,7 +31,7 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { Store } from "./store.mjs";
 import { createApi } from "./api.mjs";
-import { queueCredit, EMPTY_ROBOT_PROPLIST, isRobotData, memberCredits, payQueuedCredits, syncRobotMoney } from "./economy.mjs";
+import { queueCredit, EMPTY_ROBOT_PROPLIST, isRobotData, payCredits, ledgerOf, withMoney } from "./economy.mjs";
 import { RACE_LEAGUES, RACE_SLOTS, RACE_SHOP, RACE_EQUIP_SLOTS, shopItem, regularConfigOf, setupsOf, setupOf, ownedPartsOf, validateRacingSetup, inventoryOf, equipBonuses, migrateLeagueBuckets, setupKey } from "./garages.mjs";
 import { IrcServer, robotNameOfNick } from "./irc.mjs";
 import { Relay } from "./relay.mjs";
@@ -998,15 +998,10 @@ const server = createServer(async (req, res) => {
       const robot = store.robot(data.robotid);
       if (!robot || robot.memberId !== member.id) return send(res, 403, "forbidden", { "Content-Type": "application/json" });
       if (settleRaceHours(store)) store.save();
-      const robots = store.robotsOf(member.id);
-      const balance = memberCredits(member, robots);
-      if (!isRobotData(robot.propertyList)) {
-        robot.propertyList = EMPTY_ROBOT_PROPLIST;
-        syncRobotMoney(robot, balance);
-      }
-      const amount = payQueuedCredits(robot, member, robots);
+      if (!isRobotData(robot.propertyList)) robot.propertyList = EMPTY_ROBOT_PROPLIST;
+      const amount = payCredits(robot);
       if (amount) store.save();
-      const money = memberCredits(member, robots);
+      const money = ledgerOf(robot).money;
       const pending = (robot.credits || []).reduce((s, c) => s + (Number(c.amount) || 0), 0);
       return send(res, 200, JSON.stringify({ amount, money, pending }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
@@ -1117,17 +1112,20 @@ const server = createServer(async (req, res) => {
       const robotid = Number(data.robotid) || 0;
       const robot = robotid ? store.robot(robotid) : null;
       if (!robot || robot.memberId !== member.id) return send(res, 403, JSON.stringify({ error: "forbidden" }), { "Content-Type": "application/json" });
-      const robots = store.robotsOf(member.id);
-      const balance = memberCredits(member, robots);
+      const ledger = ledgerOf(robot);
+      const balance = ledger.money;
       if (balance < item.price) return send(res, 402, JSON.stringify({ error: "Not enough credits", money: balance }), { "Content-Type": "application/json" });
-      member.credits = balance - item.price;
+      const newMoney = balance - item.price;
+      if (isRobotData(robot.propertyList)) {
+        robot.propertyList = withMoney(robot.propertyList, newMoney);
+      }
+      robot.ledger = { money: newMoney, parts: ledger.parts };
       const inv = inventoryOf(member, robot.robotid);
-      // inventoryOf returns a (possibly empty) object; ensure it is the stored bucket.
       if (!member.raceInventoryByRobot[robot.robotid]) member.raceInventoryByRobot[robot.robotid] = inv;
       const bucket = member.raceInventoryByRobot[robot.robotid];
       bucket[item.id] = (bucket[item.id] || 0) + 1;
       store.save();
-      return send(res, 200, JSON.stringify({ ok: true, money: member.credits, owned: bucket[item.id] }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      return send(res, 200, JSON.stringify({ ok: true, money: newMoney, owned: bucket[item.id] }), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
 
     // Weapon texture overrides (asset editor): GET the saved document, POST the whole
