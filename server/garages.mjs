@@ -16,9 +16,36 @@ export function migrateLeague(name) {
   return OLD_LEAGUES[name] ?? name;
 }
 
+/** True when a buckets object still uses the old league keys. */
+function isOldLeagueFormat(buckets) {
+  if (!buckets || typeof buckets !== "object" || Array.isArray(buckets)) return false;
+  // Old data always had an "Expert" league; new data never does.
+  if (Object.prototype.hasOwnProperty.call(buckets, "Expert")) return true;
+  // Old data used "Advanced" but never "Intermediate".
+  if (Object.prototype.hasOwnProperty.call(buckets, "Advanced") && !Object.prototype.hasOwnProperty.call(buckets, "Intermediate")) {
+    const list = buckets.Advanced;
+    if (!Array.isArray(list) || list.length === 0) return true;
+    // New submissions always carry a league field; legacy entries often do not.
+    for (const e of list) {
+      if (!e || typeof e !== "object") return true;
+      if (typeof e.league !== "string") return true;
+      if (e.league === "Expert" || e.league === "Advanced" && !Object.prototype.hasOwnProperty.call(buckets, "Intermediate")) {
+        // Only treat as legacy when no entry claims the new Intermediate/Advanced meaning.
+        if (e.league !== "Intermediate" && e.league !== "Advanced") return true;
+      }
+    }
+    // If every entry already declares a new league, leave it alone.
+    const allNew = list.every((e) => e && typeof e === "object" && (e.league === "Beginner" || e.league === "Intermediate" || e.league === "Advanced"));
+    // Ambiguous (all Advanced): protect new data, do not migrate.
+    return false;
+  }
+  return false;
+}
+
 /** Merge a map's league buckets after renaming old league keys. */
 export function migrateLeagueBuckets(buckets) {
   if (!buckets || typeof buckets !== "object" || Array.isArray(buckets)) return buckets;
+  if (!isOldLeagueFormat(buckets)) return buckets;
   const out = {};
   for (const [league, list] of Object.entries(buckets)) {
     if (!Array.isArray(list)) continue;

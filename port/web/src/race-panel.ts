@@ -3,7 +3,7 @@
 import type { Player } from './director';
 import { onTouchMode } from './mobile';
 import { changeSetting, savedSetting } from './settings';
-import { getHourlyRace, getLapTimes, getMyRobots, getRaceTimes, getPendingRaceCredits, claimPendingRaceCredits, getRacingGarage, engineLeague, RACE_LEAGUE_RANK, RACE_LEAGUES, racetrackNames, type HourlyRace, type LapEntry, type RaceLeague, type RacingGarageData } from './mapdata';
+import { getHourlyRace, getLapTimes, getMyRobots, getRaceTimes, getPendingRaceCredits, claimPendingRaceCredits, getRacingGarage, engineLeague, engineAllowedInLeague, RACE_LEAGUE_RANK, RACE_LEAGUES, racetrackNames, type HourlyRace, type LapEntry, type RaceLeague, type RacingGarageData } from './mapdata';
 import { openRacingGarage } from './racing-garage';
 import { sym } from './lingo/values';
 
@@ -403,13 +403,17 @@ export function installRacing(player: Player) {
     setupSelect.id = 'race-setup-select';
     setupSelect.style.cssText = 'flex:1;padding:6px 8px;background:rgba(0,30,45,0.85);color:#d8f6ff;border:1px solid rgba(0,255,255,0.4);border-radius:2px;font:600 12px/1.3 ui-monospace,Consolas,monospace;';
     setupRow.append(setupLabel, setupSelect);
+    let goButton: HTMLButtonElement | null = null;
     const refreshSetupOptions = () => {
       setupSelect.replaceChildren();
       const g = robotId ? garage?.robots.find((r) => String(r.robotid) === robotId) : undefined;
       const slots = g?.setups?.[league] || [];
+      // Regular Garage setup is only usable when its engine fits the selected league.
+      const regularAllowed = !g || engineAllowedInLeague(g.regular.motor, league);
       const regular = document.createElement('option');
       regular.value = '0';
-      regular.textContent = 'Regular Garage setup';
+      regular.textContent = 'Regular Garage setup' + (regularAllowed ? '' : ' (engine too low)');
+      if (!regularAllowed) regular.disabled = true;
       setupSelect.append(regular);
       const saved: { slot: number; name: string }[] = [];
       slots.forEach((s, i) => {
@@ -421,9 +425,17 @@ export function installRacing(player: Player) {
         o.textContent = `Setup ${i + 1}: ${s.name}`;
         setupSelect.append(o);
       });
-      setupSlot = saved.length ? saved[0].slot : 0;
-      setupSelect.value = String(setupSlot);
-      setupSelect.disabled = saved.length === 0;
+      // Prefer a valid saved setup; otherwise regular if allowed; otherwise none.
+      if (saved.length) {
+        setupSlot = saved[0].slot;
+      } else if (regularAllowed) {
+        setupSlot = 0;
+      } else {
+        setupSlot = -1;
+      }
+      setupSelect.value = String(Math.max(0, setupSlot));
+      setupSelect.disabled = !regularAllowed && saved.length === 0;
+      if (goButton) goButton.disabled = setupSlot < 0;
     };
     setupSelect.addEventListener('change', () => { setupSlot = Number(setupSelect.value) || 0; });
     const dropdown = document.createElement('div');
@@ -478,11 +490,14 @@ export function installRacing(player: Player) {
     cancel.className = 'race-chooser-cancel';
     cancel.textContent = 'Cancel';
     const go = document.createElement('button');
+    goButton = go;
     go.type = 'button';
+    refreshSetupOptions();
     go.className = 'race-chooser-go';
     go.textContent = 'Start';
     cancel.addEventListener('click', () => overlay.remove());
     go.addEventListener('click', () => {
+      if (setupSlot < 0) return;
       const p = new URLSearchParams();
       p.set('map', track);
       p.set('mode', 'race');
