@@ -239,11 +239,14 @@ interface LapRaceState {
   shown: number;
   /** True once the mid-track checkpoint has been crossed this lap. */
   checkpointReached: boolean;
+  /** When the robot started moving the wrong way (ms), or null. */
+  wrongWaySince: number | null;
 }
 
 let lapRace: LapRaceState | null = null;
 let lapHud: HTMLDivElement | null = null;
 let lapBoard: HTMLDivElement | null = null;
+let wrongWayEl: HTMLDivElement | null = null;
 let countdownEl: HTMLDivElement | null = null;
 let hudStyle: HTMLStyleElement | null = null;
 
@@ -284,6 +287,7 @@ export function resetLapRace() {
   lapTopSeq++;
   if (lapHud) lapHud.style.display = 'none';
   if (lapBoard) lapBoard.style.display = 'none';
+  if (wrongWayEl) wrongWayEl.style.display = 'none';
 }
 
 /** Remove the race HUD, board and countdown from the page (leaving the race). */
@@ -292,6 +296,7 @@ export function cleanupLapRace() {
   lapHud?.remove(); lapHud = null;
   lapBoard?.remove(); lapBoard = null;
   countdownEl?.remove(); countdownEl = null;
+  wrongWayEl?.remove(); wrongWayEl = null;
 }
 
 /** True while the 3, 2, 1, RAGE countdown is running. */
@@ -310,6 +315,7 @@ export function respawnLapRace() {
   if (!lapRace) return;
   const now = the.milliSeconds;
   lapRace.checkpointReached = false;
+  lapRace.wrongWaySince = null;
   lapRace.prevH = null;
   lapRace.prevV = null;
   if (lapRace.started) lapRace.lapStart = now;
@@ -424,6 +430,7 @@ export function updateLapRace() {
   const target = map.laps ?? 0;
   if (!line || target <= 0) {
     if (lapHud) lapHud.style.display = 'none';
+    if (wrongWayEl) wrongWayEl.style.display = 'none';
     return;
   }
   if (!lapHud) {
@@ -465,6 +472,7 @@ export function updateLapRace() {
       finished: false,
       shown: 0,
       checkpointReached: !map.checkpoint,
+      wrongWaySince: null,
     };
     const raceLeague = currentLeague();
     if (lapTopMap !== map.name.toLowerCase() || lapTopLeague !== raceLeague) void loadLapTop(map.name, raceLeague);
@@ -552,6 +560,46 @@ export function updateLapRace() {
         }
       }
     }
+    // Wrong-way detection: compare movement to the expected track direction for the current half.
+    const prevH = st.prevH;
+    const prevV = st.prevV;
+    if (prevH !== null && prevV !== null) {
+      const dh = h - prevH;
+      const dv = v - prevV;
+      const speed = Math.hypot(dh, dv);
+      let ex = 0, ey = 0;
+      const cp = map.checkpoint;
+      if (cp) {
+        if (st.checkpointReached) {
+          ex = line.h - cp.h; ey = line.v - cp.v;
+        } else {
+          ex = cp.h - line.h; ey = cp.v - line.v;
+        }
+      } else {
+        const a = (line.rotation * Math.PI) / 180;
+        ex = Math.cos(a) * 0 + Math.sin(a); // fx? use forward across line
+        ey = -Math.cos(a);
+      }
+      const elen = Math.hypot(ex, ey) || 1;
+      ex /= elen; ey /= elen;
+      const dot = (dh * ex + dv * ey) / (speed || 1);
+      const moving = speed >= 1.5;
+      const wrong = moving && dot < -0.5;
+      if (wrong) {
+        if (st.wrongWaySince === null) st.wrongWaySince = now;
+      } else {
+        st.wrongWaySince = null;
+      }
+    }
+    // Show "WRONG WAY" in the center after 2 seconds of wrong-way travel.
+    if (!wrongWayEl) {
+      wrongWayEl = document.createElement('div');
+      wrongWayEl.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:10001;pointer-events:none;padding:18px 40px;color:#ff3b3b;font:900 56px/1 ui-monospace,Consolas,monospace;letter-spacing:0.12em;text-transform:uppercase;text-shadow:0 0 14px #ff0000,0 0 34px rgba(255,0,0,0.6);background:rgba(40,0,0,0.55);border:2px solid #ff3b3b;border-radius:6px;';
+      wrongWayEl.textContent = 'WRONG WAY';
+      document.body.append(wrongWayEl);
+    }
+    const show = st.wrongWaySince !== null && now - st.wrongWaySince > 2000 && !st.finished;
+    wrongWayEl.style.display = show ? '' : 'none';
     st.prevH = h;
     st.prevV = v;
   }
