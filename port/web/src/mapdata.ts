@@ -1291,6 +1291,11 @@ export function engineLeague(motor: string): RaceLeague {
   return 'Beginner';
 }
 
+export const RACE_LEAGUE_RANK: Record<RaceLeague, number> = { Beginner: 0, Intermediate: 1, Advanced: 2 };
+export function engineAllowedInLeague(motor: string, league: RaceLeague): boolean {
+  return RACE_LEAGUE_RANK[engineLeague(motor)] <= RACE_LEAGUE_RANK[league];
+}
+
 export interface LapEntry {
   time: number;
   at?: number;

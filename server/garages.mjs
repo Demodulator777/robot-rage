@@ -139,7 +139,7 @@ export function validateRacingSetup(robot, league, slot, input, inventory = {}) 
   });
   if (problem) return { ok: false, error: problem };
   const motorLeague = engineLeague(setup.motor);
-  if (motorLeague !== league) {
+  if (LEAGUE_RANK[motorLeague] > LEAGUE_RANK[league]) {
     return { ok: false, error: `Engine ${setup.motor} belongs to the ${motorLeague} League and cannot be used in a ${league} League setup` };
   }
   for (const equipSlot of RACE_EQUIP_SLOTS) {

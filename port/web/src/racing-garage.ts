@@ -10,6 +10,7 @@ import {
   saveRacingSetup,
   buyRacingShopItem,
   engineLeague,
+  engineAllowedInLeague,
   RACE_LEAGUES,
   type RaceLeague,
   type RaceSetupValues,
@@ -57,8 +58,8 @@ function emptySetup(robot: RacingGarageRobot | undefined, slot: number, league: 
   // Use an owned engine from the selected league when the robot's regular engine
   // belongs to another league.
   let motor = r?.motor || 'ma1';
-  if (engineLeague(motor) !== league) {
-    const match = (robot?.owned || []).find((id) => parts[id]?.typ === 'motor' && engineLeague(id) === league);
+  if (!engineAllowedInLeague(motor, league)) {
+    const match = (robot?.owned || []).find((id) => parts[id]?.typ === 'motor' && engineAllowedInLeague(id, league));
     if (match) motor = match;
   }
   return {
@@ -645,7 +646,7 @@ function render() {
   if (chassisEl) chassisEl.id = 'rg-ram';
   editorBox.append(chassisSel);
 
-  const engineSel = partSelect('Engine', 'motor', 'motor', owned, false, (id) => engineLeague(id) === selectedLeague);
+  const engineSel = partSelect('Engine', 'motor', 'motor', owned, false, (id) => engineAllowedInLeague(id, selectedLeague));
   editorBox.append(engineSel);
   const wheelsSel = partSelect('Wheels', 'hjul', 'hjul', owned);
   editorBox.append(wheelsSel);
@@ -772,7 +773,7 @@ function render() {
       ram: r.ram || 'r1',
       torn: '',
       hjul: r.hjul || 'h2',
-      motor: engineLeague(r.motor || 'ma1') === selectedLeague ? (r.motor || 'ma1') : editor.motor,
+      motor: engineAllowedInLeague(r.motor || 'ma1', selectedLeague) ? (r.motor || 'ma1') : editor.motor,
       batteri: r.batteri || 'b1',
       pansar: Math.min(Number(r.pansar) || 50, maxArmour(r.ram || 'r1', '')),
       frontWing: editor.frontWing || '',
@@ -821,8 +822,8 @@ async function saveEditor() {
   const s = sid();
   if (!robot || !s) return;
   const existing = slotSetup(robot, selectedLeague, selectedSlot);
-  if (engineLeague(editor.motor) !== selectedLeague) {
-    message = `${partName(editor.motor)} belongs to the ${LEAGUE_LABEL[engineLeague(editor.motor)] ?? engineLeague(editor.motor)}. Choose an engine for the ${LEAGUE_LABEL[selectedLeague] ?? selectedLeague}.`;
+  if (!engineAllowedInLeague(editor.motor, selectedLeague)) {
+    message = `${partName(editor.motor)} belongs to the ${LEAGUE_LABEL[engineLeague(editor.motor)] ?? engineLeague(editor.motor)}. Choose an engine for the ${LEAGUE_LABEL[selectedLeague] ?? selectedLeague} or higher.`;
     messageKind = 'err';
     render();
     return;
