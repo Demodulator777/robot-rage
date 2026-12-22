@@ -328,7 +328,7 @@ export function buildMapScene(map: GameMap): MapScene {
       // The track's own kerb design: one patterned tile (240 world units along the
       // kerb, full height up the side), repeated along the actual kerb length.
       material = kerbMaterial(env!.kerb);
-      tileBox(geometry, w, s.height, d, 480, 150);
+      tileBox(geometry, w, s.height, d, 960, 150);
     } else if (skin) {
       const opacity = Math.max(0, Math.min(1, skin.opacity));
       material = new THREE.MeshBasicMaterial({
