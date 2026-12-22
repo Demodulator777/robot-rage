@@ -493,8 +493,8 @@ export function installRacing(player: Player) {
           sessionStorage.setItem('rr_race_robotid', robotId);
           if (rememberCb.checked) localStorage.setItem('rr-race-preset-robot.' + league, robotId);
         } catch { /* ignore */ }
+        p.set('rl', league);
         if (setupSlot > 0) {
-          p.set('rl', league);
           p.set('rs', String(setupSlot));
         }
       } else {

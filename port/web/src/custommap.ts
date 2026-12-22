@@ -349,8 +349,16 @@ function currentMotor(): string {
   return 'ma1';
 }
 
+function selectedRaceLeague(): RaceLeague | null {
+  try {
+    const rl = new URLSearchParams(location.search).get('rl');
+    if (rl === 'Beginner' || rl === 'Intermediate' || rl === 'Advanced') return rl as RaceLeague;
+  } catch { /* ignore */ }
+  return null;
+}
+
 function currentLeague(): RaceLeague {
-  return engineLeague(currentMotor());
+  return selectedRaceLeague() ?? engineLeague(currentMotor());
 }
 
 function formatLapTime(timeMs: number): string {
@@ -628,18 +636,19 @@ export function updateLapRace() {
   }
   if (now - st.shown > 90) {
     st.shown = now;
+    const leagueTag = `  [${currentLeague()}]`;
     if (st.finished) {
-      lapHud.textContent = `Race complete!  Best ${formatLapTime(st.best ?? 0)}  (${st.target} laps)`;
+      lapHud.textContent = `Race complete!  Best ${formatLapTime(st.best ?? 0)}  (${st.target} laps)${leagueTag}`;
     } else if (!st.started) {
       lapHud.textContent =
         `Lap 1/${st.target}   Cross the line to start   ` +
-        `Best ${st.best !== null ? formatLapTime(st.best) : '-:--.--'}`;
+        `Best ${st.best !== null ? formatLapTime(st.best) : '-:--.--'}${leagueTag}`;
     } else {
       const lapNum = Math.min(st.done + 1, st.target);
       lapHud.textContent =
         `Lap ${lapNum}/${st.target}   Time ${formatLapTime(now - st.lapStart)}   ` +
         `Last ${st.last !== null ? formatLapTime(st.last) : '-:--.--'}   ` +
-        `Best ${st.best !== null ? formatLapTime(st.best) : '-:--.--'}`;
+        `Best ${st.best !== null ? formatLapTime(st.best) : '-:--.--'}${leagueTag}`;
     }
   }
 }
