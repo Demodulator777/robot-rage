@@ -40,6 +40,9 @@ const MODELS: [key: string, label: string][] = [
   ['phasestep', 'Phase Step'],
   ['empslug', 'Sticky EMP Slug'],
   ['floater', 'Anti-Grav Pods'],
+  ['frontwing', 'Front Wing'],
+  ['rearwing', 'Rear Wing'],
+  ['bargeboards', 'Bargeboards'],
 ];
 
 /** The models that fire from a point (the others have no fire point to set). */
@@ -1101,6 +1104,103 @@ export async function openAssetEditor() {
   reloadBtn.addEventListener('click', () => {
     if (currentKey) void selectModel(currentKey);
   });
+
+  // Simple robot preview: a box chassis + optional tower, with the currently
+  // edited model attached, so wings and other parts can be seen on a robot.
+  const previewTitle = el('h2', { textContent: 'Robot preview' });
+  const previewCanvas = document.createElement('canvas');
+  previewCanvas.style.cssText = 'width:100%;height:200px;display:block;background:#0b0d10;border:1px solid #262c34;border-radius:6px;margin:8px 0;';
+  const chassisSel = document.createElement('select');
+  const towerSel = document.createElement('select');
+  for (const [v, t] of [['r1', 'Small chassis'], ['r2', 'Medium chassis'], ['r3', 'Large chassis']]) {
+    const o = document.createElement('option'); o.value = v; o.textContent = t; chassisSel.append(o);
+  }
+  for (const [v, t] of [['none', 'No tower'], ['t1', 'Small tower'], ['t2', 'Medium tower'], ['t3', 'Large tower']]) {
+    const o = document.createElement('option'); o.value = v; o.textContent = t; towerSel.append(o);
+  }
+  const previewRow = el('div', { className: 'ae-mat-row' }, chassisSel, towerSel);
+  side.append(previewTitle, previewCanvas, previewRow);
+
+  const previewRenderer = new THREE.WebGLRenderer({ canvas: previewCanvas, antialias: true });
+  previewRenderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  const previewScene = new THREE.Scene();
+  previewScene.background = new THREE.Color(0x0b0d10);
+  const previewCamera = new THREE.PerspectiveCamera(45, 1, 1, 100000);
+  const previewControls = new OrbitControls(previewCamera, previewCanvas);
+  previewControls.enableDamping = true;
+  previewScene.add(new THREE.HemisphereLight(0xffffff, 0x263040, 1.4));
+  const pd = new THREE.DirectionalLight(0xffffff, 2.2); pd.position.set(120, 240, 180); previewScene.add(pd);
+  let previewRobot: THREE.Group | null = null;
+  let previewPart: THREE.Object3D | null = null;
+  let lastModelRef: THREE.Object3D | null = null;
+
+  function chassisSize(v: string): [number, number, number] {
+    return v === 'r2' ? [90, 24, 110] : v === 'r3' ? [110, 28, 130] : [70, 20, 90];
+  }
+  function towerSize(v: string): [number, number, number] {
+    return v === 't2' ? [30, 40, 30] : v === 't3' ? [36, 48, 36] : [24, 32, 24];
+  }
+
+  function rebuildPreviewRobot() {
+    if (previewRobot) { previewScene.remove(previewRobot); previewRobot = null; }
+    const g = new THREE.Group();
+    const [cx, cy, cz] = chassisSize(chassisSel.value);
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(cx, cy, cz), new THREE.MeshStandardMaterial({ color: 0x6f8aa6 }));
+    chassis.position.y = cy / 2;
+    g.add(chassis);
+    const towerVal = towerSel.value;
+    if (towerVal !== 'none') {
+      const [tx, ty, tz] = towerSize(towerVal);
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(tx, ty, tz), new THREE.MeshStandardMaterial({ color: 0x93a1b0 }));
+      tower.position.y = cy + ty / 2;
+      g.add(tower);
+    }
+    // attach current model clone
+    if (model) {
+      try {
+        const clone = model.clone(true);
+        clone.name = 'preview-part';
+        g.add(clone);
+      } catch { /* ignore */ }
+    }
+    previewScene.add(g);
+    previewRobot = g;
+    // frame camera
+    const box = new THREE.Box3().setFromObject(g);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z, 1);
+    previewCamera.near = Math.max(0.05, maxDim / 1000);
+    previewCamera.far = maxDim * 100;
+    previewCamera.position.set(center.x + maxDim * 1.8, center.y + maxDim * 1.2, center.z + maxDim * 2.0);
+    previewCamera.updateProjectionMatrix();
+    previewControls.target.copy(center);
+    previewControls.update();
+  }
+
+  chassisSel.addEventListener('change', rebuildPreviewRobot);
+  towerSel.addEventListener('change', rebuildPreviewRobot);
+
+  function previewFrame() {
+    if (model !== lastModelRef) {
+      lastModelRef = model;
+      rebuildPreviewRobot();
+    }
+    previewControls.update();
+    // resize
+    const w = previewCanvas.clientWidth || 1;
+    const h = previewCanvas.clientHeight || 1;
+    if (previewCanvas.width !== w || previewCanvas.height !== h) {
+      previewRenderer.setSize(w, h, false);
+      previewCamera.aspect = w / h;
+      previewCamera.updateProjectionMatrix();
+    }
+    previewRenderer.render(previewScene, previewCamera);
+    requestAnimationFrame(previewFrame);
+  }
+  // initial
+  setTimeout(rebuildPreviewRobot, 0);
+  previewFrame();
 
   function frame() {
     controls.update();
