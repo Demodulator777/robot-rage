@@ -227,6 +227,7 @@ export async function openAssetEditor() {
   const stage = document.createElement('div');
   stage.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;';
   document.body.append(stage);
+  try { createPartDescription(); } catch { /* ignore */ }
   // Give the arena movie a valid robot so InitRobot does not crash.
   try {
     const keys = ['ram', 'torn', 'hjul', 'motor', 'batteri', 'vapen', 'wpnPos', 'special', 'ammunition'];
@@ -242,7 +243,6 @@ export async function openAssetEditor() {
   const player = boot(stage, '/assets');
   player.onFrame = (p) => p.go(9);
   await player.start('arena104', 9);
-  try { createPartDescription(); } catch { /* ignore */ }
   const membersReady = (async () => {
     // Wait for the chassis members to finish loading.
     for (let i = 0; i < 200; i++) {
