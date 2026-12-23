@@ -227,13 +227,14 @@ export async function openAssetEditor() {
   stage.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;';
   document.body.append(stage);
   const player = boot(stage, '/assets');
-  player.paused = true;
+  player.onFrame = (p) => p.go(9);
+  await player.start('arena104', 9);
   try { createPartDescription(); } catch { /* ignore */ }
   const membersReady = (async () => {
     // Wait for the chassis members to finish loading.
     for (let i = 0; i < 200; i++) {
       try {
-        if ([1, 2, 3].every((n) => (member3d('robot' + n) as any)?.state === 4)) return;
+        if ([1, 2, 3].every((n) => (member3d('robot' + n, 2) as any)?.state === 4)) return;
       } catch { /* ignore */ }
       await new Promise((r) => setTimeout(r, 50));
     }
@@ -1181,7 +1182,7 @@ export async function openAssetEditor() {
         special: [],
         ammunition: [],
       };
-      const src = member3d(ramId === 'r1' ? 'robot1' : ramId === 'r2' ? 'robot2' : 'robot3') as any;
+      const src = member3d(ramId === 'r1' ? 'robot1' : ramId === 'r2' ? 'robot2' : 'robot3', 2) as any;
       const rm = buildRobot(src, rd, 'P');
       g = rm.botGroup;
     } catch {
