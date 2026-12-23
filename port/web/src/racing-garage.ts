@@ -73,6 +73,7 @@ function emptySetup(robot: RacingGarageRobot | undefined, slot: number, league: 
     frontWing: '',
     rearWing: '',
     bargeboard: '',
+    racingChassis: '',
   };
 }
 
@@ -90,6 +91,7 @@ let message = '';
 let messageKind: 'ok' | 'err' = 'ok';
 let busy = false;
 let loadSeq = 0;
+let activeTab: 'setup' | 'shop' | 'preview' = 'setup';
 
 function sid(): string {
   try {
@@ -374,8 +376,9 @@ function loadSlotToEditor() {
       frontWing: saved.frontWing || '',
       rearWing: saved.rearWing || '',
       bargeboard: saved.bargeboard || '',
+      racingChassis: saved.racingChassis || '',
     };
-    for (const f of ['frontWing', 'rearWing', 'bargeboard'] as const) {
+    for (const f of ['frontWing', 'rearWing', 'bargeboard', 'racingChassis'] as const) {
       const id = editor[f];
       if (id && !(Number(data?.inventory?.[id] || 0) > 0)) editor[f] = '';
     }
@@ -565,6 +568,25 @@ function render() {
   note.textContent = 'Racing setups only. Your actual robots and configurations stay unchanged in the Regular Garage.';
   dialog.append(note);
 
+  // Tab bar
+  const tabBar = document.createElement('div');
+  tabBar.className = 'rg-tabs';
+  tabBar.style.cssText = 'display:flex;gap:6px;margin:10px 0 12px;';
+  const tabs: { key: 'setup' | 'shop' | 'preview'; label: string }[] = [
+    { key: 'setup', label: 'Setup' },
+    { key: 'shop', label: 'Shop' },
+    { key: 'preview', label: 'Preview' },
+  ];
+  for (const t of tabs) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'league' + (t.key === activeTab ? ' on' : '');
+    b.textContent = t.label;
+    b.addEventListener('click', () => { activeTab = t.key; render(); });
+    tabBar.append(b);
+  }
+  dialog.append(tabBar);
+
   if (loading) {
     const l = document.createElement('div');
     l.className = 'loading';
@@ -606,6 +628,7 @@ function render() {
   const robot = currentRobot();
   if (!robot) return;
 
+  if (activeTab === 'setup') {
   // Robot selector and visual preview
   const robotRow = document.createElement('div');
   robotRow.className = 'row';
@@ -719,7 +742,7 @@ function render() {
   equipTitle.textContent = 'Racing parts from the Racing shop (optional, league tier or lower):';
   editorBox.append(equipTitle);
   const rank: Record<RaceLeague, number> = { Beginner: 0, Intermediate: 1, Advanced: 2 };
-  const itemSelect = (label: string, field: 'frontWing' | 'rearWing' | 'bargeboard', slotName: string): HTMLElement => {
+  const itemSelect = (label: string, field: 'frontWing' | 'rearWing' | 'bargeboard' | 'racingChassis', slotName: string): HTMLElement => {
     const row = document.createElement('div');
     row.className = 'row';
     const lab = document.createElement('label');
@@ -771,6 +794,7 @@ function render() {
   editorBox.append(itemSelect('Front wing', 'frontWing', 'frontWing'));
   editorBox.append(itemSelect('Rear wing', 'rearWing', 'rearWing'));
   editorBox.append(itemSelect('Bargeboard', 'bargeboard', 'bargeboard'));
+  editorBox.append(itemSelect('Racing chassis', 'racingChassis', 'racingChassis'));
 
   const maxA = maxArmour(editor.ram, editor.torn);
   const armourRow = document.createElement('div');
@@ -833,6 +857,7 @@ function render() {
       frontWing: editor.frontWing || '',
       rearWing: editor.rearWing || '',
       bargeboard: editor.bargeboard || '',
+      racingChassis: editor.racingChassis || '',
     };
     dirty = true;
     setMessage('Loaded the Regular Garage configuration into the editor. Save to store it in this racing slot.', 'ok');
@@ -854,7 +879,9 @@ function render() {
   btnRow.append(saveBtn, loadRegBtn, resetBtn, dirtyEl);
   editorBox.append(btnRow);
   dialog.append(editorBox);
+  }
 
+  if (activeTab === 'shop') {
   // Racing shop: uses the same shared credit balance as the Regular Garage.
   const shopTitle = document.createElement('h3');
   shopTitle.textContent = 'Racing shop — shared credits';
@@ -868,6 +895,24 @@ function render() {
   shopBox.id = 'rg-shop';
   dialog.append(shopBox);
   renderShop();
+  }
+
+  if (activeTab === 'preview') {
+    const previewTitle = document.createElement('h3');
+    previewTitle.textContent = 'Robot preview';
+    dialog.append(previewTitle);
+    const previewCanvas = document.createElement('canvas');
+    previewCanvas.width = 300;
+    previewCanvas.height = 160;
+    previewCanvas.style.cssText = 'background:rgba(0,10,18,0.6);border-radius:3px;border:1px solid rgba(0,255,255,0.2);';
+    dialog.append(previewCanvas);
+    drawRobotPreview(previewCanvas, robot);
+    const previewInfo = document.createElement('div');
+    previewInfo.className = 'setup-info';
+    const savedNow = slotSetup(robot, selectedLeague, selectedSlot);
+    previewInfo.textContent = `${robot.robotname} · ${LEAGUE_LABEL[selectedLeague] ?? selectedLeague} · Setup ${selectedSlot}${savedNow ? ` (${savedNow.name})` : ' (empty)'} · ${partName(editor.ram)} · ${partName(editor.motor)} · ${partName(editor.hjul)} · ${partName(editor.batteri)} · Armor ${editor.pansar}`;
+    dialog.append(previewInfo);
+  }
 }
 
 async function saveEditor() {
@@ -882,7 +927,7 @@ async function saveEditor() {
     render();
     return;
   }
-  for (const eq of ['frontWing', 'rearWing', 'bargeboard'] as const) {
+      for (const eq of ['frontWing', 'rearWing', 'bargeboard', 'racingChassis'] as const) {
     const id = editor[eq];
     if (id && !(Number(data?.inventory?.[id] || 0) > 0)) {
       message = `${partName(id)} is not owned by this robot.`;
@@ -905,6 +950,7 @@ async function saveEditor() {
     frontWing: editor.frontWing || '',
     rearWing: editor.rearWing || '',
     bargeboard: editor.bargeboard || '',
+    racingChassis: editor.racingChassis || '',
   };
   busy = true;
   setMessage('Saving…', 'ok');
@@ -927,10 +973,11 @@ async function saveEditor() {
     motor: res.setup.motor,
     batteri: res.setup.batteri,
     pansar: Number(res.setup.pansar) || 0,
-    frontWing: res.setup.frontWing || '',
-    rearWing: res.setup.rearWing || '',
-    bargeboard: res.setup.bargeboard || '',
-  };
+          frontWing: res.setup.frontWing || '',
+      rearWing: res.setup.rearWing || '',
+      bargeboard: res.setup.bargeboard || '',
+      racingChassis: res.setup.racingChassis || '',
+    };
   dirty = false;
   message = `Saved "${res.setup.name}" to Setup ${selectedSlot} (${LEAGUE_LABEL[selectedLeague] ?? selectedLeague}). The Regular Garage robot did not change.`;
   messageKind = 'ok';

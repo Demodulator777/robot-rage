@@ -67,9 +67,10 @@ export const RACE_SHOP = [
   { id: "bb-b", name: "Novice Bargeboard", price: 80, description: "Beginner bargeboard", slot: "bargeboard", tier: "Beginner", grip: 1, turn: 1, speed: 0 },
   { id: "bb-a", name: "Pro Bargeboard", price: 320, description: "Intermediate bargeboard", slot: "bargeboard", tier: "Intermediate", grip: 2, turn: 2, speed: 1 },
   { id: "bb-e", name: "Elite Bargeboard", price: 960, description: "Advanced bargeboard", slot: "bargeboard", tier: "Advanced", grip: 3, turn: 3, speed: 2 },
+  { id: "rc-b", name: "Racing Chassis", price: 300, description: "Racing chassis", slot: "racingChassis", tier: "Beginner", grip: 0, turn: 0, speed: 1 },
 ];
 
-export const RACE_EQUIP_SLOTS = ["frontWing", "rearWing", "bargeboard"];
+export const RACE_EQUIP_SLOTS = ["frontWing", "rearWing", "bargeboard", "racingChassis"];
 const LEAGUE_RANK = { Beginner: 0, Intermediate: 1, Advanced: 2 };
 
 export function shopItem(id) {

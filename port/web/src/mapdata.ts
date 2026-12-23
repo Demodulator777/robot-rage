@@ -1413,7 +1413,8 @@ export interface RaceSetupValues {
   frontWing?: string;
   rearWing?: string;
   bargeboard?: string;
-  wear?: { frontWing?: number; rearWing?: number; bargeboard?: number };
+  racingChassis?: string;
+  wear?: { frontWing?: number; rearWing?: number; bargeboard?: number; racingChassis?: number };
 }
 
 export interface SavedRaceSetup extends RaceSetupValues {
@@ -1549,6 +1550,7 @@ export async function getRacingSetupForRace(sessionId: string | null | undefined
       frontWing: String(s.frontWing || ''),
       rearWing: String(s.rearWing || ''),
       bargeboard: String(s.bargeboard || ''),
+      racingChassis: String(s.racingChassis || ''),
       bonuses: {
         grip: Number(b?.grip) || 0,
         turn: Number(b?.turn) || 0,

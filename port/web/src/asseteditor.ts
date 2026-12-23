@@ -48,6 +48,7 @@ const MODELS: [key: string, label: string][] = [
   ['frontwing', 'Front Wing'],
   ['rearwing', 'Rear Wing'],
   ['bargeboards', 'Bargeboards'],
+  ['racingchassi', 'Racing Chassis'],
 ];
 
 /** The models that fire from a point (the others have no fire point to set). */
@@ -771,6 +772,10 @@ export async function openAssetEditor() {
     const rotationInput = el('input', { type: 'number', min: '-360', max: '360', step: '5' });
     rotationInput.value = String(ov?.rotation ?? 0);
     const sideRotInputs = new Map<SideKey, HTMLInputElement>();
+    const sideRepeatXInputs = new Map<SideKey, HTMLInputElement>();
+    const sideRepeatYInputs = new Map<SideKey, HTMLInputElement>();
+    const sideOffsetXInputs = new Map<SideKey, HTMLInputElement>();
+    const sideOffsetYInputs = new Map<SideKey, HTMLInputElement>();
     const updateTexture = () => {
       const o = overridesFor(currentKey)[name];
       const sideKeys = SIDE_KEYS.filter((k) => !!o?.sides?.[k]?.texture);
@@ -849,6 +854,50 @@ export async function openAssetEditor() {
         updateTexture();
         status.textContent = `Set ${name} ${sideKey} rotation (not saved yet).`;
       });
+      const sideRepeatX = el('input', { type: 'number', min: '0.1', max: '64', step: '0.25' });
+      sideRepeatX.value = String(so?.repeatX ?? ov?.repeatX ?? 1);
+      sideRepeatXInputs.set(sideKey, sideRepeatX);
+      sideRepeatX.addEventListener('input', () => {
+        const o = overridesFor(currentKey)[name] ??= {};
+        const sides = (o.sides ??= {});
+        const sideOv = (sides[sideKey] ??= {});
+        sideOv.repeatX = Math.max(0.1, Math.min(64, Number(sideRepeatX.value) || 1));
+        updateTexture();
+        status.textContent = `Set ${name} ${sideKey} size X (not saved yet).`;
+      });
+      const sideRepeatY = el('input', { type: 'number', min: '0.1', max: '64', step: '0.25' });
+      sideRepeatY.value = String(so?.repeatY ?? ov?.repeatY ?? 1);
+      sideRepeatYInputs.set(sideKey, sideRepeatY);
+      sideRepeatY.addEventListener('input', () => {
+        const o = overridesFor(currentKey)[name] ??= {};
+        const sides = (o.sides ??= {});
+        const sideOv = (sides[sideKey] ??= {});
+        sideOv.repeatY = Math.max(0.1, Math.min(64, Number(sideRepeatY.value) || 1));
+        updateTexture();
+        status.textContent = `Set ${name} ${sideKey} size Y (not saved yet).`;
+      });
+      const sideOffsetX = el('input', { type: 'number', min: '-1', max: '1', step: '0.05' });
+      sideOffsetX.value = String(so?.offsetX ?? ov?.offsetX ?? 0);
+      sideOffsetXInputs.set(sideKey, sideOffsetX);
+      sideOffsetX.addEventListener('input', () => {
+        const o = overridesFor(currentKey)[name] ??= {};
+        const sides = (o.sides ??= {});
+        const sideOv = (sides[sideKey] ??= {});
+        sideOv.offsetX = Math.max(-1, Math.min(1, Number(sideOffsetX.value) || 0));
+        updateTexture();
+        status.textContent = `Set ${name} ${sideKey} offset X (not saved yet).`;
+      });
+      const sideOffsetY = el('input', { type: 'number', min: '-1', max: '1', step: '0.05' });
+      sideOffsetY.value = String(so?.offsetY ?? ov?.offsetY ?? 0);
+      sideOffsetYInputs.set(sideKey, sideOffsetY);
+      sideOffsetY.addEventListener('input', () => {
+        const o = overridesFor(currentKey)[name] ??= {};
+        const sides = (o.sides ??= {});
+        const sideOv = (sides[sideKey] ??= {});
+        sideOv.offsetY = Math.max(-1, Math.min(1, Number(sideOffsetY.value) || 0));
+        updateTexture();
+        status.textContent = `Set ${name} ${sideKey} offset Y (not saved yet).`;
+      });
       const sideFile = el('input', { type: 'file', accept: 'image/*' });
       sideFile.style.display = 'none';
       const sidePick = el('button', { textContent: so?.texture ? 'Replace…' : 'Image…' });
@@ -896,6 +945,10 @@ export async function openAssetEditor() {
         sidePick.textContent = 'Image…';
         sideClear.disabled = true;
         sideRot.value = String(o.rotation ?? 0);
+        sideRepeatX.value = String(o.repeatX ?? 1);
+        sideRepeatY.value = String(o.repeatY ?? 1);
+        sideOffsetX.value = String(o.offsetX ?? 0);
+        sideOffsetY.value = String(o.offsetY ?? 0);
         applyOverrideToMaterials(name, o);
         status.textContent = `Cleared ${name} ${sideKey} image (not saved yet).`;
         void refreshThumb(texWrap, name);
@@ -909,6 +962,15 @@ export async function openAssetEditor() {
           sidePick,
           sideClear,
           sideFile,
+        ),
+        el(
+          'div',
+          { className: 'ae-side-row' },
+          el('span', { className: 'ae-side-name', textContent: 'Size/pos' }),
+          sideRepeatX,
+          sideRepeatY,
+          sideOffsetX,
+          sideOffsetY,
         ),
       );
     }

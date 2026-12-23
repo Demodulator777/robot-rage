@@ -41,7 +41,7 @@ import { parseIniFile } from './movies/loader002/s004-ini';
 import { text2image } from './movies/robotwars/s007-jump-movie';
 import { rocket_encrypt } from './movies/robotwars/s072-rocket-encrypt';
 import { parts } from './parts';
-import { setRacePartBonuses, setRaceWings } from './robot';
+import { setRacePartBonuses, setRaceWings, setRaceChassis } from './robot';
 import { lobbyBotCard, lobbyBotFromName } from './lobbybots';
 
 const query = new URLSearchParams(location.search);
@@ -186,6 +186,7 @@ async function main() {
   if (account?.robot) {
     try {
       setRaceWings(null);
+      setRaceChassis(null);
       const league = query.get('rl') || '';
       const slot = Number(query.get('rs') || 0);
       const rid = Number(prop(account.robot, 'robotid'));
@@ -204,6 +205,7 @@ async function main() {
           if (pl instanceof LPropList) pl.setaProp(sym('pansar'), o.pansar);
           setRacePartBonuses(o.bonuses);
           setRaceWings({ frontWing: o.frontWing, rearWing: o.rearWing, bargeboard: o.bargeboard });
+          setRaceChassis(o.racingChassis);
           try {
             const wearKey = `rr_worn_${rid}_${league}_${slot}`;
             if (!sessionStorage.getItem(wearKey)) {

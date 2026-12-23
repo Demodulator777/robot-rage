@@ -31,6 +31,17 @@ export function getRaceWings() {
   return raceWings;
 }
 
+// Racing chassis GLB equipped for the current race (shop part id, or null/empty when none).
+let raceChassis: string | null = null;
+
+export function setRaceChassis(w: string | null | undefined) {
+  raceChassis = w && String(w).trim() ? String(w).trim() : null;
+}
+
+export function getRaceChassis() {
+  return raceChassis;
+}
+
 const WING_FILES: Record<string, string> = {
   frontWing: 'frontwing.glb',
   rearWing: 'rearwing.glb',
@@ -109,6 +120,68 @@ export async function attachRacingWings(robotGroup: any) {
       obj.add(mirror);
     }
   }
+}
+
+const CHASSIS_FILE = 'racingchassi.glb';
+const chassisTemplates = new Map<string, Promise<THREE.Group | null>>();
+const chassisLoader = new GLTFLoader();
+
+function loadChassisTemplate(): Promise<THREE.Group | null> {
+  if (chassisTemplates.has(CHASSIS_FILE)) return chassisTemplates.get(CHASSIS_FILE)!;
+  const p = new Promise<THREE.Group | null>((resolve) => {
+    chassisLoader.load(
+      `/weapon-models/${CHASSIS_FILE}`,
+      (gltf) => {
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          const replaced = mats.map((m) => {
+            const mat = m as THREE.MeshStandardMaterial | undefined;
+            const basic = new THREE.MeshBasicMaterial({ color: mat?.color?.clone?.() ?? 0xffffff, map: mat?.map ?? null });
+            basic.name = mat?.name ?? '';
+            basic.side = mat?.side ?? THREE.FrontSide;
+            basic.transparent = mat?.transparent ?? false;
+            basic.opacity = mat?.opacity ?? 1;
+            basic.needsUpdate = true;
+            return basic;
+          });
+          mesh.material = Array.isArray(mesh.material) ? replaced : replaced[0];
+        });
+        resolve(gltf.scene);
+      },
+      undefined,
+      () => resolve(null),
+    );
+  });
+  chassisTemplates.set(CHASSIS_FILE, p);
+  return p;
+}
+
+/** Attach the equipped racing chassis (GLB) to a robot group. Racing mode only. */
+export async function attachRacingChassis(robotGroup: any) {
+  if (!raceChassis) return;
+  const obj = (robotGroup && (robotGroup.obj ?? robotGroup)) as THREE.Object3D | undefined;
+  if (!obj) return;
+  for (let i = obj.children.length - 1; i >= 0; i--) {
+    const c = obj.children[i];
+    if (c.name === 'rr_racingChassis' || c.name.startsWith('rr_racingChassis_')) obj.remove(c);
+  }
+  const template = await loadChassisTemplate();
+  if (!template) return;
+  // Visually hide the robot's original chassis ("Ram ...") so it does not overlap
+  // the racing chassis GLB that replaces it.
+  for (const c of obj.children) {
+    const nm = String(c?.name ?? '').toLowerCase();
+    if (nm.startsWith('ram')) {
+      c.visible = false;
+    }
+  }
+  const ov = await loadWeaponOverrides().catch(() => ({} as any));
+  const clone = template.clone(true);
+  clone.name = 'rr_racingChassis';
+  try { applyWeaponOverrides(clone, 'racingchassi', ov); } catch { /* ignore */ }
+  obj.add(clone);
 }
 
 /** A robot's parts, as in the game's robotDescription property list. */
