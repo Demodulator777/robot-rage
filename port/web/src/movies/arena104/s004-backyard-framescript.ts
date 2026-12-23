@@ -11,6 +11,7 @@ import { type Group3D, type Shockwave3dMember } from '../../director/s3d';
 import { LList, LPoint, LPropList, add, lineCount, mod, point, sym, type LSymbol, type LValue } from '../../lingo';
 import { playsound } from '../robotwars/s030-soundscript';
 import { BuildRobot } from '../robotwars/s006-3d-scripts';
+import { attachRacingWings } from '../../robot';
 import { CameraScript } from './s007-camera-script';
 import { BuildWorld, UpdateBatteryHeight, UpdatePansarWidth, initWeapons, initWheels, theOVerlay } from './s006-arena-3d';
 import { RecycleSprites, arenaSpritePool, checkTempo, createSparkle, createSprite, keyMap, keyMap2, removeSprite } from './s002-main-framescript';
@@ -114,6 +115,7 @@ export class BackyardFramescript {
     else if (ram === s('r3')) srcRobot = member('robot3');
     G.gRobot1 = BuildRobot('robot1', rd, world(), srcRobot);
     (G.gRobot1 as Group3D).scale(2.0);
+    void attachRacingWings(G.gRobot1);
     initWeapons(G.gRobot1, rd, 1, this.playerSp);
     initWheels(G.gRobot1, rd, 1, this.playerSp);
     // The custom map's house robot (houserobot.ts): a second robot on sprite 20.

@@ -3,6 +3,7 @@
 // once per 20 fps game tick, exactly as the original's prepareFrame did.
 
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { intersects, MapSprite } from './collision';
 import { currentMap } from './custommap';
 import { FENCE_OFFSET, FENCE_WIDTH, insideRotatedRect } from './mapdata';
@@ -16,6 +17,59 @@ let racePartBonuses = { grip: 0, turn: 0, speed: 0 };
 
 export function setRacePartBonuses(b: { grip?: number; turn?: number; speed?: number } | null | undefined) {
   racePartBonuses = { grip: Number(b?.grip) || 0, turn: Number(b?.turn) || 0, speed: Number(b?.speed) || 0 };
+}
+
+// Racing wings/bargeboards equipped for the current race (shop part ids, or null/empty when none).
+let raceWings: { frontWing?: string; rearWing?: string; bargeboard?: string } | null = null;
+
+export function setRaceWings(w: { frontWing?: string; rearWing?: string; bargeboard?: string } | null) {
+  raceWings = w && (w.frontWing || w.rearWing || w.bargeboard) ? w : null;
+}
+
+export function getRaceWings() {
+  return raceWings;
+}
+
+const WING_FILES: Record<string, string> = {
+  frontWing: 'frontwing.glb',
+  rearWing: 'rearwing.glb',
+  bargeboard: 'bargeboards.glb',
+};
+
+const wingTemplates = new Map<string, Promise<THREE.Group | null>>();
+const wingLoader = new GLTFLoader();
+
+function loadWingTemplate(file: string): Promise<THREE.Group | null> {
+  if (wingTemplates.has(file)) return wingTemplates.get(file)!;
+  const p = new Promise<THREE.Group | null>((resolve) => {
+    wingLoader.load(
+      `/weapon-models/${file}`,
+      (gltf) => resolve(gltf.scene),
+      undefined,
+      () => resolve(null),
+    );
+  });
+  wingTemplates.set(file, p);
+  return p;
+}
+
+/** Attach the equipped racing wings (GLBs) to a robot group. Racing mode only. */
+export async function attachRacingWings(robotGroup: any) {
+  const wings = raceWings;
+  if (!wings) return;
+  const obj = (robotGroup && (robotGroup.obj ?? robotGroup)) as THREE.Object3D | undefined;
+  if (!obj) return;
+  for (const slot of ['frontWing', 'rearWing', 'bargeboard'] as const) {
+    if (!wings[slot]) continue;
+    const file = WING_FILES[slot];
+    if (obj.children.some((c) => c.name === `rr_${slot}`)) continue;
+    const template = await loadWingTemplate(file);
+    if (!template) continue;
+    if (obj.children.some((c) => c.name === `rr_${slot}`)) continue;
+    const clone = template.clone(true);
+    clone.name = `rr_${slot}`;
+    obj.add(clone);
+  }
 }
 
 /** A robot's parts, as in the game's robotDescription property list. */
