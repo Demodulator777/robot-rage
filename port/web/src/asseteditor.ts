@@ -1170,28 +1170,29 @@ export async function openAssetEditor() {
   async function rebuildPreviewRobot() {
     if (previewRobot) { previewScene.remove(previewRobot); previewRobot = null; }
     await membersReady;
-    let g: THREE.Group;
+    const g = new THREE.Group();
     try {
-      const ramId = chassisSel.value; // r1/r2/r3
-      const towerVal = towerSel.value; // none/t1/t2/t3
-      const rd: RobotDescription = {
-        ram: [ramId],
-        torn: towerVal === 'none' ? [] : [towerVal],
-        hjul: [],
-        motor: [],
-        batteri: [],
-        vapen: [],
-        wpnPos: [],
-        special: [],
-        ammunition: [],
-      };
-      const src = member3d(ramId === 'r1' ? 'robot1' : ramId === 'r2' ? 'robot2' : 'robot3', 2) as any;
-      const rm = buildRobot(src, rd, 'P');
-      g = rm.botGroup;
+      const chassisName = chassisSel.value === 'r2' ? 'Ram mellan' : chassisSel.value === 'r3' ? 'Ram stor' : 'Ram liten';
+      const towerName = towerSel.value === 't2' ? 'Torn mellan' : towerSel.value === 't3' ? 'Torn stort' : towerSel.value === 't1' ? 'Torn litet' : null;
+      const memberName = chassisSel.value === 'r2' ? 'robot2' : chassisSel.value === 'r3' ? 'robot3' : 'robot1';
+      const src = member3d(memberName) as any;
+      if (!src) throw new Error('no chassis member');
+      const chassisNode = src.node ? src.node(chassisName) : null;
+      if (chassisNode) {
+        const cm = src.build(chassisNode.name);
+        g.add(cm);
+      } else {
+        const cm = src.build(chassisName);
+        g.add(cm);
+      }
+      if (towerName) {
+        try {
+          const tm = src.build(towerName);
+          g.add(tm);
+        } catch (e) { console.warn('tower model missing', e); }
+      }
     } catch (err) {
-      // Fallback to boxes if members are unavailable.
-      console.error('robot preview build failed:', err);
-      g = new THREE.Group();
+      console.error('robot preview model load failed:', err);
       const [cx, cy, cz] = chassisSize(chassisSel.value);
       const chassis = new THREE.Mesh(new THREE.BoxGeometry(cx, cy, cz), new THREE.MeshStandardMaterial({ color: 0x6f8aa6 }));
       chassis.position.y = cy / 2;
