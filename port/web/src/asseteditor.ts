@@ -1221,6 +1221,17 @@ export async function openAssetEditor() {
         g.add(clone);
         previewPart = clone;
       } catch { /* ignore */ }
+      // Mirror bargeboards so the preview matches the in-game two-sided result.
+      if (currentKey === 'bargeboards') {
+        try {
+          const clone2 = model.clone(true);
+          clone2.name = 'preview-part-mirror';
+          const mirror = new THREE.Group();
+          mirror.scale.x = -1;
+          mirror.add(clone2);
+          g.add(mirror);
+        } catch { /* ignore */ }
+      }
     } else {
       previewPart = null;
     }

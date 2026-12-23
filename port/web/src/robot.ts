@@ -63,17 +63,30 @@ export async function attachRacingWings(robotGroup: any) {
   for (const slot of ['frontWing', 'rearWing', 'bargeboard'] as const) {
     if (!wings[slot]) continue;
     const file = WING_FILES[slot];
-    if (obj.children.some((c) => c.name === `rr_${slot}`)) continue;
+    // Remove any previously attached copies for this slot (including mirrored bargeboard).
+    for (let i = obj.children.length - 1; i >= 0; i--) {
+      const c = obj.children[i];
+      if (c.name === `rr_${slot}` || c.name.startsWith(`rr_${slot}_`)) obj.remove(c);
+    }
     const template = await loadWingTemplate(file);
     if (!template) continue;
-    if (obj.children.some((c) => c.name === `rr_${slot}`)) continue;
+    const ov = await loadWeaponOverrides().catch(() => ({} as any));
+    const key = file.replace('.glb', '');
     const clone = template.clone(true);
     clone.name = `rr_${slot}`;
-    try {
-      const ov = await loadWeaponOverrides();
-      applyWeaponOverrides(clone, file.replace('.glb', ''), ov);
-    } catch { /* ignore */ }
+    try { applyWeaponOverrides(clone, key, ov); } catch { /* ignore */ }
     obj.add(clone);
+    // Mirror one bargeboard to the other side so the GLB only stores a single side.
+    if (slot === 'bargeboard') {
+      const clone2 = template.clone(true);
+      clone2.name = `rr_${slot}_mirror`;
+      try { applyWeaponOverrides(clone2, key, ov); } catch { /* ignore */ }
+      const mirror = new THREE.Group();
+      mirror.name = `rr_${slot}_mirrored`;
+      mirror.scale.x = -1;
+      mirror.add(clone2);
+      obj.add(mirror);
+    }
   }
 }
 
