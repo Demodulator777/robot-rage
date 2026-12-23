@@ -33,6 +33,9 @@ export interface MaterialOverride {
   rotY?: number;
   rotZ?: number;
   scale?: number;
+  scaleX?: number;
+  scaleY?: number;
+  scaleZ?: number;
   brightness?: number;
   glow?: number;
   /** Fire points: where the weapon shoots from, in the model's own coordinates. */
@@ -283,8 +286,11 @@ export function applyModelPlacement(root: THREE.Object3D, settings: MaterialOver
     base.ry + clampNum(s.rotY, -3600, 3600, 0) * deg,
     base.rz + clampNum(s.rotZ, -3600, 3600, 0) * deg,
   );
-  const scale = clampNum(s.scale, 0.05, 20, 1);
-  root.scale.set(base.sx * scale, base.sy * scale, base.sz * scale);
+  const uniform = clampNum(s.scale, 0.05, 20, 1);
+  const sx = clampNum(s.scaleX, 0.05, 20, 1) * uniform;
+  const sy = clampNum(s.scaleY, 0.05, 20, 1) * uniform;
+  const sz = clampNum(s.scaleZ, 0.05, 20, 1) * uniform;
+  root.scale.set(base.sx * sx, base.sy * sy, base.sz * sz);
 }
 
 /** Multiply every material's colour (brightness) and emissive glow (lighting). */

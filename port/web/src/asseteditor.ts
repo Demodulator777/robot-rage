@@ -476,7 +476,7 @@ export async function openAssetEditor() {
     for (const mat of grouped.get(name) ?? []) applyOne(mat, ov);
   }
 
-  type PlacementField = 'posX' | 'posY' | 'posZ' | 'rotX' | 'rotY' | 'rotZ' | 'scale' | 'brightness' | 'glow';
+  type PlacementField = 'posX' | 'posY' | 'posZ' | 'rotX' | 'rotY' | 'rotZ' | 'scale' | 'scaleX' | 'scaleY' | 'scaleZ' | 'brightness' | 'glow';
   const placementInputs = new Map<PlacementField, HTMLInputElement>();
   let fireOnInput: HTMLInputElement | null = null;
   let firePoints: FirePoint[] = [];
@@ -646,6 +646,9 @@ export async function openAssetEditor() {
       rotY: s.rotY ?? 0,
       rotZ: s.rotZ ?? 0,
       scale: s.scale ?? 1,
+      scaleX: s.scaleX ?? 1,
+      scaleY: s.scaleY ?? 1,
+      scaleZ: s.scaleZ ?? 1,
       brightness: s.brightness ?? 1,
       glow: s.glow ?? 1,
     };
@@ -675,7 +678,8 @@ export async function openAssetEditor() {
     placementList.append(
       row(num('posX', 'Pos X', '1'), num('posY', 'Pos Y', '1'), num('posZ', 'Pos Z', '1')),
       row(num('rotX', 'Rot X', '5'), num('rotY', 'Rot Y', '5'), num('rotZ', 'Rot Z', '5')),
-      row(num('scale', 'Scale', '0.05', '0.05', '20'), num('brightness', 'Brightness', '0.05', '0.1', '5'), num('glow', 'Lighting', '0.05', '0', '5')),
+      row(num('scale', 'Scale', '0.05', '0.05', '20'), num('scaleX', 'Scale X', '0.05', '0.05', '20'), num('scaleY', 'Scale Y', '0.05', '0.05', '20')),
+      row(num('scaleZ', 'Scale Z', '0.05', '0.05', '20'), num('brightness', 'Brightness', '0.05', '0.1', '5'), num('glow', 'Lighting', '0.05', '0', '5')),
     );
     const resetBtn = el('button', { textContent: 'Reset placement, lighting and fire points' });
     resetBtn.addEventListener('click', () => {
