@@ -1171,6 +1171,7 @@ export async function openAssetEditor() {
   const pd = new THREE.DirectionalLight(0xffffff, 2.2); pd.position.set(120, 240, 180); previewScene.add(pd);
   let previewRobot: THREE.Group | null = null;
   let previewPart: THREE.Object3D | null = null;
+  let previewPartMirror: THREE.Object3D | null = null;
   let lastModelRef: THREE.Object3D | null = null;
 
   function chassisSize(v: string): [number, number, number] {
@@ -1230,10 +1231,14 @@ export async function openAssetEditor() {
           mirror.scale.x = -1;
           mirror.add(clone2);
           g.add(mirror);
+          previewPartMirror = clone2;
         } catch { /* ignore */ }
+      } else {
+        previewPartMirror = null;
       }
     } else {
       previewPart = null;
+      previewPartMirror = null;
     }
     previewScene.add(g);
     previewRobot = g;
@@ -1263,6 +1268,11 @@ export async function openAssetEditor() {
       previewPart.position.copy(model.position);
       previewPart.rotation.copy(model.rotation);
       previewPart.scale.copy(model.scale);
+    }
+    if (previewPartMirror && model) {
+      previewPartMirror.position.copy(model.position);
+      previewPartMirror.rotation.copy(model.rotation);
+      previewPartMirror.scale.copy(model.scale);
     }
     previewControls.update();
     // resize
