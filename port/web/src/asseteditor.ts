@@ -1189,13 +1189,13 @@ export async function openAssetEditor() {
       const towerName = towerSel.value === 't2' ? 'Torn mellan' : towerSel.value === 't3' ? 'Torn stort' : towerSel.value === 't1' ? 'Torn litet' : null;
       const memberName = chassisSel.value === 'r2' ? 'robot2' : chassisSel.value === 'r3' ? 'robot3' : 'robot1';
       const src = member3d(memberName) as any;
-      if (!src) throw new Error('no chassis member');
-      const chassisNode = src.node ? src.node(chassisName) : null;
-      const cm = chassisNode ? src.build(chassisNode.name) : src.build(chassisName);
+      if (!src || !src.file) throw new Error('no chassis member file');
+      const file = src.file;
+      const cm = file.build(chassisName);
       if (cm) g.add(cm); else console.warn('chassis model not found', chassisName);
       if (towerName) {
         try {
-          const tm = src.build(towerName);
+          const tm = file.build(towerName);
           if (tm) g.add(tm); else console.warn('tower model not found', towerName);
         } catch (e) { console.warn('tower model missing', e); }
       }
