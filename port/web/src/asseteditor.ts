@@ -234,7 +234,9 @@ export async function openAssetEditor() {
     // Wait for the chassis members to finish loading.
     for (let i = 0; i < 200; i++) {
       try {
-        if ([1, 2, 3].every((n) => (member3d('robot' + n, 2) as any)?.state === 4)) return;
+        const states = [1, 2, 3].map((n) => (member3d('robot' + n) as any)?.state);
+        if (i === 0 || i % 20 === 0) console.log('robot member states:', states);
+        if (states.every((s) => s === 4)) return;
       } catch (e) { console.warn('member check error', e); }
       await new Promise((r) => setTimeout(r, 50));
     }
