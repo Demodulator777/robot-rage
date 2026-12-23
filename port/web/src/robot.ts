@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { loadWeaponOverrides, applyWeaponOverrides } from './weapon-textures';
 import { intersects, MapSprite } from './collision';
 import { currentMap } from './custommap';
 import { FENCE_OFFSET, FENCE_WIDTH, insideRotatedRect } from './mapdata';
@@ -68,6 +69,10 @@ export async function attachRacingWings(robotGroup: any) {
     if (obj.children.some((c) => c.name === `rr_${slot}`)) continue;
     const clone = template.clone(true);
     clone.name = `rr_${slot}`;
+    try {
+      const ov = await loadWeaponOverrides();
+      applyWeaponOverrides(clone, file.replace('.glb', ''), ov);
+    } catch { /* ignore */ }
     obj.add(clone);
   }
 }

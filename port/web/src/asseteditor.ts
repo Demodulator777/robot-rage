@@ -1219,7 +1219,10 @@ export async function openAssetEditor() {
         const clone = model.clone(true);
         clone.name = 'preview-part';
         g.add(clone);
+        previewPart = clone;
       } catch { /* ignore */ }
+    } else {
+      previewPart = null;
     }
     previewScene.add(g);
     previewRobot = g;
@@ -1243,6 +1246,12 @@ export async function openAssetEditor() {
     if (model !== lastModelRef) {
       lastModelRef = model;
       rebuildPreviewRobot();
+    }
+    // Keep the previewed part in sync with live placement edits.
+    if (previewPart && model) {
+      previewPart.position.copy(model.position);
+      previewPart.rotation.copy(model.rotation);
+      previewPart.scale.copy(model.scale);
     }
     previewControls.update();
     // resize
