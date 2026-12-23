@@ -235,9 +235,10 @@ export async function openAssetEditor() {
     for (let i = 0; i < 200; i++) {
       try {
         if ([1, 2, 3].every((n) => (member3d('robot' + n, 2) as any)?.state === 4)) return;
-      } catch { /* ignore */ }
+      } catch (e) { console.warn('member check error', e); }
       await new Promise((r) => setTimeout(r, 50));
     }
+    console.warn('robot members did not reach ready state');
   })();
   void membersReady;
   const overrides: WeaponTextureOverrides = await loadWeaponOverrides();
@@ -1185,8 +1186,9 @@ export async function openAssetEditor() {
       const src = member3d(ramId === 'r1' ? 'robot1' : ramId === 'r2' ? 'robot2' : 'robot3', 2) as any;
       const rm = buildRobot(src, rd, 'P');
       g = rm.botGroup;
-    } catch {
+    } catch (err) {
       // Fallback to boxes if members are unavailable.
+      console.error('robot preview build failed:', err);
       g = new THREE.Group();
       const [cx, cy, cz] = chassisSize(chassisSel.value);
       const chassis = new THREE.Mesh(new THREE.BoxGeometry(cx, cy, cz), new THREE.MeshStandardMaterial({ color: 0x6f8aa6 }));
