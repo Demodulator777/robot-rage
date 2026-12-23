@@ -108,7 +108,14 @@ const textureLoader = new THREE.TextureLoader();
 
 /** Build the override texture: compares as colour, repeats, rotates, and has mipmaps. */
 export function makeOverrideTexture(url: string, repeatX?: number, repeatY?: number, offsetX?: number, offsetY?: number, rotation?: number): THREE.Texture {
-  const tex = textureLoader.load(url);
+  const tex = textureLoader.load(
+    url,
+    (loaded) => {
+      loaded.needsUpdate = true;
+    },
+    undefined,
+    () => { /* ignore */ },
+  );
   tex.flipY = false;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
@@ -119,7 +126,6 @@ export function makeOverrideTexture(url: string, repeatX?: number, repeatY?: num
   tex.magFilter = THREE.LinearFilter;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.anisotropy = 8;
-  tex.needsUpdate = true;
   return tex;
 }
 
@@ -445,7 +451,8 @@ export function applyWeaponOverrides(root: THREE.Object3D, key: string, override
       const mat = mats[i] as THREE.MeshStandardMaterial | undefined;
       if (!mat) continue;
       if (mat.name === MODEL_SETTINGS_KEY) continue;
-      const ov = list[mat.name];
+      const matName = mat.name || 'material';
+      const ov = list[matName];
       if (!ov) continue;
       if (needsSideUv(ov) && !uvReady) {
         ensureMeshUv(mesh);

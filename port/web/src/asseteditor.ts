@@ -1036,6 +1036,22 @@ export async function openAssetEditor() {
       glbUrl,
       (gltf) => {
         if (currentKey !== key) return;
+        // GLBs without their own material get three's default metalness-1.0 material,
+        // which renders black; drop it to the level of the other weapon models.
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const m of mats) {
+            const mat = m as THREE.MeshStandardMaterial | undefined;
+            if (!mat || typeof mat.metalness !== 'number') continue;
+            if (mat.metalness >= 0.99 && mat.roughness >= 0.99) {
+              mat.metalness = 0.2;
+              mat.roughness = 0.5;
+              mat.needsUpdate = true;
+            }
+          }
+        });
         model = gltf.scene;
         const rememberOriginal = (name: string, mat: THREE.MeshStandardMaterial) => {
           if (original.has(name)) return;

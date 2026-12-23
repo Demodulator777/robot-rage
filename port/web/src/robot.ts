@@ -45,7 +45,28 @@ function loadWingTemplate(file: string): Promise<THREE.Group | null> {
   const p = new Promise<THREE.Group | null>((resolve) => {
     wingLoader.load(
       `/weapon-models/${file}`,
-      (gltf) => resolve(gltf.scene),
+      (gltf) => {
+        // The arena renders Director materials with its own lighting uniforms; three.js
+        // lights are not present, so a MeshStandardMaterial (the GLB default) stays
+        // black. Use an unlit material so the edited textures always show.
+        gltf.scene.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          const replaced = mats.map((m) => {
+            const mat = m as THREE.MeshStandardMaterial | undefined;
+            const basic = new THREE.MeshBasicMaterial({ color: mat?.color?.clone?.() ?? 0xffffff, map: mat?.map ?? null });
+            basic.name = mat?.name ?? '';
+            basic.side = mat?.side ?? THREE.FrontSide;
+            basic.transparent = mat?.transparent ?? false;
+            basic.opacity = mat?.opacity ?? 1;
+            basic.needsUpdate = true;
+            return basic;
+          });
+          mesh.material = Array.isArray(mesh.material) ? replaced : replaced[0];
+        });
+        resolve(gltf.scene);
+      },
       undefined,
       () => resolve(null),
     );
@@ -70,8 +91,8 @@ export async function attachRacingWings(robotGroup: any) {
     }
     const template = await loadWingTemplate(file);
     if (!template) continue;
-    const ov = await loadWeaponOverrides().catch(() => ({} as any));
     const key = file.replace('.glb', '');
+    const ov = await loadWeaponOverrides().catch(() => ({} as any));
     const clone = template.clone(true);
     clone.name = `rr_${slot}`;
     try { applyWeaponOverrides(clone, key, ov); } catch { /* ignore */ }
