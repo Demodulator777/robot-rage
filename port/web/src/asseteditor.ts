@@ -1192,11 +1192,11 @@ export async function openAssetEditor() {
       if (!src || !src.file) throw new Error('no chassis member file');
       const file = src.file;
       const cm = file.build(chassisName);
-      if (cm) g.add(cm); else console.warn('chassis model not found', chassisName);
+      if (cm) { cm.rotation.y = Math.PI; g.add(cm); } else console.warn('chassis model not found', chassisName);
       if (towerName) {
         try {
           const tm = file.build(towerName);
-          if (tm) g.add(tm); else console.warn('tower model not found', towerName);
+          if (tm) { tm.rotation.y = Math.PI; g.add(tm); } else console.warn('tower model not found', towerName);
         } catch (e) { console.warn('tower model missing', e); }
       }
     } catch (err) {
