@@ -10,6 +10,10 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { boot } from './director/api';
+import { member3d } from './director/s3d';
+import { buildRobot, type RobotDescription } from './robot';
+import { createPartDescription } from './movies/robotwars/s049-part-description';
 import { adminToken } from './mapdata';
 import {
   applyMaterialOverride,
@@ -217,6 +221,24 @@ async function textureThumbUrl(map: THREE.Texture | null | undefined): Promise<s
 
 export async function openAssetEditor() {
   const loader = new GLTFLoader();
+  // Boot a minimal Director context so the original chassis/tower W3D models
+  // are available for the robot preview.
+  const stage = document.createElement('div');
+  stage.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;';
+  document.body.append(stage);
+  const player = boot(stage, '/assets');
+  player.paused = true;
+  try { createPartDescription(); } catch { /* ignore */ }
+  const membersReady = (async () => {
+    // Wait for the chassis members to finish loading.
+    for (let i = 0; i < 200; i++) {
+      try {
+        if ([1, 2, 3].every((n) => (member3d('robot' + n) as any)?.state === 4)) return;
+      } catch { /* ignore */ }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  })();
+  void membersReady;
   const overrides: WeaponTextureOverrides = await loadWeaponOverrides();
   // Preview images live in the same saved document under the reserved "__previews" key.
   const previews: PreviewOverrides = {};
@@ -1141,19 +1163,41 @@ export async function openAssetEditor() {
     return v === 't2' ? [30, 40, 30] : v === 't3' ? [36, 48, 36] : [24, 32, 24];
   }
 
-  function rebuildPreviewRobot() {
+  async function rebuildPreviewRobot() {
     if (previewRobot) { previewScene.remove(previewRobot); previewRobot = null; }
-    const g = new THREE.Group();
-    const [cx, cy, cz] = chassisSize(chassisSel.value);
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(cx, cy, cz), new THREE.MeshStandardMaterial({ color: 0x6f8aa6 }));
-    chassis.position.y = cy / 2;
-    g.add(chassis);
-    const towerVal = towerSel.value;
-    if (towerVal !== 'none') {
-      const [tx, ty, tz] = towerSize(towerVal);
-      const tower = new THREE.Mesh(new THREE.BoxGeometry(tx, ty, tz), new THREE.MeshStandardMaterial({ color: 0x93a1b0 }));
-      tower.position.y = cy + ty / 2;
-      g.add(tower);
+    await membersReady;
+    let g: THREE.Group;
+    try {
+      const ramId = chassisSel.value; // r1/r2/r3
+      const towerVal = towerSel.value; // none/t1/t2/t3
+      const rd: RobotDescription = {
+        ram: [ramId],
+        torn: towerVal === 'none' ? [] : [towerVal],
+        hjul: [],
+        motor: [],
+        batteri: [],
+        vapen: [],
+        wpnPos: [],
+        special: [],
+        ammunition: [],
+      };
+      const src = member3d(ramId === 'r1' ? 'robot1' : ramId === 'r2' ? 'robot2' : 'robot3') as any;
+      const rm = buildRobot(src, rd, 'P');
+      g = rm.botGroup;
+    } catch {
+      // Fallback to boxes if members are unavailable.
+      g = new THREE.Group();
+      const [cx, cy, cz] = chassisSize(chassisSel.value);
+      const chassis = new THREE.Mesh(new THREE.BoxGeometry(cx, cy, cz), new THREE.MeshStandardMaterial({ color: 0x6f8aa6 }));
+      chassis.position.y = cy / 2;
+      g.add(chassis);
+      const towerVal = towerSel.value;
+      if (towerVal !== 'none') {
+        const [tx, ty, tz] = towerSize(towerVal);
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(tx, ty, tz), new THREE.MeshStandardMaterial({ color: 0x93a1b0 }));
+        tower.position.y = cy + ty / 2;
+        g.add(tower);
+      }
     }
     // attach current model clone
     if (model) {
