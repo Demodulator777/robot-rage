@@ -10,7 +10,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { boot } from './director/api';
+import { boot, G } from './director';
+import { LList, LPropList, propList, sym } from './lingo';
 import { member3d } from './director/s3d';
 import { buildRobot, type RobotDescription } from './robot';
 import { createPartDescription } from './movies/robotwars/s049-part-description';
@@ -226,6 +227,18 @@ export async function openAssetEditor() {
   const stage = document.createElement('div');
   stage.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden;';
   document.body.append(stage);
+  // Give the arena movie a valid robot so InitRobot does not crash.
+  try {
+    const keys = ['ram', 'torn', 'hjul', 'motor', 'batteri', 'vapen', 'wpnPos', 'special', 'ammunition'];
+    const lists = new Map(keys.map((k) => [k, new LList()]));
+    lists.get('ram')!.append(sym('r1'));
+    lists.get('hjul')!.append(sym('h2'));
+    lists.get('motor')!.append(sym('ma1'));
+    lists.get('batteri')!.append(sym('b1'));
+    const rd = new LPropList(keys.map((k) => [sym(k), lists.get(k)!]));
+    const pl = propList(sym('robotDescription'), rd, sym('inventory'), new LList(), sym('money'), 50, sym('space'), 100, sym('spaceleft'), 10, sym('maxSpeed'), 40, sym('pansar'), 50, sym('info1'), 1112 - 50, sym('saveMap'), 0, sym('soldweapons'), new LList());
+    G.gUserData = propList(sym('err'), 0, sym('robotid'), 0, sym('robotname'), 'Crusher', sym('propertyList'), pl);
+  } catch { /* ignore */ }
   const player = boot(stage, '/assets');
   player.onFrame = (p) => p.go(9);
   await player.start('arena104', 9);
@@ -1178,17 +1191,12 @@ export async function openAssetEditor() {
       const src = member3d(memberName) as any;
       if (!src) throw new Error('no chassis member');
       const chassisNode = src.node ? src.node(chassisName) : null;
-      if (chassisNode) {
-        const cm = src.build(chassisNode.name);
-        g.add(cm);
-      } else {
-        const cm = src.build(chassisName);
-        g.add(cm);
-      }
+      const cm = chassisNode ? src.build(chassisNode.name) : src.build(chassisName);
+      if (cm) g.add(cm); else console.warn('chassis model not found', chassisName);
       if (towerName) {
         try {
           const tm = src.build(towerName);
-          g.add(tm);
+          if (tm) g.add(tm); else console.warn('tower model not found', towerName);
         } catch (e) { console.warn('tower model missing', e); }
       }
     } catch (err) {
