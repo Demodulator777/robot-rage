@@ -444,7 +444,8 @@ function confirmDialog(message: string): Promise<boolean> {
     row.append(cancel, ok);
     box.append(p, row);
     overlay.append(box);
-    document.body.append(overlay);
+    const parent = dialog ?? document.body;
+    parent.append(overlay);
     const done = (v: boolean) => { overlay.remove(); resolve(v); };
     ok.addEventListener('click', () => done(true));
     cancel.addEventListener('click', () => done(false));
