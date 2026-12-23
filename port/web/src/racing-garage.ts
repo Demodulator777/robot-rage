@@ -96,8 +96,14 @@ let activeTab: 'setup' | 'shop' | 'preview' = 'setup';
 function sid(): string {
   try {
     const g = playerRef?.globals as any;
-    return String(g?.gLobby?.getaProp?.(sym('session')) ?? '');
-  } catch { return ''; }
+    const fromLobby = String(g?.gLobby?.getaProp?.(sym('session')) ?? '');
+    if (fromLobby) return fromLobby;
+  } catch { /* ignore */ }
+  try {
+    const w = (window as any).__rrRaceIdentity;
+    if (w && typeof w.session === 'string' && w.session) return w.session;
+  } catch { /* ignore */ }
+  try { return sessionStorage.getItem('rr_race_session') || ''; } catch { return ''; }
 }
 
 function currentRobot(): RacingGarageRobot | undefined {

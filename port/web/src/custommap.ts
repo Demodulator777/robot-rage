@@ -253,6 +253,8 @@ let lapBoard: HTMLDivElement | null = null;
 let wrongWayEl: HTMLDivElement | null = null;
 let countdownEl: HTMLDivElement | null = null;
 let hudStyle: HTMLStyleElement | null = null;
+let postRaceOverlay: HTMLDivElement | null = null;
+let postRaceShown = false;
 
 const HUD_CSS = `
 #lap-race-hud { position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:9999; padding:9px 24px; color:#d8f6ff; font:700 15px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:center;
@@ -294,6 +296,8 @@ export function resetLapRace() {
   lapTop = [];
   lapTopMap = '';
   lapTopSeq++;
+  postRaceShown = false;
+  if (postRaceOverlay) { postRaceOverlay.remove(); postRaceOverlay = null; }
   if (lapHud) lapHud.style.display = 'none';
   if (batteryHud) batteryHud.style.display = 'none';
   if (lapBoard) lapBoard.style.display = 'none';
@@ -303,6 +307,7 @@ export function resetLapRace() {
 /** Remove the race HUD, board and countdown from the page (leaving the race). */
 export function cleanupLapRace() {
   resetLapRace();
+  postRaceOverlay?.remove(); postRaceOverlay = null;
   lapHud?.remove(); lapHud = null;
   batteryHud?.remove(); batteryHud = null;
   lapBoard?.remove(); lapBoard = null;
@@ -318,6 +323,51 @@ export function raceCountdownActive(): boolean {
 /** True once the race is finished. */
 export function raceFinished(): boolean {
   return !!lapRace && lapRace.finished;
+}
+
+/** Show the post-race choices: race again, or open the racing garage. */
+function showPostRaceOverlay() {
+  if (postRaceOverlay) return;
+  const overlay = document.createElement('div');
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10002;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,0.55);';
+  const box = document.createElement('div');
+  box.style.cssText = 'padding:22px 28px;min-width:260px;text-align:center;color:#d8f6ff;font:700 15px/1.4 ui-monospace,Consolas,monospace;background:linear-gradient(145deg,rgba(5,10,20,0.95),rgba(8,20,35,0.95));border:1px solid rgba(0,255,255,0.55);box-shadow:0 0 24px rgba(0,220,255,0.35);';
+  const title = document.createElement('div');
+  title.textContent = 'Race complete!';
+  title.style.cssText = 'font:900 22px/1.2 ui-monospace,Consolas,monospace;margin-bottom:14px;color:#ffe66d;text-shadow:0 0 10px rgba(255,220,60,0.5);';
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;gap:10px;justify-content:center;flex-wrap:wrap;';
+  const again = document.createElement('button');
+  again.type = 'button';
+  again.textContent = 'Race again';
+  again.style.cssText = 'padding:9px 18px;border:0;cursor:pointer;font:900 13px/1 ui-monospace,Consolas,monospace;letter-spacing:0.08em;text-transform:uppercase;background:linear-gradient(135deg,#ffe45c,#ffb300);color:#140e00;box-shadow:0 0 14px rgba(255,190,30,0.5);';
+  again.addEventListener('click', () => {
+    try {
+      const id = (window as any).__rrRaceIdentity;
+      if (id?.session) sessionStorage.setItem('rr_race_session', id.session);
+      if (id?.robotid) sessionStorage.setItem('rr_race_robotid', String(id.robotid));
+    } catch { /* ignore */ }
+    location.reload();
+  });
+  const garage = document.createElement('button');
+  garage.type = 'button';
+  garage.textContent = 'Racing garage';
+  garage.style.cssText = 'padding:9px 18px;border:1px solid rgba(0,255,255,0.5);background:rgba(0,30,45,0.7);color:#aff;cursor:pointer;font:700 13px/1 ui-monospace,Consolas,monospace;letter-spacing:0.08em;text-transform:uppercase;';
+  garage.addEventListener('click', () => {
+    const fn = (window as any).__openRacingGarage;
+    if (typeof fn === 'function') fn();
+  });
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.textContent = 'Close';
+  close.style.cssText = 'padding:9px 18px;border:1px solid rgba(0,255,255,0.3);background:rgba(0,20,30,0.6);color:#9fe9f5;cursor:pointer;font:700 13px/1 ui-monospace,Consolas,monospace;letter-spacing:0.08em;text-transform:uppercase;';
+  close.addEventListener('click', () => { overlay.remove(); postRaceOverlay = null; });
+  row.append(again, garage, close);
+  box.append(title, row);
+  overlay.append(box);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) { overlay.remove(); postRaceOverlay = null; } });
+  document.body.append(overlay);
+  postRaceOverlay = overlay;
 }
 
 /** Reset lap state after a crash respawn on a racetrack: the robot returns to the
@@ -664,6 +714,10 @@ export function updateLapRace() {
     if (st.finished) {
       const totalMs = (st.raceEnd ?? now) - st.raceStart;
       lapHud.textContent = `Race complete!  Best ${formatLapTime(st.best ?? 0)}  Total ${formatLapTime(totalMs)}  (${st.target} laps)${leagueTag}`;
+      if (!postRaceShown) {
+        postRaceShown = true;
+        showPostRaceOverlay();
+      }
     } else if (!st.started) {
       lapHud.textContent =
         `Lap 1/${st.target}   Cross the line to start   ` +
