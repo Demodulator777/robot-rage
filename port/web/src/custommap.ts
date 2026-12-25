@@ -356,7 +356,6 @@ function showPostRaceOverlay() {
   racing.addEventListener('click', () => {
     const fn = (window as any).__openRacing;
     if (typeof fn === 'function') fn();
-    overlay.remove(); postRaceOverlay = null;
   });
   const garage = document.createElement('button');
   garage.type = 'button';
