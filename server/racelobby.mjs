@@ -363,9 +363,11 @@ export class RaceLobby {
     const pos = {
       robotid: robot.robotid,
       name: player.robotname,
-      h: Math.round(hh),
-      v: Math.round(vv),
-      r: Number.isFinite(Number(r)) ? Number(r) : 0,
+      // Keep sub-pixel precision: one map pixel is 20 world units, so rounding
+      // makes slow ghosts step in visible jumps.
+      h: Math.round(hh * 1000) / 1000,
+      v: Math.round(vv * 1000) / 1000,
+      r: Number.isFinite(Number(r)) ? Math.round(Number(r) * 100) / 100 : 0,
       at: now,
     };
     room.positions.set(robot.robotid, pos);

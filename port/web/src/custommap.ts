@@ -329,6 +329,7 @@ export function closePostRace() {
 function stopGhostSocket() {
   if (ghostSendTimer !== undefined) { clearInterval(ghostSendTimer); ghostSendTimer = undefined; }
   if (ghostReconnectTimer !== undefined) { clearTimeout(ghostReconnectTimer); ghostReconnectTimer = undefined; }
+  if (ghostRaf !== undefined) { cancelAnimationFrame(ghostRaf); ghostRaf = undefined; }
   const ws = ghostSocket;
   ghostSocket = null;
   if (ws) {
@@ -346,6 +347,7 @@ export function resetLapRace() {
   for (const g of ghosts.values()) g.parent?.remove(g);
   ghosts.clear();
   ghostHistory.clear();
+  ghostJitter.length = 0;
   ghostLooks.clear();
   ghostPending.clear();
   raceReadySent = false;
@@ -375,6 +377,7 @@ export function cleanupLapRace() {
   for (const g of ghosts.values()) g.parent?.remove(g);
   ghosts.clear();
   ghostHistory.clear();
+  ghostJitter.length = 0;
   ghostLooks.clear();
   ghostPending.clear();
   raceReadySent = false;
@@ -751,8 +754,24 @@ async function createGhost(rid: number, roomId: string, look: { parts: string[];
   return rot;
 }
 
-const GHOST_RENDER_DELAY = 40;    // ms behind the latest sample (interpolation buffer)
-const GHOST_MAX_EXTRAP = 100;     // ms of prediction beyond the latest sample
+const GHOST_RENDER_DELAY = 60;    // ms behind the latest sample (interpolation buffer)
+const GHOST_MAX_EXTRAP = 160;     // ms of prediction beyond the latest sample
+const GHOST_JITTER_WINDOW = 240;  // recent (recv - sent) values used to align clocks
+// Recent (receive time - server send time) values. The smallest one is the true
+// clock offset plus the fastest path, so subtracting the extra delay from each
+// sample gives evenly spaced times even when the network delay wobbles.
+const ghostJitter: number[] = [];
+let ghostRaf: number | undefined;
+
+function ghostSampleTime(recv: number, at: number | undefined): number {
+  if (!Number.isFinite(at)) return recv;
+  const adj = recv - (at as number);
+  ghostJitter.push(adj);
+  if (ghostJitter.length > GHOST_JITTER_WINDOW) ghostJitter.shift();
+  let min = adj;
+  for (const x of ghostJitter) if (x < min) min = x;
+  return recv - (adj - min);
+}
 
 function shortestAngleDelta(a: number, b: number): number {
   let d = b - a;
@@ -769,11 +788,16 @@ function sampleGhost(hist: GhostSample[], renderTime: number): { h: number; v: n
   const last = hist[hist.length - 1];
   if (renderTime <= first.t) return { h: first.h, v: first.v, r: first.r };
   if (renderTime >= last.t) {
-    // Extrapolate from the last two samples, capped to GHOST_MAX_EXTRAP.
-    const prev = hist[hist.length - 2];
-    const dt = last.t - prev.t;
+    // Extrapolate with a velocity averaged over a short window (~48 ms), so noisy
+    // single samples do not make the predicted speed wobble.
     const elapsed = Math.min(renderTime - last.t, GHOST_MAX_EXTRAP);
-    if (dt <= 0) return { h: last.h, v: last.v, r: last.r };
+    let prev = hist[0];
+    for (let i = hist.length - 2; i >= 0; i--) {
+      prev = hist[i];
+      if (last.t - prev.t >= 48) break;
+    }
+    const dt = last.t - prev.t;
+    if (dt < 8) return { h: last.h, v: last.v, r: last.r };
     const vx = (last.h - prev.h) / dt;
     const vy = (last.v - prev.v) / dt;
     const vr = shortestAngleDelta(prev.r, last.r) / dt;
@@ -822,8 +846,21 @@ function updateGhosts() {
   }
 }
 
+/** Redraw the ghosts on every display frame, not only on logic ticks or messages. */
+function ghostFrame() {
+  ghostRaf = undefined;
+  updateGhosts();
+  if (ghostRoomId && !(lapRace && lapRace.finished) && typeof requestAnimationFrame !== 'undefined') {
+    ghostRaf = requestAnimationFrame(ghostFrame);
+  }
+}
+
+function startGhostFrames() {
+  if (ghostRaf === undefined && typeof requestAnimationFrame !== 'undefined') ghostRaf = requestAnimationFrame(ghostFrame);
+}
+
 /** Feed opponent position samples into the ghost history (live push or HTTP fallback). */
-function ingestGhostPositions(list: { robotid: number; name?: string; h: number; v: number; r: number }[], recv: number) {
+function ingestGhostPositions(list: { robotid: number; name?: string; h: number; v: number; r: number; at?: number }[], recv: number) {
   const roomId = ghostRoomId;
   if (!roomId) return;
   const myId = raceIdentity().robotid;
@@ -831,13 +868,15 @@ function ingestGhostPositions(list: { robotid: number; name?: string; h: number;
     if (!p || p.robotid === myId) continue;
     const hist = ghostHistory.get(p.robotid) ?? [];
     const last = hist.length ? hist[hist.length - 1] : null;
+    let t = ghostSampleTime(recv, p.at);
+    if (last && t <= last.t) t = last.t + 0.01;
     // Drop history on a real teleport / long gap so we do not interpolate across it.
-    if (last && (Math.hypot(p.h - last.h, p.v - last.v) > 200 || recv - last.t > 2000)) {
+    if (last && (Math.hypot(p.h - last.h, p.v - last.v) > 200 || t - last.t > 2000)) {
       hist.length = 0;
     }
-    hist.push({ h: p.h, v: p.v, r: p.r, t: recv });
-    while (hist.length > 40) hist.shift();
-    while (hist.length > 1 && recv - hist[0].t > 2000) hist.shift();
+    hist.push({ h: p.h, v: p.v, r: p.r, t });
+    while (hist.length > 60) hist.shift();
+    while (hist.length > 1 && t - hist[0].t > 2000) hist.shift();
     ghostHistory.set(p.robotid, hist);
     if (!ghosts.has(p.robotid) && !ghostPending.has(p.robotid)) {
       ghostPending.add(p.robotid);
@@ -858,18 +897,35 @@ function ingestGhostPositions(list: { robotid: number; name?: string; h: number;
       })();
     }
   }
-  updateGhosts();
+  startGhostFrames();
+}
+
+/** The local racer's float pose (map units and degrees) from its driving behavior.
+ *  The marker sprite rounds to whole map pixels (20 world units), which is far too
+ *  coarse for a ghost: it makes slow movement jump. Read the behavior's own x/y/angle. */
+function localRacePose(): { h: number; v: number; r: number } | null {
+  const frame = (G as any).gFrame;
+  const spNum = Number(frame?.playerSp) || 10;
+  const list = sprite(spNum)?.scriptInstanceList ?? [];
+  for (const inst of list) {
+    const b = inst as any;
+    if (b && Number.isFinite(b.x) && Number.isFinite(b.y) && Number.isFinite(b.angle)) {
+      return { h: 1200 + b.x / 4, v: 200 + b.y / 4, r: b.angle };
+    }
+  }
+  const sp = sprite(spNum) ?? sprite(10);
+  const h = Number(sp?.locH);
+  const v = Number(sp?.locV);
+  if (!Number.isFinite(h) || !Number.isFinite(v)) return null;
+  return { h, v, r: Number((sp as any)?.rotation ?? 0) };
 }
 
 /** Send our current position over the live ghost socket. */
 function sendGhostPosition(ws: WebSocket) {
   if (ws.readyState !== WebSocket.OPEN) return;
-  const sp = sprite(10);
-  const h = Number(sp?.locH);
-  const v = Number(sp?.locV);
-  const r = Number((sp as any)?.rotation ?? 0);
-  if (!Number.isFinite(h) || !Number.isFinite(v)) return;
-  try { ws.send(JSON.stringify({ t: 'p', h, v, r })); } catch { /* closing */ }
+  const pose = localRacePose();
+  if (!pose) return;
+  try { ws.send(JSON.stringify({ t: 'p', h: pose.h, v: pose.v, r: pose.r })); } catch { /* closing */ }
 }
 
 /** Live ghost channel: send our position and receive opponents' positions as they move. */
@@ -939,12 +995,9 @@ async function ghostSync() {
   const syncStart = Date.now();
   try {
     const id = raceIdentity();
-    const sp = sprite(10);
-    const h = Number(sp?.locH);
-    const v = Number(sp?.locV);
-    const r = Number((sp as any)?.rotation ?? 0);
-    if (Number.isFinite(h) && Number.isFinite(v)) {
-      void submitRacePosition(id.session, id.robotid, roomId, h, v, r);
+    const pose = localRacePose();
+    if (pose) {
+      void submitRacePosition(id.session, id.robotid, roomId, pose.h, pose.v, pose.r);
     }
     const list = await getRacePositions(roomId);
     if (ghostRoomId !== roomId) return;
@@ -1024,6 +1077,8 @@ function startGhostSync() {
   const roomId = new URLSearchParams(location.search).get('room');
   if (!roomId || ghostRoomId === roomId) return;
   ghostRoomId = roomId;
+  ghostJitter.length = 0;
+  startGhostFrames();
   if (!raceReadySent) {
     raceReadySent = true;
     void sendRaceReady(roomId);
@@ -1049,9 +1104,9 @@ function showCountdownText(text: string, small = false) {
 }
 
 export function updateLapRace() {
-  updateGhosts();
   const roomParam = new URLSearchParams(location.search).get('room');
-  if (roomParam) startGhostSync();
+  if (roomParam) { startGhostSync(); startGhostFrames(); }
+  updateGhosts();
   const line = map.lapLine;
   const target = map.laps ?? 0;
   if (!line || target <= 0) {
