@@ -1352,6 +1352,7 @@ export async function submitRaceTime(name: string, time: number, racer?: string,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ map: name, time, racer, league, session, robotid }),
+      keepalive: true,
     });
     if (!res.ok) return getRaceTimes(name, league);
     const data: unknown = await res.json();

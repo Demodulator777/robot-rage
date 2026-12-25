@@ -550,10 +550,14 @@ async function sendLapTime(name: string, time: number, racer?: string, league?: 
 
 /** Send a finished race's total time to the server. */
 async function sendRaceTime(name: string, time: number, racer?: string, league?: RaceLeague) {
-  try {
-    const id = raceIdentity();
-    await submitRaceTime(name, time, racer, league, id.session, id.robotid);
-  } catch { /* ignore */ }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const id = raceIdentity();
+      await submitRaceTime(name, time, racer, league, id.session, id.robotid);
+      return;
+    } catch { /* retry */ }
+    await new Promise((r) => setTimeout(r, 300 * (attempt + 1)));
+  }
 }
 
 /** Send a finished public-race time to its room and show the standings. */
