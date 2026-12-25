@@ -607,4 +607,5 @@ export function installRacing(player: Player) {
     link.setAttribute('aria-label', 'Racing');
     link.innerHTML = '<svg viewBox="0 0 24 24" width="70%" height="70%"><path fill="currentColor" d="M5 2h2v20H5zM8 4h11l-2 3 2 3H8z"/></svg>';
   });
+  (window as any).__openRacing = open;
 }

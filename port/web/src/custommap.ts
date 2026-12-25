@@ -349,6 +349,15 @@ function showPostRaceOverlay() {
     } catch { /* ignore */ }
     location.reload();
   });
+  const racing = document.createElement('button');
+  racing.type = 'button';
+  racing.textContent = 'Racing';
+  racing.style.cssText = 'padding:9px 18px;border:1px solid rgba(0,255,255,0.5);background:rgba(0,30,45,0.7);color:#aff;cursor:pointer;font:700 13px/1 ui-monospace,Consolas,monospace;letter-spacing:0.08em;text-transform:uppercase;';
+  racing.addEventListener('click', () => {
+    const fn = (window as any).__openRacing;
+    if (typeof fn === 'function') fn();
+    overlay.remove(); postRaceOverlay = null;
+  });
   const garage = document.createElement('button');
   garage.type = 'button';
   garage.textContent = 'Racing garage';
@@ -362,7 +371,7 @@ function showPostRaceOverlay() {
   close.textContent = 'Close';
   close.style.cssText = 'padding:9px 18px;border:1px solid rgba(0,255,255,0.3);background:rgba(0,20,30,0.6);color:#9fe9f5;cursor:pointer;font:700 13px/1 ui-monospace,Consolas,monospace;letter-spacing:0.08em;text-transform:uppercase;';
   close.addEventListener('click', () => { overlay.remove(); postRaceOverlay = null; });
-  row.append(again, garage, close);
+  row.append(again, racing, garage, close);
   box.append(title, row);
   overlay.append(box);
   overlay.addEventListener('click', (e) => { if (e.target === overlay) { overlay.remove(); postRaceOverlay = null; } });

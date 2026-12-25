@@ -561,12 +561,20 @@ function render() {
     credits.textContent = `Credits: ${data.credits}`;
     header.append(credits);
   }
+  const racingBtn = document.createElement('button');
+  racingBtn.type = 'button';
+  racingBtn.className = 'done';
+  racingBtn.textContent = 'Racing';
+  racingBtn.addEventListener('click', () => {
+    const fn = (window as any).__openRacing;
+    if (typeof fn === 'function') fn();
+  });
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'done';
   close.textContent = 'Close';
   close.addEventListener('click', () => dialog?.close());
-  header.append(close);
+  header.append(racingBtn, close);
   dialog.append(header);
 
   const note = document.createElement('div');
