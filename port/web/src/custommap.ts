@@ -638,14 +638,16 @@ function createGhost(rid: number): THREE.Group | null {
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       const cloned = mats.map((m: any) => {
         const c = (m && typeof m.clone === 'function') ? m.clone() : m;
-        if (c) { c.transparent = true; c.opacity = 0.4; }
+        if (c) { c.transparent = true; c.opacity = 0.45; if (c.color && typeof c.color.setHex === 'function') c.color.setHex(0x6ffcff); }
         return c;
       });
       o.material = Array.isArray(o.material) ? cloned : cloned[0];
     }
   });
-  if (srcObj && srcObj.scale) group.scale.copy(srcObj.scale);
-  else group.scale.set(2, 2, 2);
+  // The robot's scale is baked into its matrix (matrixAutoUpdate is off), so its
+  // `.scale` property is identity; copy that and the ghost ends up ~2-3x too small.
+  // Racing robots are always scaled 2.0, so apply that explicitly.
+  group.scale.set(2, 2, 2);
   group.matrixAutoUpdate = true;
   world.world.obj.add(group);
   ghosts.set(rid, group);
