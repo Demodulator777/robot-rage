@@ -750,7 +750,7 @@ async function createGhost(rid: number, roomId: string, look: { parts: string[];
   return rot;
 }
 
-const GHOST_RENDER_DELAY = 60;    // ms behind the latest sample (interpolation buffer)
+const GHOST_RENDER_DELAY = 30;    // ms behind the latest sample (interpolation buffer)
 const GHOST_MAX_EXTRAP = 0;      // no prediction: avoids jumps when a new sample arrives
 const GHOST_JITTER_WINDOW = 240;  // recent (recv - sent) values used to align clocks
 // No jitter window: sample times come from the server clock + the known offset, so
@@ -846,7 +846,7 @@ function updateGhosts() {
         // Only the signed component decides the spin direction, so the wheels roll the
         // way the ghost actually travels instead of always one way.
         const speed = 4 * (dh * Math.cos(radH) + dv * Math.sin(radH));
-        const k = 2 * speed;
+        const k = -2 * speed;
         if (Math.abs(k) > 0.001) {
           for (const w of spin.wheels) w.rotateX((k * Math.PI) / 180);
         }
