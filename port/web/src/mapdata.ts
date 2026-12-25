@@ -1820,7 +1820,7 @@ export async function submitRacePosition(
 export async function getRacePositions(roomId: string): Promise<{ robotid: number; name: string; h: number; v: number; r: number; at: number }[]> {
   if (!roomId) return [];
   const ctrl = new AbortController();
-  const to = setTimeout(() => ctrl.abort(), 250);
+  const to = setTimeout(() => ctrl.abort(), 150);
   try {
     const res = await fetch(`/race/lobby/pos?room=${encodeURIComponent(roomId)}`, { cache: 'no-store', signal: ctrl.signal });
     if (!res.ok) return [];

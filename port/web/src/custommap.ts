@@ -734,8 +734,8 @@ async function createGhost(rid: number, roomId: string, look: { parts: string[];
   return rot;
 }
 
-const GHOST_RENDER_DELAY = 100;   // ms behind the latest sample (interpolation buffer)
-const GHOST_MAX_EXTRAP = 150;     // ms of prediction beyond the latest sample
+const GHOST_RENDER_DELAY = 50;    // ms behind the latest sample (interpolation buffer)
+const GHOST_MAX_EXTRAP = 100;     // ms of prediction beyond the latest sample
 
 function shortestAngleDelta(a: number, b: number): number {
   let d = b - a;
@@ -839,8 +839,8 @@ async function ghostSync() {
       if (!newLast || newLast.h !== p.h || newLast.v !== p.v || newLast.r !== p.r || recv - newLast.t > 0) {
         hist.push({ h: p.h, v: p.v, r: p.r, t: recv });
       }
-      while (hist.length > 20) hist.shift();
-      while (hist.length > 1 && recv - hist[0].t > 1000) hist.shift();
+      while (hist.length > 40) hist.shift();
+      while (hist.length > 1 && recv - hist[0].t > 2000) hist.shift();
       ghostHistory.set(p.robotid, hist);
       if (!ghosts.has(p.robotid) && !ghostPending.has(p.robotid)) {
         ghostPending.add(p.robotid);
@@ -874,7 +874,7 @@ async function ghostSync() {
     const roomId2 = ghostRoomId;
     const finished = !!(lapRace && (lapRace as any).finished);
     if (roomId2 === roomId && !finished) {
-      const delay = Math.max(0, 50 - (Date.now() - syncStart));
+      const delay = Math.max(0, 16 - (Date.now() - syncStart));
       ghostTimer = window.setTimeout(() => void ghostSync(), delay);
     } else {
       ghostTimer = undefined;
