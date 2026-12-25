@@ -753,20 +753,17 @@ async function createGhost(rid: number, roomId: string, look: { parts: string[];
 const GHOST_RENDER_DELAY = 60;    // ms behind the latest sample (interpolation buffer)
 const GHOST_MAX_EXTRAP = 0;      // no prediction: avoids jumps when a new sample arrives
 const GHOST_JITTER_WINDOW = 240;  // recent (recv - sent) values used to align clocks
-// Recent (receive time - server send time) values. The smallest one is the true
-// clock offset plus the fastest path, so subtracting the extra delay from each
-// sample gives evenly spaced times even when the network delay wobbles.
+// No jitter window: sample times come from the server clock + the known offset, so
+// they stay monotonic and evenly spaced even when packets arrive late or in bursts.
 const ghostJitter: number[] = [];
 let ghostRaf: number | undefined;
 
 function ghostSampleTime(recv: number, at: number | undefined): number {
-  if (!Number.isFinite(at)) return recv;
-  const adj = recv - (at as number);
-  ghostJitter.push(adj);
-  if (ghostJitter.length > GHOST_JITTER_WINDOW) ghostJitter.shift();
-  let min = adj;
-  for (const x of ghostJitter) if (x < min) min = x;
-  return recv - (adj - min);
+  // Align the server's send time to this client's clock using the offset learned from
+  // the room state. Fall back to the receive time when no offset is known yet.
+  const offset = raceServer?.offset ?? 0;
+  if (Number.isFinite(at)) return (at as number) + offset;
+  return recv;
 }
 
 function shortestAngleDelta(a: number, b: number): number {
@@ -844,11 +841,12 @@ function updateGhosts() {
       if (spin.lastH !== null && spin.lastV !== null) {
         const dh = s.h - spin.lastH;
         const dv = s.v - spin.lastV;
-        const dx = 4 * dh;
-        const dy = 4 * dv;
         const radH = (Number(s.r) * Math.PI) / 180;
+        // Signed speed along the ghost's heading: positive = forward, negative = backward.
+        // Only the signed component decides the spin direction, so the wheels roll the
+        // way the ghost actually travels instead of always one way.
         const speed = 4 * (dh * Math.cos(radH) + dv * Math.sin(radH));
-        const k = 2 * speed + 0.5 * Math.abs(dx) + 0.5 * Math.abs(dy);
+        const k = 2 * speed;
         if (Math.abs(k) > 0.001) {
           for (const w of spin.wheels) w.rotateX((k * Math.PI) / 180);
         }
