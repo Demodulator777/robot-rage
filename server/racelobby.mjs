@@ -110,6 +110,8 @@ export class RaceLobby {
       robotname: robot.robotname,
       time: null,
       finishedAt: null,
+      prize: 0,
+      awarded: false,
     });
   }
 
@@ -155,10 +157,26 @@ export class RaceLobby {
     if (!player || player.memberId !== member.id) return { ok: false, status: 403, error: "forbidden" };
     const t = Number(time);
     if (!Number.isFinite(t) || t < 1000 || t > 3600000) return { ok: false, status: 400, error: "bad time" };
+    let changed = false;
     if (!Number.isFinite(player.time)) {
       player.time = Math.round(t);
       player.finishedAt = now;
+      const n = room.players.size;
+      const finished = [...room.players.values()].filter((p) => Number.isFinite(p.time)).length;
+      const rank = finished;
+      const prize = room.public && n >= 2 ? Math.max(0, (n - rank) * RACE_LOBBY_POINTS) : 0;
+      player.prize = prize;
+      if (prize > 0 && !player.awarded) {
+        const target = this.store.robot(player.robotid);
+        if (target && target.memberId === player.memberId) {
+          queueCredit(target, prize, `public race ${room.track} ${room.league}: rank ${rank}/${n}`);
+          this.log(`economy: public race ${room.track} ${room.league} #${rank}/${n} ${target.robotname} queued ${prize} credits`);
+          player.awarded = true;
+          changed = true;
+        }
+      }
     }
+    if (changed) this.store.save();
     // Settle once every player has finished.
     if (!room.settled && [...room.players.values()].every((p) => Number.isFinite(p.time))) {
       this.settle(room);
@@ -204,12 +222,14 @@ export class RaceLobby {
     for (let i = 0; i < ranked.length; i++) {
       const p = ranked[i];
       const rank = i + 1;
-      const prize = room.public && n >= 2 ? Math.max(0, (n - rank) * RACE_LOBBY_POINTS) : 0;
-      if (prize > 0) {
+      const prize = Number.isFinite(p.prize) ? p.prize : (room.public && n >= 2 ? Math.max(0, (n - rank) * RACE_LOBBY_POINTS) : 0);
+      p.prize = prize;
+      if (prize > 0 && !p.awarded) {
         const target = this.store.robot(p.robotid);
         if (target && target.memberId === p.memberId) {
           queueCredit(target, prize, `public race ${room.track} ${room.league}: rank ${rank}/${n}`);
           this.log(`economy: public race ${room.track} ${room.league} #${rank}/${n} ${target.robotname} queued ${prize} credits`);
+          p.awarded = true;
           changed = true;
         }
       }
