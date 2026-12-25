@@ -219,6 +219,21 @@ async function main() {
       }
     } catch { /* ignore */ }
   }
+  // Daily race limit: 20 free races per robot per day, then 10 credits per race.
+  if (query.get('mode') === 'race' && account) {
+    try {
+      const rid = Number(prop(account.robot, 'robotid'));
+      const reply = await mainAsp({ action: 'startrace', sessionid: account.sid, robotid: rid });
+      const em = reply.match(/err:\s*(-?\d+)/);
+      const err = em ? Number(em[1]) : -1;
+      if (err !== 0) {
+        if (err === -2) window.alert('You have used your 20 free races today. You need 10 credits to race again.');
+        else window.alert('Could not start the race.');
+        window.location.assign('/');
+        return;
+      }
+    } catch { /* ignore network errors and continue */ }
+  }
   let ud = account?.robot ?? offlineRobot();
   try {
     const sid = account?.sid;

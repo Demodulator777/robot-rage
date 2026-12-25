@@ -194,7 +194,7 @@ export function installRacing(player: Player) {
     trackLine.textContent = `Hourly track: ${info?.currentTrack || info?.track || '…'} · new track in ${left}`;
     const hint = document.createElement('p');
     hint.className = 'hint';
-    hint.textContent = `The track changes every hour. The top 10 race times each hour win 100, 90, ..., 10 credits for every league. Only total race time counts, not lap time. Log in and race with your robot to win credits.`;
+    hint.textContent = `The track changes every hour. The top 10 race times each hour win 100, 90, ..., 10 credits for every league. Only total race time counts, not lap time. Each robot gets 20 free races per day; after that, each race costs 10 credits. Log in and race with your robot to win credits.`;
 
     const leagues = document.createElement('div');
     leagues.className = 'leagues';

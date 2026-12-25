@@ -31,7 +31,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { toLingo, raw, parseLingo, LingoPropList } from "./lingo.mjs";
-import { checkSave, ledgerOf, queueCredit, payCredits, isRobotData, withMoney, EMPTY_ROBOT_PROPLIST } from "./economy.mjs";
+import { checkSave, ledgerOf, queueCredit, payCredits, isRobotData, withMoney, EMPTY_ROBOT_PROPLIST, syncRobotMoney } from "./economy.mjs";
 import { createResults } from "./results.mjs";
 import { LIMITS, Lockout, Window } from "./limits.mjs";
 import { mapProblem, memberProblem, robotDataProblem, robotNameProblem } from "./robotdata.mjs";
@@ -61,6 +61,8 @@ const REPORT_KEEP_MS = 90 * 24 * 60 * 60_000; // abuse reports are dropped after
 const REPORTS_MAX = 500; // and only the latest are kept
 const REPORT_CHAT_MAX = 4000; // the end of the match's chat kept with a report
 const BATTLE_WIN_COOLDOWN_MS = 10 * 60_000; // one 4-way prize per robot per 10 minutes
+const FREE_RACES_PER_DAY = 20;
+const RACE_ENTRY_FEE = 10;
 
 // Mirrors the client's check in its "load robot" behavior:
 // md5(StringToCapital(cleanSpace(props & friends & stats) & salt)).
@@ -482,6 +484,37 @@ export function createApi(store, log, { adminToken = "", limits = LIMITS, kick =
       store.save();
       log(`economy: ${own.robotname} claimed 4-way battle win, ${value} credits queued`);
       return { err: 0, amount: value };
+    },
+
+    // Register the start of a race for a robot: 20 free races per UTC day, then 10
+    // credits per race from the shared balance. Returns err -1 when the robot is not
+    // owned, and err -2 when the balance cannot cover the entry fee.
+    startrace(p, member) {
+      const robot = ownRobot(p, member);
+      if (!robot) return { err: -1 };
+      const now = Date.now();
+      const day = new Date(now).toISOString().slice(0, 10);
+      if (robot.raceDay !== day) {
+        robot.raceDay = day;
+        robot.raceCount = 0;
+      }
+      const count = Number(robot.raceCount) || 0;
+      if (count < FREE_RACES_PER_DAY) {
+        robot.raceCount = count + 1;
+        store.save();
+        return { err: 0, free: 1, used: robot.raceCount, remaining: FREE_RACES_PER_DAY - robot.raceCount, charged: 0 };
+      }
+      const owned = store.robotsOf(member.id);
+      const balance = owned.length ? (ledgerOf(owned[0]).money || 0) : 0;
+      if (balance < RACE_ENTRY_FEE) {
+        return { err: -2, reason: 'credits', balance, required: RACE_ENTRY_FEE };
+      }
+      const next = balance - RACE_ENTRY_FEE;
+      member.credits = next;
+      for (const r of owned) syncRobotMoney(r, next);
+      robot.raceCount = count + 1;
+      store.save();
+      return { err: 0, free: 0, used: robot.raceCount, remaining: 0, charged: RACE_ENTRY_FEE, credits: next };
     },
 
     // Claim a one-time 10,000 free credits for the selected robot. Queued like other
