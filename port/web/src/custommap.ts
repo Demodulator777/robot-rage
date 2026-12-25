@@ -441,8 +441,19 @@ function renderLobbyResults(room: RaceLobbyRoom | null): void {
   el.style.cssText = 'margin:0 0 14px;text-align:left;font:600 12px/1.65 ui-monospace,Consolas,monospace;color:#d8f6ff;';
   if (!room) { el.textContent = 'Race results unavailable.'; return; }
   if (room.status !== 'done') {
+    const finished = room.players.filter((p) => p.time !== null);
     const waiting = room.players.filter((p) => p.time === null).map((p) => p.name);
-    el.textContent = `Waiting for other racers…${waiting.length ? ' ' + waiting.join(', ') : ''}`;
+    for (const p of finished) {
+      const line = document.createElement('div');
+      const t = formatLapTime(p.time as number);
+      line.textContent = `${p.name}  ${t}${p.prize && p.prize > 0 ? `  +${p.prize} credits` : ''}`;
+      if (p.robotid === raceIdentity().robotid) line.style.color = '#ffe66d';
+      el.append(line);
+    }
+    const w = document.createElement('div');
+    w.style.color = '#7f9fb0';
+    w.textContent = `Waiting for other racers…${waiting.length ? ' ' + waiting.join(', ') : ''}`;
+    el.append(w);
     return;
   }
   for (const r of room.results) {

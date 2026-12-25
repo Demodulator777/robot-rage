@@ -1635,6 +1635,7 @@ export interface RaceLobbyPlayer {
   robotid: number;
   name: string;
   time: number | null;
+  prize?: number;
 }
 
 export interface RaceLobbyResult {
@@ -1667,6 +1668,7 @@ function parseRaceLobbyRoom(raw: any): RaceLobbyRoom | null {
         robotid: Number(p.robotid),
         name: String(p.name || `Robot ${p.robotid}`),
         time: Number.isFinite(Number(p.time)) && Number(p.time) > 0 ? Number(p.time) : null,
+        prize: Number(p.prize) || 0,
       }))
     : [];
   const results: RaceLobbyResult[] = Array.isArray(raw.results)

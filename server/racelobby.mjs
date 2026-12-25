@@ -18,6 +18,7 @@ export function roomSnapshot(room, now = Date.now()) {
     robotid: p.robotid,
     name: p.robotname,
     time: Number.isFinite(p.time) ? p.time : null,
+    prize: Number.isFinite(p.prize) ? p.prize : 0,
   }));
   return {
     id: room.id,
