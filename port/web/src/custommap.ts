@@ -616,7 +616,13 @@ function createGhost(rid: number): THREE.Group | null {
   const srcObj = (src && (src.obj ?? src)) as THREE.Object3D | undefined;
   let group: THREE.Group;
   if (srcObj && typeof srcObj.clone === 'function') {
-    group = srcObj.clone(true) as THREE.Group;
+    const saved = new Map<any, any>();
+    srcObj.traverse((o: any) => { saved.set(o, o.userData); o.userData = {}; });
+    try {
+      group = srcObj.clone(true) as THREE.Group;
+    } finally {
+      srcObj.traverse((o: any) => { if (saved.has(o)) o.userData = saved.get(o); });
+    }
   } else {
     group = new THREE.Group();
     const geo = new THREE.BoxGeometry(40, 40, 60);
