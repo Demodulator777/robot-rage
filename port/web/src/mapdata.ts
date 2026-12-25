@@ -1817,17 +1817,17 @@ export async function submitRacePosition(
 }
 
 /** Get other racers' positions in a room. */
-export async function getRacePositions(roomId: string): Promise<{ robotid: number; name: string; h: number; v: number; r: number; at: number }[]> {
+export async function getRacePositions(roomId: string): Promise<{ robotid: number; name: string; h: number; v: number; r: number; at: number }[] | null> {
   if (!roomId) return [];
   const ctrl = new AbortController();
   const to = setTimeout(() => ctrl.abort(), 150);
   try {
     const res = await fetch(`/race/lobby/pos?room=${encodeURIComponent(roomId)}`, { cache: 'no-store', signal: ctrl.signal });
-    if (!res.ok) return [];
+    if (!res.ok) return null;
     const data = await res.json();
-    return Array.isArray(data) ? data : [];
+    return Array.isArray(data) ? data : null;
   } catch {
-    return [];
+    return null;
   } finally {
     clearTimeout(to);
   }

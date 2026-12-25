@@ -101,7 +101,28 @@ export class RaceLobby {
   cleanup(now = Date.now()) {
     for (const [id, room] of this.rooms) {
       this.tick(room, now);
-      if (now > room.waitUntil + RACE_LOBBY_TTL_MS) this.rooms.delete(id);
+      if (now > room.waitUntil + RACE_LOBBY_TTL_MS) {
+        this.closeGhostSockets(room);
+        this.rooms.delete(id);
+      }
+    }
+  }
+
+  /** Close every live ghost update socket in a room. */
+  closeGhostSockets(room) {
+    for (const ws of room.ghostSockets?.values() || []) {
+      try { ws.close(); } catch { /* already gone */ }
+    }
+    room.ghostSockets?.clear();
+  }
+
+  /** Send a JSON message to every ghost socket in the room, optionally skipping one racer. */
+  broadcastGhost(room, msg, exceptRobotid) {
+    if (!room.ghostSockets?.size) return;
+    const text = JSON.stringify(msg);
+    for (const [rid, ws] of room.ghostSockets) {
+      if (rid === exceptRobotid || ws.readyState !== 1) continue;
+      try { ws.send(text); } catch { /* closing */ }
     }
   }
 
@@ -160,7 +181,11 @@ export class RaceLobby {
       const p = old.players.get(robot.robotid);
       if (p && p.memberId === member.id) {
         old.players.delete(robot.robotid);
-        if (old.players.size === 0) this.rooms.delete(old.id);
+        old.positions.delete(robot.robotid);
+        const oldWs = old.ghostSockets?.get(robot.robotid);
+        if (oldWs) { old.ghostSockets.delete(robot.robotid); try { oldWs.close(); } catch { /* gone */ } }
+        this.broadcastGhost(old, { t: "l", robotid: robot.robotid }, robot.robotid);
+        if (old.players.size === 0) { this.closeGhostSockets(old); this.rooms.delete(old.id); }
       }
     }
     const room = existing || this.createRoom(track, lg, now);
@@ -187,6 +212,7 @@ export class RaceLobby {
       results: null,
       players: new Map(),
       positions: new Map(),
+      ghostSockets: new Map(),
     };
     this.rooms.set(id, room);
     return room;
@@ -232,7 +258,10 @@ export class RaceLobby {
     if (p && p.memberId === member.id) {
       room.players.delete(robot.robotid);
       room.positions.delete(robot.robotid);
-      if (room.players.size === 0 && !room.settled) this.rooms.delete(room.id);
+      const ws = room.ghostSockets?.get(robot.robotid);
+      if (ws) { room.ghostSockets.delete(robot.robotid); try { ws.close(); } catch { /* gone */ } }
+      this.broadcastGhost(room, { t: "l", robotid: robot.robotid }, robot.robotid);
+      if (room.players.size === 0 && !room.settled) { this.closeGhostSockets(room); this.rooms.delete(room.id); }
       else this.tick(room, now);
     }
     return { ok: true, room: this.rooms.has(room.id) ? roomSnapshot(room, now) : null };
@@ -331,15 +360,40 @@ export class RaceLobby {
     const hh = Number(h);
     const vv = Number(v);
     if (!Number.isFinite(hh) || !Number.isFinite(vv)) return { ok: false, status: 400, error: "bad position" };
-    room.positions.set(robot.robotid, {
+    const pos = {
       robotid: robot.robotid,
       name: player.robotname,
       h: Math.round(hh),
       v: Math.round(vv),
       r: Number.isFinite(Number(r)) ? Number(r) : 0,
       at: now,
-    });
+    };
+    room.positions.set(robot.robotid, pos);
+    this.broadcastGhost(room, { t: "p", ...pos }, robot.robotid);
     return { ok: true };
+  }
+
+  /** A racer opens the live ghost channel: push opponents' positions over the socket. */
+  attachGhost({ member, robot, room: roomId }, ws, now = Date.now()) {
+    const room = this.rooms.get(String(roomId || ""));
+    if (!room) return { ok: false, status: 404, error: "race not found" };
+    this.tick(room, now);
+    const player = room.players.get(robot.robotid);
+    if (!player || player.memberId !== member.id) return { ok: false, status: 403, error: "forbidden" };
+    if (!room.ghostSockets) room.ghostSockets = new Map();
+    const old = room.ghostSockets.get(robot.robotid);
+    if (old && old !== ws) { try { old.close(4000, "replaced"); } catch { /* gone */ } }
+    room.ghostSockets.set(robot.robotid, ws);
+    const positions = [...room.positions.values()].filter((p) => p.robotid !== robot.robotid && now - p.at < 10_000);
+    try { ws.send(JSON.stringify({ t: "snapshot", positions, now })); } catch { /* closing */ }
+    return { ok: true, room };
+  }
+
+  /** A racer's ghost socket closed. */
+  detachGhost(roomId, robotid, ws) {
+    const room = this.rooms.get(String(roomId || ""));
+    if (!room?.ghostSockets) return;
+    if (room.ghostSockets.get(robotid) === ws) room.ghostSockets.delete(robotid);
   }
 
   positions(roomId, now = Date.now()) {
@@ -380,6 +434,8 @@ export class RaceLobby {
     room.results = results;
     room.settled = true;
     room.phase = "done";
+    this.broadcastGhost(room, { t: "done" }, null);
+    this.closeGhostSockets(room);
     if (changed) this.store.save();
   }
 }

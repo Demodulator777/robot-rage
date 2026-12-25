@@ -278,6 +278,9 @@ const ghostLooks = new Map<number, { parts: string[]; pos: string[]; map: string
 const ghostPending = new Set<number>();
 const ghostChassis = new Map<string, Promise<W3dMember | null>>();
 let ghostStateTimer: number | undefined;
+let ghostSocket: WebSocket | null = null;
+let ghostSendTimer: number | undefined;
+let ghostReconnectTimer: number | undefined;
 let raceReadySent = false;
 let racePingTimer: number | undefined;
 let raceUnloadHooked = false;
@@ -321,9 +324,22 @@ let lapTopSeq = 0;
 export function closePostRace() {
   if (postRaceOverlay) { postRaceOverlay.remove(); postRaceOverlay = null; postRaceResults = null; stopLobbyPoll(); }
 }
+
+/** Close the live ghost channel and stop its timers. */
+function stopGhostSocket() {
+  if (ghostSendTimer !== undefined) { clearInterval(ghostSendTimer); ghostSendTimer = undefined; }
+  if (ghostReconnectTimer !== undefined) { clearTimeout(ghostReconnectTimer); ghostReconnectTimer = undefined; }
+  const ws = ghostSocket;
+  ghostSocket = null;
+  if (ws) {
+    ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
+    try { ws.close(); } catch { /* already gone */ }
+  }
+}
 (window as any).__closePostRace = closePostRace;
 
 export function resetLapRace() {
+  stopGhostSocket();
   if (ghostTimer !== undefined) { clearTimeout(ghostTimer); ghostTimer = undefined; }
   if (ghostStateTimer !== undefined) { clearInterval(ghostStateTimer); ghostStateTimer = undefined; }
   if (racePingTimer !== undefined) { clearInterval(racePingTimer); racePingTimer = undefined; }
@@ -352,6 +368,7 @@ export function resetLapRace() {
 
 /** Remove the race HUD, board and countdown from the page (leaving the race). */
 export function cleanupLapRace() {
+  stopGhostSocket();
   if (ghostTimer !== undefined) { clearTimeout(ghostTimer); ghostTimer = undefined; }
   if (ghostStateTimer !== undefined) { clearInterval(ghostStateTimer); ghostStateTimer = undefined; }
   if (racePingTimer !== undefined) { clearInterval(racePingTimer); racePingTimer = undefined; }
@@ -734,7 +751,7 @@ async function createGhost(rid: number, roomId: string, look: { parts: string[];
   return rot;
 }
 
-const GHOST_RENDER_DELAY = 50;    // ms behind the latest sample (interpolation buffer)
+const GHOST_RENDER_DELAY = 40;    // ms behind the latest sample (interpolation buffer)
 const GHOST_MAX_EXTRAP = 100;     // ms of prediction beyond the latest sample
 
 function shortestAngleDelta(a: number, b: number): number {
@@ -793,7 +810,7 @@ function updateGhosts() {
     const hist = ghostHistory.get(rid);
     if (!hist || !hist.length) { g.visible = false; continue; }
     const last = hist[hist.length - 1];
-    if (now - last.t > 3000) { g.visible = false; continue; }
+    if (now - last.t > 5000) { g.visible = false; continue; }
     g.visible = true;
     const renderTime = now - GHOST_RENDER_DELAY;
     const s = sampleGhost(hist, renderTime);
@@ -805,10 +822,116 @@ function updateGhosts() {
   }
 }
 
+/** Feed opponent position samples into the ghost history (live push or HTTP fallback). */
+function ingestGhostPositions(list: { robotid: number; name?: string; h: number; v: number; r: number }[], recv: number) {
+  const roomId = ghostRoomId;
+  if (!roomId) return;
+  const myId = raceIdentity().robotid;
+  for (const p of list) {
+    if (!p || p.robotid === myId) continue;
+    const hist = ghostHistory.get(p.robotid) ?? [];
+    const last = hist.length ? hist[hist.length - 1] : null;
+    // Drop history on a real teleport / long gap so we do not interpolate across it.
+    if (last && (Math.hypot(p.h - last.h, p.v - last.v) > 200 || recv - last.t > 2000)) {
+      hist.length = 0;
+    }
+    hist.push({ h: p.h, v: p.v, r: p.r, t: recv });
+    while (hist.length > 40) hist.shift();
+    while (hist.length > 1 && recv - hist[0].t > 2000) hist.shift();
+    ghostHistory.set(p.robotid, hist);
+    if (!ghosts.has(p.robotid) && !ghostPending.has(p.robotid)) {
+      ghostPending.add(p.robotid);
+      void (async () => {
+        try {
+          let look = ghostLooks.get(p.robotid);
+          if (!look) {
+            const got = await getRaceRobot(roomId, p.robotid);
+            if (got) {
+              look = { parts: got.parts, pos: got.pos, map: got.map };
+              ghostLooks.set(p.robotid, look);
+            }
+          }
+          if (look && ghostRoomId === roomId && !ghosts.has(p.robotid)) await createGhost(p.robotid, roomId, look);
+        } finally {
+          ghostPending.delete(p.robotid);
+        }
+      })();
+    }
+  }
+  updateGhosts();
+}
+
+/** Send our current position over the live ghost socket. */
+function sendGhostPosition(ws: WebSocket) {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  const sp = sprite(10);
+  const h = Number(sp?.locH);
+  const v = Number(sp?.locV);
+  const r = Number((sp as any)?.rotation ?? 0);
+  if (!Number.isFinite(h) || !Number.isFinite(v)) return;
+  try { ws.send(JSON.stringify({ t: 'p', h, v, r })); } catch { /* closing */ }
+}
+
+/** Live ghost channel: send our position and receive opponents' positions as they move. */
+function connectGhostSocket(roomId: string) {
+  if (ghostSocket || ghostRoomId !== roomId) return;
+  const id = raceIdentity();
+  if (!id.session || !id.robotid) return;
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const url = `${proto}://${location.host}/ws/race/pos?room=${encodeURIComponent(roomId)}&sid=${encodeURIComponent(id.session)}&robotid=${id.robotid}`;
+  let ws: WebSocket;
+  try { ws = new WebSocket(url); } catch { return; }
+  ghostSocket = ws;
+  ws.onopen = () => {
+    if (ghostSocket !== ws || ghostRoomId !== roomId) { try { ws.close(); } catch { /* gone */ } return; }
+    if (ghostTimer !== undefined) { clearTimeout(ghostTimer); ghostTimer = undefined; }
+    if (ghostReconnectTimer !== undefined) { clearTimeout(ghostReconnectTimer); ghostReconnectTimer = undefined; }
+    sendGhostPosition(ws);
+    if (ghostSendTimer !== undefined) clearInterval(ghostSendTimer);
+    ghostSendTimer = window.setInterval(() => {
+      if (ghostSocket === ws) sendGhostPosition(ws);
+    }, 16);
+  };
+  ws.onmessage = (e) => {
+    if (ghostSocket !== ws || ghostRoomId !== roomId) return;
+    let msg: any;
+    try { msg = JSON.parse(String(e.data)); } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.t === 'snapshot' && Array.isArray(msg.positions)) {
+      ingestGhostPositions(msg.positions, Date.now());
+    } else if (msg.t === 'p') {
+      ingestGhostPositions([msg], Date.now());
+    } else if (msg.t === 'l') {
+      const rid = Number(msg.robotid);
+      const g = ghosts.get(rid);
+      if (g) g.parent?.remove(g);
+      ghosts.delete(rid);
+      ghostHistory.delete(rid);
+      updateGhosts();
+    }
+  };
+  ws.onclose = () => {
+    if (ghostSocket === ws) ghostSocket = null;
+    if (ghostSendTimer !== undefined) { clearInterval(ghostSendTimer); ghostSendTimer = undefined; }
+    if (ghostRoomId !== roomId || (lapRace && (lapRace as any).finished)) return;
+    // Fall back to HTTP polling and retry the socket shortly.
+    if (ghostTimer === undefined) ghostTimer = window.setTimeout(() => void ghostSync(), 0);
+    if (ghostReconnectTimer === undefined) {
+      ghostReconnectTimer = window.setTimeout(() => {
+        ghostReconnectTimer = undefined;
+        if (ghostRoomId === roomId) connectGhostSocket(roomId);
+      }, 1500);
+    }
+  };
+  ws.onerror = () => { /* close follows */ };
+}
+
 async function ghostSync() {
   const roomId = ghostRoomId;
   if (!roomId) { ghostTimer = undefined; return; }
+  if (ghostSocket && ghostSocket.readyState === WebSocket.OPEN) { ghostTimer = undefined; return; }
   if (lapRace && (lapRace as any).finished) {
+    stopGhostSocket();
     if (ghostTimer !== undefined) { clearTimeout(ghostTimer); ghostTimer = undefined; }
     if (ghostStateTimer !== undefined) { clearInterval(ghostStateTimer); ghostStateTimer = undefined; }
     return;
@@ -825,56 +948,14 @@ async function ghostSync() {
     }
     const list = await getRacePositions(roomId);
     if (ghostRoomId !== roomId) return;
-    const recv = Date.now();
-    const myId = id.robotid;
-    for (const p of list) {
-      if (p.robotid === myId) continue;
-      const hist = ghostHistory.get(p.robotid) ?? [];
-      const last = hist.length ? hist[hist.length - 1] : null;
-      // Drop history on a teleport / long gap so we do not interpolate across it.
-      if (last && (Math.hypot(p.h - last.h, p.v - last.v) > 200 || recv - last.t > 2000)) {
-        hist.length = 0;
-      }
-      const newLast = hist.length ? hist[hist.length - 1] : null;
-      if (!newLast || newLast.h !== p.h || newLast.v !== p.v || newLast.r !== p.r || recv - newLast.t > 0) {
-        hist.push({ h: p.h, v: p.v, r: p.r, t: recv });
-      }
-      while (hist.length > 40) hist.shift();
-      while (hist.length > 1 && recv - hist[0].t > 2000) hist.shift();
-      ghostHistory.set(p.robotid, hist);
-      if (!ghosts.has(p.robotid) && !ghostPending.has(p.robotid)) {
-        ghostPending.add(p.robotid);
-        void (async () => {
-          try {
-            let look = ghostLooks.get(p.robotid);
-            if (!look) {
-              const got = await getRaceRobot(roomId, p.robotid);
-              if (got) {
-                look = { parts: got.parts, pos: got.pos, map: got.map };
-                ghostLooks.set(p.robotid, look);
-              }
-            }
-            if (look && ghostRoomId === roomId && !ghosts.has(p.robotid)) await createGhost(p.robotid, roomId, look);
-          } finally {
-            ghostPending.delete(p.robotid);
-          }
-        })();
-      }
-    }
-    for (const rid of [...ghosts.keys()]) {
-      if (!list.some((p) => p.robotid === rid)) {
-        const g = ghosts.get(rid);
-        if (g) g.parent?.remove(g);
-        ghosts.delete(rid);
-        ghostHistory.delete(rid);
-      }
-    }
-    updateGhosts();
+    // A failed request (rate limit, timeout) must not clear the ghosts.
+    if (list) ingestGhostPositions(list, Date.now());
   } finally {
     const roomId2 = ghostRoomId;
     const finished = !!(lapRace && (lapRace as any).finished);
-    if (roomId2 === roomId && !finished) {
-      const delay = Math.max(0, 16 - (Date.now() - syncStart));
+    const live = !!(ghostSocket && ghostSocket.readyState === WebSocket.OPEN);
+    if (roomId2 === roomId && !finished && !live) {
+      const delay = Math.max(0, 100 - (Date.now() - syncStart));
       ghostTimer = window.setTimeout(() => void ghostSync(), delay);
     } else {
       ghostTimer = undefined;
@@ -941,15 +1022,16 @@ if (typeof window !== 'undefined' && new URLSearchParams(location.search).get('r
 
 function startGhostSync() {
   const roomId = new URLSearchParams(location.search).get('room');
-  if (!roomId || ghostTimer !== undefined) return;
+  if (!roomId || ghostRoomId === roomId) return;
   ghostRoomId = roomId;
   if (!raceReadySent) {
     raceReadySent = true;
     void sendRaceReady(roomId);
   }
   void pollRaceState();
-  ghostTimer = window.setTimeout(() => void ghostSync(), 0);
-  ghostStateTimer = window.setInterval(() => void pollRaceState(), 250);
+  if (ghostTimer === undefined) ghostTimer = window.setTimeout(() => void ghostSync(), 0);
+  if (ghostStateTimer === undefined) ghostStateTimer = window.setInterval(() => void pollRaceState(), 250);
+  connectGhostSocket(roomId);
 }
 
 function showCountdownText(text: string, small = false) {
@@ -969,7 +1051,7 @@ function showCountdownText(text: string, small = false) {
 export function updateLapRace() {
   updateGhosts();
   const roomParam = new URLSearchParams(location.search).get('room');
-  if (roomParam && ghostTimer === undefined) startGhostSync();
+  if (roomParam) startGhostSync();
   const line = map.lapLine;
   const target = map.laps ?? 0;
   if (!line || target <= 0) {

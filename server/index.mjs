@@ -1583,6 +1583,20 @@ server.on("upgrade", (req, socket, head) => {
         return relay.connect(ws, params, admission);
       case "/ws/p2p/watch":
         return relay.watch(ws, params);
+      case "/ws/race/pos": {
+        const who = lobbyMemberRobot(params.sid, params.robotid);
+        if (!who.member || !who.robot) return ws.close(1008, who.error || "forbidden");
+        const out = raceLobby.attachGhost({ member: who.member, robot: who.robot, room: params.room }, ws);
+        if (!out.ok) return ws.close(1008, out.error || "forbidden");
+        ws.on("message", (data) => {
+          let msg;
+          try { msg = JSON.parse(data.toString("utf8")); } catch { return; }
+          if (!msg || typeof msg !== "object" || msg.t !== "p") return;
+          raceLobby.updatePosition({ member: who.member, robot: who.robot, room: params.room, h: msg.h, v: msg.v, r: msg.r });
+        });
+        ws.on("close", () => raceLobby.detachGhost(params.room, who.robot.robotid, ws));
+        return;
+      }
       default:
         ws.close(1008, "unknown endpoint");
     }
