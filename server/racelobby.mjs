@@ -188,7 +188,7 @@ export class RaceLobby {
   updatePosition({ member, robot, room: roomId, h, v, r }, now = Date.now()) {
     const room = this.rooms.get(String(roomId || ""));
     if (!room) return { ok: false, status: 404, error: "race not found" };
-    if (room.settled) return { ok: false, status: 409, error: "race finished" };
+    if (room.settled) return { ok: true };
     const player = room.players.get(robot.robotid);
     if (!player || player.memberId !== member.id) return { ok: false, status: 403, error: "forbidden" };
     const hh = Number(h);

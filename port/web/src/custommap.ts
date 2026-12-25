@@ -650,6 +650,10 @@ function updateGhosts() {
 
 async function ghostSync() {
   if (!ghostRoomId) return;
+  if (lapRace && (lapRace as any).finished) {
+    if (ghostTimer !== undefined) { clearInterval(ghostTimer); ghostTimer = undefined; }
+    return;
+  }
   const id = raceIdentity();
   const sp = sprite(10);
   const h = Number(sp?.locH);
@@ -921,6 +925,7 @@ export function updateLapRace() {
     st.shown = now;
     const leagueTag = `  [${st.league}]`;
     if (st.finished) {
+      if (ghostTimer !== undefined) { clearInterval(ghostTimer); ghostTimer = undefined; }
       const totalMs = (st.raceEnd ?? now) - st.raceStart;
       lapHud.textContent = `Race complete!  Best ${formatLapTime(st.best ?? 0)}  Total ${formatLapTime(totalMs)}  (${st.target} laps)${leagueTag}`;
       if (!postRaceShown) {
