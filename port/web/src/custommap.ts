@@ -23,7 +23,8 @@ import { sym, vector } from './lingo';
 import { DImage } from './director/image';
 import { newMember, type BitmapMember } from './director/members';
 import type { Model, Shockwave3dMember } from './director/s3d';
-import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, submitRaceTime, raceIdentity, engineLeague, getRaceLobbyRoom, submitRaceLobbyResult, FENCE_OFFSET, FENCE_WIDTH, KERB_HEIGHT, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague, type RaceLobbyRoom } from './mapdata';
+import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, submitRaceTime, raceIdentity, engineLeague, getRaceLobbyRoom, submitRaceLobbyResult, submitRacePosition, getRacePositions, FENCE_OFFSET, FENCE_WIDTH, KERB_HEIGHT, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague, type RaceLobbyRoom } from './mapdata';
+import * as THREE from 'three';
 import { raceEnvironment } from './raceenv';
 import { setFallBounds, setFallFloor } from './robot';
 import { GROUND, buildMapScene, stageX, stageZ, type Trap } from './mapscene';
@@ -259,6 +260,12 @@ let lastLobbyRoom: RaceLobbyRoom | null = null;
 let lobbyPoll: number | undefined;
 let postRaceShown = false;
 
+// Ghost cars for multiplayer races: other racers' robots rendered translucently.
+let ghostRoomId: string | null = null;
+let ghostTimer: number | undefined;
+const ghosts = new Map<number, THREE.Group>();
+const ghostPos = new Map<number, { h: number; v: number; r: number; at: number }>();
+
 const HUD_CSS = `
 #lap-race-hud { position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:9999; padding:9px 24px; color:#d8f6ff; font:700 15px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:center;
   background: linear-gradient(145deg, rgba(5,10,20,0.9), rgba(8,20,35,0.9)); border:1px solid rgba(0,255,255,0.55);
@@ -300,6 +307,11 @@ export function closePostRace() {
 (window as any).__closePostRace = closePostRace;
 
 export function resetLapRace() {
+  if (ghostTimer !== undefined) { clearInterval(ghostTimer); ghostTimer = undefined; }
+  for (const g of ghosts.values()) g.parent?.remove(g);
+  ghosts.clear();
+  ghostPos.clear();
+  ghostRoomId = null;
   lapRace = null;
   lapTop = [];
   lapTopMap = '';
@@ -317,6 +329,11 @@ export function resetLapRace() {
 
 /** Remove the race HUD, board and countdown from the page (leaving the race). */
 export function cleanupLapRace() {
+  if (ghostTimer !== undefined) { clearInterval(ghostTimer); ghostTimer = undefined; }
+  for (const g of ghosts.values()) g.parent?.remove(g);
+  ghosts.clear();
+  ghostPos.clear();
+  ghostRoomId = null;
   resetLapRace();
   postRaceOverlay?.remove(); postRaceOverlay = null;
   lapHud?.remove(); lapHud = null;
@@ -581,7 +598,84 @@ async function sendLobbyResult(roomId: string, time: number) {
  * of the line by the player robot, time the laps, keep the best lap, and finish after
  * the target number of laps. The HUD sits at the top of the screen.
  */
+function createGhost(rid: number): THREE.Group | null {
+  const world = (G as any).world;
+  if (!world?.world?.obj) return null;
+  const src = (G as any).gRobot1;
+  let group: THREE.Group;
+  if (src && typeof src.clone === 'function') {
+    group = src.clone(true);
+  } else {
+    group = new THREE.Group();
+    const geo = new THREE.BoxGeometry(40, 40, 60);
+    const mat = new THREE.MeshBasicMaterial({ color: 0x6ffcff, transparent: true, opacity: 0.45 });
+    group.add(new THREE.Mesh(geo, mat));
+  }
+  group.traverse((o: any) => {
+    if (o.material) {
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) { m.transparent = true; m.opacity = 0.4; }
+    }
+  });
+  if (src) group.scale.copy(src.scale);
+  else group.scale.set(2, 2, 2);
+  world.world.obj.add(group);
+  ghosts.set(rid, group);
+  return group;
+}
+
+function updateGhosts() {
+  const src = (G as any).gRobot1;
+  const baseY = src ? src.position.y : -530;
+  for (const [rid, g] of ghosts) {
+    const p = ghostPos.get(rid);
+    if (!p || Date.now() - p.at > 3000) { g.visible = false; continue; }
+    g.visible = true;
+    g.position.set(stageX(p.h), baseY, stageZ(p.v));
+    g.rotation.y = (p.r * Math.PI) / 180;
+  }
+}
+
+async function ghostSync() {
+  if (!ghostRoomId) return;
+  const id = raceIdentity();
+  const sp = sprite(10);
+  const h = Number(sp?.locH);
+  const v = Number(sp?.locV);
+  const r = Number((sp as any)?.rotation ?? 0);
+  if (Number.isFinite(h) && Number.isFinite(v)) {
+    void submitRacePosition(id.session, id.robotid, ghostRoomId, h, v, r);
+  }
+  const list = await getRacePositions(ghostRoomId);
+  const myId = id.robotid;
+  for (const p of list) {
+    if (p.robotid === myId) continue;
+    ghostPos.set(p.robotid, { h: p.h, v: p.v, r: p.r, at: p.at || Date.now() });
+    if (!ghosts.has(p.robotid)) createGhost(p.robotid);
+  }
+  for (const rid of [...ghosts.keys()]) {
+    if (!list.some((p) => p.robotid === rid)) {
+      const g = ghosts.get(rid);
+      if (g) g.parent?.remove(g);
+      ghosts.delete(rid);
+      ghostPos.delete(rid);
+    }
+  }
+  updateGhosts();
+}
+
+function startGhostSync() {
+  const roomId = new URLSearchParams(location.search).get('room');
+  if (!roomId || ghostTimer !== undefined) return;
+  ghostRoomId = roomId;
+  void ghostSync();
+  ghostTimer = window.setInterval(() => void ghostSync(), 150);
+}
+
 export function updateLapRace() {
+  updateGhosts();
+  const roomParam = new URLSearchParams(location.search).get('room');
+  if (roomParam && ghostTimer === undefined) startGhostSync();
   const line = map.lapLine;
   const target = map.laps ?? 0;
   if (!line || target <= 0) {

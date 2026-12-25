@@ -1749,6 +1749,34 @@ export async function getRaceLobbyRoom(roomId: string): Promise<RaceLobbyRoom | 
   }
 }
 
+/** Send this client's robot position to its race room. */
+export async function submitRacePosition(
+  sessionId: string,
+  robotid: number,
+  roomId: string,
+  h: number,
+  v: number,
+  r: number,
+): Promise<void> {
+  if (!sessionId || !robotid || !roomId) return;
+  try {
+    await postJson('/race/lobby/pos', { sessionid: sessionId, robotid, room: roomId, h, v, r });
+  } catch { /* ignore */ }
+}
+
+/** Get other racers' positions in a room. */
+export async function getRacePositions(roomId: string): Promise<{ robotid: number; name: string; h: number; v: number; r: number; at: number }[]> {
+  if (!roomId) return [];
+  try {
+    const res = await fetch(`/race/lobby/pos?room=${encodeURIComponent(roomId)}`, { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Send a finished public-race time to its room; returns the room with results when settled. */
 export async function submitRaceLobbyResult(
   roomId: string,

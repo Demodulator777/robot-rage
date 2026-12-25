@@ -976,6 +976,25 @@ const server = createServer(async (req, res) => {
       return out.ok ? sendJson(res, 200, { ok: true, room: out.room }) : sendJson(res, out.status, { error: out.error });
     }
 
+    if (pathname === "/race/lobby/pos") {
+      if (req.method === "GET") {
+        const list = raceLobby.positions(String(url.searchParams.get("room") || ""));
+        if (list === null) return sendJson(res, 404, { error: "race not found" });
+        return sendJson(res, 200, list);
+      }
+      if (req.method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+      let data;
+      try { data = await readJsonBody(req, 8 * 1024); } catch (err) {
+        if (err instanceof TooLarge) { res.setHeader("Connection", "close"); return sendJson(res, 413, { error: "too large" }); }
+        throw err;
+      }
+      if (!data || typeof data !== "object") return sendJson(res, 400, { error: "bad json" });
+      const who = lobbyMemberRobot(data.sessionid, data.robotid);
+      if (!who.member) return sendJson(res, who.status, { error: who.error });
+      const out = raceLobby.updatePosition({ member: who.member, robot: who.robot, room: data.room, h: data.h, v: data.v, r: data.r });
+      return out.ok ? sendJson(res, 200, { ok: true }) : sendJson(res, out.status, { error: out.error });
+    }
+
     // The current hourly race: track in rotation, hours left, and each league's top 10.
     if (pathname === "/race/hourly" || pathname === "/race/current") {
       if (req.method !== "GET") return send(res, 405, "method not allowed");
