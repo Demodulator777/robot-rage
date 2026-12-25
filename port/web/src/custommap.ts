@@ -650,7 +650,7 @@ async function ghostSync() {
   const myId = id.robotid;
   for (const p of list) {
     if (p.robotid === myId) continue;
-    ghostPos.set(p.robotid, { h: p.h, v: p.v, r: p.r, at: p.at || Date.now() });
+    ghostPos.set(p.robotid, { h: p.h, v: p.v, r: p.r, at: Date.now() });
     if (!ghosts.has(p.robotid)) createGhost(p.robotid);
   }
   for (const rid of [...ghosts.keys()]) {
