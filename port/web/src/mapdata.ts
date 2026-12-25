@@ -1627,6 +1627,141 @@ export async function getHourlyRace(league: RaceLeague, track?: string): Promise
   }
 }
 
+/** Public race lobby: an open room waiting for players, or its results. */
+export interface RaceLobbyPlayer {
+  robotid: number;
+  name: string;
+  time: number | null;
+}
+
+export interface RaceLobbyResult {
+  rank: number;
+  robotid: number;
+  name: string;
+  time: number | null;
+  prize: number;
+}
+
+export interface RaceLobbyRoom {
+  id: string;
+  track: string;
+  league: RaceLeague;
+  public: boolean;
+  startAt: number;
+  now: number;
+  status: 'waiting' | 'racing' | 'done';
+  playerCount: number;
+  players: RaceLobbyPlayer[];
+  results: RaceLobbyResult[];
+}
+
+function parseRaceLobbyRoom(raw: any): RaceLobbyRoom | null {
+  if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string') return null;
+  const status: RaceLobbyRoom['status'] = raw.status === 'done' ? 'done' : raw.status === 'racing' ? 'racing' : 'waiting';
+  const league: RaceLeague = raw.league === 'Beginner' || raw.league === 'Intermediate' || raw.league === 'Advanced' ? raw.league : 'Beginner';
+  const players: RaceLobbyPlayer[] = Array.isArray(raw.players)
+    ? raw.players.filter((p: any) => p && typeof p.robotid === 'number').map((p: any) => ({
+        robotid: Number(p.robotid),
+        name: String(p.name || `Robot ${p.robotid}`),
+        time: Number.isFinite(Number(p.time)) && Number(p.time) > 0 ? Number(p.time) : null,
+      }))
+    : [];
+  const results: RaceLobbyResult[] = Array.isArray(raw.results)
+    ? raw.results.filter((r: any) => r && typeof r.robotid === 'number').map((r: any) => ({
+        rank: Number(r.rank) || 0,
+        robotid: Number(r.robotid),
+        name: String(r.name || `Robot ${r.robotid}`),
+        time: Number.isFinite(Number(r.time)) && Number(r.time) > 0 ? Number(r.time) : null,
+        prize: Number(r.prize) || 0,
+      }))
+    : [];
+  return {
+    id: raw.id,
+    track: String(raw.track || ''),
+    league,
+    public: raw.public !== false,
+    startAt: Number(raw.startAt) || 0,
+    now: Number(raw.now) || 0,
+    status,
+    playerCount: Number(raw.playerCount) || players.length,
+    players,
+    results,
+  };
+}
+
+/** Open public race rooms. */
+export async function getRaceLobby(): Promise<RaceLobbyRoom[]> {
+  try {
+    const res = await fetch('/race/lobby/list', { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data: unknown = await res.json();
+    if (!Array.isArray(data)) return [];
+    return data.map(parseRaceLobbyRoom).filter((r): r is RaceLobbyRoom => !!r);
+  } catch {
+    return [];
+  }
+}
+
+/** Create a public room or enter an open one for the same track and league. */
+export async function enterRaceLobby(
+  sessionId: string,
+  robotid: number,
+  track: string,
+  league: RaceLeague,
+): Promise<{ ok: true; room: RaceLobbyRoom } | { ok: false; error: string }> {
+  if (!sessionId || !robotid) return { ok: false, error: 'Log in and choose one of your robots.' };
+  const res = await postJson<{ room: unknown }>('/race/lobby/enter', { sessionid: sessionId, robotid, track, league });
+  if (!res.ok) return { ok: false, error: res.error };
+  const room = parseRaceLobbyRoom(res.room);
+  return room ? { ok: true, room } : { ok: false, error: 'Bad server reply' };
+}
+
+/** Join one specific open room. */
+export async function joinRaceLobby(
+  sessionId: string,
+  robotid: number,
+  roomId: string,
+): Promise<{ ok: true; room: RaceLobbyRoom } | { ok: false; error: string }> {
+  if (!sessionId || !robotid) return { ok: false, error: 'Log in and choose one of your robots.' };
+  const res = await postJson<{ room: unknown }>('/race/lobby/join', { sessionid: sessionId, robotid, room: roomId });
+  if (!res.ok) return { ok: false, error: res.error };
+  const room = parseRaceLobbyRoom(res.room);
+  return room ? { ok: true, room } : { ok: false, error: 'Bad server reply' };
+}
+
+export async function leaveRaceLobby(sessionId: string, robotid: number, roomId: string): Promise<void> {
+  try {
+    await postJson('/race/lobby/leave', { sessionid: sessionId, robotid, room: roomId });
+  } catch { /* ignore */ }
+}
+
+export async function getRaceLobbyRoom(roomId: string): Promise<RaceLobbyRoom | null> {
+  if (!roomId) return null;
+  try {
+    const res = await fetch(`/race/lobby/state?room=${encodeURIComponent(roomId)}`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    return parseRaceLobbyRoom(await res.json());
+  } catch {
+    return null;
+  }
+}
+
+/** Send a finished public-race time to its room; returns the room with results when settled. */
+export async function submitRaceLobbyResult(
+  roomId: string,
+  sessionId: string,
+  robotid: number,
+  time: number,
+): Promise<RaceLobbyRoom | null> {
+  if (!roomId || !sessionId || !robotid) return null;
+  try {
+    const res = await postJson<{ room: unknown }>('/race/lobby/submit', { sessionid: sessionId, robotid, room: roomId, time });
+    return res.ok ? parseRaceLobbyRoom(res.room) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** A style travels as a JSON string on the piece, so old transfer formats stay readable. */
 function readStyleProp(pl: LPropList): Record<string, unknown> | undefined {
   const raw = pl.getaProp(sym('style'));

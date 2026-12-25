@@ -35,6 +35,7 @@ import { queueCredit, EMPTY_ROBOT_PROPLIST, isRobotData, payCredits, ledgerOf, w
 import { RACE_LEAGUES, RACE_SLOTS, RACE_SHOP, RACE_EQUIP_SLOTS, shopItem, regularConfigOf, setupsOf, setupOf, ownedPartsOf, validateRacingSetup, inventoryOf, equipBonuses, migrateLeagueBuckets, setupKey, wearRacingSetup } from "./garages.mjs";
 import { IrcServer, robotNameOfNick } from "./irc.mjs";
 import { Relay } from "./relay.mjs";
+import { RaceLobby } from "./racelobby.mjs";
 import { LIMITS, SocketGuard, clientAddress } from "./limits.mjs";
 import { createLog, redact } from "./logs.mjs";
 import { createClientErrors } from "./clienterrors.mjs";
@@ -402,6 +403,16 @@ function iceServers(value = "stun:stun.l.google.com:19302") {
   return [{ urls: v.split(",").map((u) => u.trim()).filter(Boolean) }];
 }
 const relay = new Relay({ log, iceServers: iceServers(process.env.ICE_SERVERS), onLeave: handleMainAsp.playerLeft });
+const raceLobby = new RaceLobby({ store, log });
+
+/** The logged-in member and one of their robots for a race lobby request. */
+function lobbyMemberRobot(sessionid, robotid) {
+  const member = store.memberForSession(String(sessionid || ""));
+  if (!member) return { status: 401, error: "login required" };
+  const robot = store.robot(Number(robotid) || String(robotid || ""));
+  if (!robot || robot.memberId !== member.id) return { status: 403, error: "forbidden" };
+  return { member, robot };
+}
 
 // The game reads its server settings from main.ini. Hostnames ending in
 // .robotrage.local never resolve; the page's socket resolver maps them to
@@ -471,6 +482,21 @@ async function readBody(req, max = LIMITS.apiMaxBody) {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("latin1");
+}
+
+/** Read a small JSON POST body (UTF-8) and return it, or undefined when it is not valid JSON. */
+async function readJsonBody(req, max = 8 * 1024) {
+  try {
+    const body = Buffer.from(await readBody(req, max), "latin1").toString("utf8");
+    return body ? JSON.parse(body) : {};
+  } catch (err) {
+    if (err instanceof TooLarge) throw err;
+    return undefined;
+  }
+}
+
+function sendJson(res, status, data) {
+  return send(res, status, JSON.stringify(data), { "Content-Type": "application/json", "Cache-Control": "no-store" });
 }
 
 // The game's text is Latin-1 (Director; port/web/src/director/net.ts): its forms
@@ -886,6 +912,41 @@ const server = createServer(async (req, res) => {
       buckets[bucketName] = topLaps([...buckets[bucketName], entry]);
       writeLapsStore(store);
       return send(res, 200, JSON.stringify(buckets[bucketName]), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    }
+
+    // Public race lobby: list open rooms and enter/join/leave/submit a room.
+    if (pathname === "/race/lobby/list" && req.method === "GET") {
+      return sendJson(res, 200, raceLobby.list());
+    }
+    if (pathname === "/race/lobby/state" && req.method === "GET") {
+      const room = raceLobby.state(String(url.searchParams.get("room") || ""));
+      if (!room) return sendJson(res, 404, { error: "race not found" });
+      return sendJson(res, 200, room);
+    }
+    if (pathname === "/race/lobby/enter" || pathname === "/race/lobby/join" || pathname === "/race/lobby/leave" || pathname === "/race/lobby/submit") {
+      if (req.method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+      let data;
+      try { data = await readJsonBody(req, 8 * 1024); } catch (err) {
+        if (err instanceof TooLarge) { res.setHeader("Connection", "close"); return sendJson(res, 413, { error: "too large" }); }
+        throw err;
+      }
+      if (!data || typeof data !== "object") return sendJson(res, 400, { error: "bad json" });
+      const who = lobbyMemberRobot(data.sessionid, data.robotid);
+      if (!who.member) return sendJson(res, who.status, { error: who.error });
+      if (pathname === "/race/lobby/enter") {
+        const out = raceLobby.enter({ member: who.member, robot: who.robot, track: data.track, league: data.league });
+        return out.ok ? sendJson(res, 200, { ok: true, room: out.room }) : sendJson(res, out.status, { error: out.error });
+      }
+      if (pathname === "/race/lobby/join") {
+        const out = raceLobby.join({ member: who.member, robot: who.robot, room: data.room });
+        return out.ok ? sendJson(res, 200, { ok: true, room: out.room }) : sendJson(res, out.status, { error: out.error });
+      }
+      if (pathname === "/race/lobby/leave") {
+        const out = raceLobby.leave({ member: who.member, robot: who.robot, room: data.room });
+        return sendJson(res, 200, { ok: true, room: out.room });
+      }
+      const out = raceLobby.submit({ member: who.member, robot: who.robot, room: data.room, time: data.time });
+      return out.ok ? sendJson(res, 200, { ok: true, room: out.room }) : sendJson(res, out.status, { error: out.error });
     }
 
     // The current hourly race: track in rotation, hours left, and each league's top 10.

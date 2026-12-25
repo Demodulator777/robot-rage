@@ -23,7 +23,7 @@ import { sym, vector } from './lingo';
 import { DImage } from './director/image';
 import { newMember, type BitmapMember } from './director/members';
 import type { Model, Shockwave3dMember } from './director/s3d';
-import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, submitRaceTime, raceIdentity, engineLeague, FENCE_OFFSET, FENCE_WIDTH, KERB_HEIGHT, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague } from './mapdata';
+import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, submitRaceTime, raceIdentity, engineLeague, getRaceLobbyRoom, submitRaceLobbyResult, FENCE_OFFSET, FENCE_WIDTH, KERB_HEIGHT, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague, type RaceLobbyRoom } from './mapdata';
 import { raceEnvironment } from './raceenv';
 import { setFallBounds, setFallFloor } from './robot';
 import { GROUND, buildMapScene, stageX, stageZ, type Trap } from './mapscene';
@@ -254,6 +254,9 @@ let wrongWayEl: HTMLDivElement | null = null;
 let countdownEl: HTMLDivElement | null = null;
 let hudStyle: HTMLStyleElement | null = null;
 let postRaceOverlay: HTMLDivElement | null = null;
+let postRaceResults: HTMLDivElement | null = null;
+let lastLobbyRoom: RaceLobbyRoom | null = null;
+let lobbyPoll: number | undefined;
 let postRaceShown = false;
 
 const HUD_CSS = `
@@ -297,6 +300,9 @@ export function resetLapRace() {
   lapTopMap = '';
   lapTopSeq++;
   postRaceShown = false;
+  if (lobbyPoll !== undefined) { clearInterval(lobbyPoll); lobbyPoll = undefined; }
+  postRaceResults = null;
+  lastLobbyRoom = null;
   if (postRaceOverlay) { postRaceOverlay.remove(); postRaceOverlay = null; }
   if (lapHud) lapHud.style.display = 'none';
   if (batteryHud) batteryHud.style.display = 'none';
@@ -335,6 +341,9 @@ function showPostRaceOverlay() {
   const title = document.createElement('div');
   title.textContent = 'Race complete!';
   title.style.cssText = 'font:900 22px/1.2 ui-monospace,Consolas,monospace;margin-bottom:14px;color:#ffe66d;text-shadow:0 0 10px rgba(255,220,60,0.5);';
+  const results = document.createElement('div');
+  postRaceResults = results;
+  if (lastLobbyRoom) renderLobbyResults(lastLobbyRoom);
   const row = document.createElement('div');
   row.style.cssText = 'display:flex;gap:10px;justify-content:center;flex-wrap:wrap;';
   const again = document.createElement('button');
@@ -342,6 +351,17 @@ function showPostRaceOverlay() {
   again.textContent = 'Race again';
   again.style.cssText = 'padding:9px 18px;border:0;cursor:pointer;font:900 13px/1 ui-monospace,Consolas,monospace;letter-spacing:0.08em;text-transform:uppercase;background:linear-gradient(135deg,#ffe45c,#ffb300);color:#140e00;box-shadow:0 0 14px rgba(255,190,30,0.5);';
   again.addEventListener('click', () => {
+    if (new URLSearchParams(location.search).get('room')) {
+      const openRacing = (window as any).__openRacing;
+      if (typeof openRacing === 'function') {
+        overlay.remove();
+        postRaceOverlay = null;
+        postRaceResults = null;
+        stopLobbyPoll();
+        openRacing();
+        return;
+      }
+    }
     try {
       const id = (window as any).__rrRaceIdentity;
       if (id?.session) sessionStorage.setItem('rr_race_session', id.session);
@@ -369,13 +389,46 @@ function showPostRaceOverlay() {
   close.type = 'button';
   close.textContent = 'Close';
   close.style.cssText = 'padding:9px 18px;border:1px solid rgba(0,255,255,0.3);background:rgba(0,20,30,0.6);color:#9fe9f5;cursor:pointer;font:700 13px/1 ui-monospace,Consolas,monospace;letter-spacing:0.08em;text-transform:uppercase;';
-  close.addEventListener('click', () => { overlay.remove(); postRaceOverlay = null; });
+  close.addEventListener('click', () => { overlay.remove(); postRaceOverlay = null; postRaceResults = null; stopLobbyPoll(); });
   row.append(again, racing, garage, close);
-  box.append(title, row);
+  box.append(title, results, row);
   overlay.append(box);
-  overlay.addEventListener('click', (e) => { if (e.target === overlay) { overlay.remove(); postRaceOverlay = null; } });
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) {
+      overlay.remove();
+      postRaceOverlay = null;
+      postRaceResults = null;
+      stopLobbyPoll();
+    }
+  });
   document.body.append(overlay);
   postRaceOverlay = overlay;
+}
+
+function stopLobbyPoll() {
+  if (lobbyPoll !== undefined) { clearInterval(lobbyPoll); lobbyPoll = undefined; }
+}
+
+/** Render a public race room's standings in the post-race box. */
+function renderLobbyResults(room: RaceLobbyRoom | null): void {
+  lastLobbyRoom = room;
+  const el = postRaceResults;
+  if (!el) return;
+  el.replaceChildren();
+  el.style.cssText = 'margin:0 0 14px;text-align:left;font:600 12px/1.65 ui-monospace,Consolas,monospace;color:#d8f6ff;';
+  if (!room) { el.textContent = 'Race results unavailable.'; return; }
+  if (room.status !== 'done') {
+    const waiting = room.players.filter((p) => p.time === null).map((p) => p.name);
+    el.textContent = `Waiting for other racers…${waiting.length ? ' ' + waiting.join(', ') : ''}`;
+    return;
+  }
+  for (const r of room.results) {
+    const line = document.createElement('div');
+    const t = r.time !== null ? formatLapTime(r.time) : 'DNF';
+    line.textContent = `${r.rank}. ${r.name}  ${t}${r.prize > 0 ? `  +${r.prize} credits` : ''}`;
+    if (r.robotid === raceIdentity().robotid) line.style.color = '#ffe66d';
+    el.append(line);
+  }
 }
 
 /** Reset lap state after a crash respawn on a racetrack: the robot returns to the
@@ -497,6 +550,22 @@ async function sendRaceTime(name: string, time: number, racer?: string, league?:
   } catch { /* ignore */ }
 }
 
+/** Send a finished public-race time to its room and show the standings. */
+async function sendLobbyResult(roomId: string, time: number) {
+  try {
+    const id = raceIdentity();
+    const room = await submitRaceLobbyResult(roomId, id.session, id.robotid, time);
+    renderLobbyResults(room);
+    if (room && room.status !== 'done' && lobbyPoll === undefined) {
+      lobbyPoll = window.setInterval(async () => {
+        const next = await getRaceLobbyRoom(roomId);
+        renderLobbyResults(next);
+        if (next && next.status === 'done') stopLobbyPoll();
+      }, 1500);
+    }
+  } catch { /* ignore */ }
+}
+
 /**
  * One tick of the lap race (the map's laps and lap line): count each forward crossing
  * of the line by the player robot, time the laps, keep the best lap, and finish after
@@ -543,13 +612,18 @@ export function updateLapRace() {
         if (Number.isFinite(n) && n > 0) best = n;
       }
     } catch { /* ignore */ }
-          lapRace = {
+          let countdownMs = 4000;
+    try {
+      const startAt = Number(new URLSearchParams(location.search).get('start'));
+      if (Number.isFinite(startAt) && startAt > 0) countdownMs = Math.max(0, startAt - Date.now());
+    } catch { /* ignore */ }
+    lapRace = {
       key,
       target,
       league: raceLeague,
       done: 0,
       started: false,
-      countdownUntil: now + 4000,
+      countdownUntil: now + countdownMs,
       lapStart: now,
       raceStart: now,
       raceEnd: null,
@@ -569,7 +643,8 @@ export function updateLapRace() {
     if (now < st.countdownUntil) {
       const remaining = st.countdownUntil - now;
       let text = 'RAGE';
-      if (remaining > 3000) text = '3';
+      if (remaining > 4000) text = String(Math.ceil((remaining - 1000) / 1000));
+      else if (remaining > 3000) text = '3';
       else if (remaining > 2000) text = '2';
       else if (remaining > 1000) text = '1';
       if (!countdownEl) {
@@ -641,7 +716,12 @@ export function updateLapRace() {
               if (st.done >= st.target) {
                 st.finished = true;
                 st.raceEnd = now;
-                void sendRaceTime(map.name, now - st.raceStart, racerName(), st.league);
+                const total = now - st.raceStart;
+                void sendRaceTime(map.name, total, racerName(), st.league);
+                try {
+                  const roomId = new URLSearchParams(location.search).get('room');
+                  if (roomId) void sendLobbyResult(roomId, total);
+                } catch { /* ignore */ }
               }
               void sendLapTime(map.name, lapTime, racerName(), st.league);
             }

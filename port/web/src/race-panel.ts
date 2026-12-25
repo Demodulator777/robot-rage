@@ -3,7 +3,7 @@
 import type { Player } from './director';
 import { onTouchMode } from './mobile';
 import { changeSetting, savedSetting } from './settings';
-import { getHourlyRace, getLapTimes, getMyRobots, getRaceTimes, getPendingRaceCredits, claimPendingRaceCredits, getRacingGarage, engineLeague, engineAllowedInLeague, RACE_LEAGUE_RANK, RACE_LEAGUES, racetrackNames, type HourlyRace, type LapEntry, type RaceLeague, type RacingGarageData } from './mapdata';
+import { getHourlyRace, getLapTimes, getMyRobots, getRaceTimes, getPendingRaceCredits, claimPendingRaceCredits, getRacingGarage, getRaceLobby, enterRaceLobby, joinRaceLobby, leaveRaceLobby, getRaceLobbyRoom, engineLeague, engineAllowedInLeague, RACE_LEAGUE_RANK, RACE_LEAGUES, racetrackNames, type HourlyRace, type LapEntry, type RaceLeague, type RacingGarageData, type RaceLobbyRoom } from './mapdata';
 import { openRacingGarage } from './racing-garage';
 import { sym } from './lingo/values';
 
@@ -71,6 +71,23 @@ html.touch.in-arena #race-link { display: none; }
 #racing .pending .claim:hover { background: #ffe66d; color: #1a1200; }
 #racing .pending .claim:disabled { opacity: 0.5; cursor: default; }
 #racing .pending .empty { color: #6c8796; font-size: 12px; font-style: italic; }
+#racing .lobby { margin: 12px 0 4px; padding: 10px 12px; border: 1px solid rgba(0, 255, 255, 0.3); border-radius: 3px; background: rgba(0, 20, 30, 0.35); }
+#racing .lobby h3 { margin: 0 0 6px; font: 800 11px/1.3 ui-monospace, Consolas, monospace; letter-spacing: 0.12em; text-transform: uppercase; color: #ffe66d; }
+#racing .lobby .room { display: flex; align-items: center; gap: 10px; margin: 4px 0; font: 12px/1.5 ui-monospace, Consolas, monospace; }
+#racing .lobby .rinfo { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#racing .lobby .rjoin { padding: 4px 12px; border: 1px solid rgba(255, 220, 60, 0.6); border-radius: 2px; background: rgba(255, 220, 60, 0.15); color: #ffe66d; cursor: pointer; font: 700 11px/1 ui-monospace, Consolas, monospace; letter-spacing: 0.08em; text-transform: uppercase; }
+#racing .lobby .rjoin:hover { background: #ffe66d; color: #1a1200; }
+#racing .lobby .empty { color: #6c8796; font-size: 12px; font-style: italic; }
+.race-waiting { position: fixed; inset: 0; z-index: 10001; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at center, rgba(0, 40, 60, 0.65), rgba(0, 0, 0, 0.9)); backdrop-filter: blur(3px); }
+.race-waiting-box { width: min(460px, calc(100vw - 32px)); box-sizing: border-box; padding: 22px 26px; color: #d8f6ff; font: 13px/1.5 'Segoe UI', sans-serif; background: linear-gradient(145deg, #05080f, #0a1020 48%, #070a14); border: 1px solid rgba(0, 255, 255, 0.55); box-shadow: 0 0 34px rgba(0, 220, 255, 0.35); }
+.race-waiting-box h3 { margin: 0 0 8px; font: 900 18px/1.1 ui-monospace, Consolas, monospace; letter-spacing: 0.14em; text-transform: uppercase; color: #ffe66d; }
+.race-waiting-box .track { color: #9fe9f5; margin-bottom: 10px; }
+.race-waiting-box .count { font: 900 42px/1 ui-monospace, Consolas, monospace; color: #6ffcff; text-align: center; margin: 14px 0; text-shadow: 0 0 14px rgba(0, 255, 255, 0.55); }
+.race-waiting-box .players { margin: 10px 0; padding: 8px 10px; border: 1px solid rgba(0, 255, 255, 0.25); background: rgba(0, 20, 30, 0.45); font: 12px/1.6 ui-monospace, Consolas, monospace; }
+.race-waiting-box .prize { color: #7f9fb0; font-size: 12px; margin: 8px 0 12px; }
+.race-waiting-box .row { display: flex; justify-content: flex-end; }
+.race-waiting-box button { padding: 7px 18px; border: 1px solid rgba(0, 255, 255, 0.45); border-radius: 2px; background: rgba(0, 255, 255, 0.08); color: #aff; cursor: pointer; font: 700 12px/1 ui-monospace, Consolas, monospace; letter-spacing: 0.1em; text-transform: uppercase; }
+.race-waiting-box button:hover { background: #6ffcff; color: #061018; }
 .race-chooser { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at center, rgba(0, 40, 60, 0.6), rgba(0, 0, 0, 0.88)); backdrop-filter: blur(3px); }
 .race-chooser-box { width: min(430px, calc(100vw - 32px)); box-sizing: border-box; padding: 20px 24px 22px; color: #d8f6ff;
   background:
@@ -166,6 +183,8 @@ export function installRacing(player: Player) {
   let selectedTrack = '';
   let seq = 0;
   let timer: number | undefined;
+  let lobbyRefreshAt = 0;
+  let waitingClose: (() => void) | undefined;
 
   const sessionId = (): string => {
     try {
@@ -194,7 +213,7 @@ export function installRacing(player: Player) {
     trackLine.textContent = `Hourly track: ${info?.currentTrack || info?.track || '…'} · new track in ${left}`;
     const hint = document.createElement('p');
     hint.className = 'hint';
-    hint.textContent = `The track changes every hour. The top 10 race times each hour win 100, 90, ..., 10 credits for every league. Only total race time counts, not lap time. Each robot gets 20 free races per day; after that, each race costs 10 credits. Log in and race with your robot to win credits.`;
+    hint.textContent = `The track changes every hour. The top 10 race times each hour win 100, 90, ..., 10 credits for every league. Only total race time counts, not lap time. Each robot gets 20 free races per day; after that, each race costs 10 credits. Public races pay 10 credits per opponent: 1st gets 10 per opponent, 2nd gets 10 per opponent behind 1st, and so on.`;
 
     const leagues = document.createElement('div');
     leagues.className = 'leagues';
@@ -272,16 +291,19 @@ export function installRacing(player: Player) {
     startBtn.addEventListener('click', () => void startRace());
     const startHint = document.createElement('span');
     startHint.className = 'hint';
-    startHint.textContent = 'Racetracks are not used in the PvP map rotation.';
+    startHint.textContent = 'Hourly track starts a public race queue. Other tracks can be practice or public.';
     startRow.append(garageBtn, startBtn, startHint);
 
     const pendingBox = document.createElement('div');
     pendingBox.className = 'pending';
     pendingBox.id = 'race-pending';
+    const lobbyBox = document.createElement('div');
+    lobbyBox.className = 'lobby';
+    lobbyBox.id = 'race-lobby';
     const boards = document.createElement('div');
     boards.className = 'boards';
     boards.id = 'race-boards';
-    dialog.replaceChildren(header, trackLine, hint, leagues, trackRow, startRow, pendingBox, boards);
+    dialog.replaceChildren(header, trackLine, hint, leagues, trackRow, startRow, lobbyBox, pendingBox, boards);
   };
 
   const loadRecords = async () => {
@@ -356,6 +378,40 @@ export function installRacing(player: Player) {
     box.replaceChildren(...children);
   };
 
+  const loadLobby = async () => {
+    const box = dialog.querySelector('#race-lobby');
+    if (!box) return;
+    const rooms = await getRaceLobby();
+    lobbyRefreshAt = Date.now();
+    const h = document.createElement('h3');
+    h.textContent = 'Racing lobby — open public races';
+    const children: HTMLElement[] = [h];
+    if (!rooms.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = 'No open races. Pick a track and press RACE to open one.';
+      children.push(empty);
+    } else {
+      for (const room of rooms) {
+        const row = document.createElement('div');
+        row.className = 'room';
+        const infoEl = document.createElement('span');
+        infoEl.className = 'rinfo';
+        const wait = Math.max(0, Math.ceil((room.startAt - Date.now()) / 1000));
+        const names = room.players.map((p) => p.name).join(', ');
+        infoEl.textContent = `${room.track} · ${room.league} · ${room.playerCount} player${room.playerCount === 1 ? '' : 's'} · starts in ${wait}s${names ? ' · ' + names : ''}`;
+        const join = document.createElement('button');
+        join.type = 'button';
+        join.className = 'rjoin';
+        join.textContent = 'Join';
+        join.addEventListener('click', () => void startRace({ track: room.track, league: room.league, room: room.id }));
+        row.append(infoEl, join);
+        children.push(row);
+      }
+    }
+    box.replaceChildren(...children);
+  };
+
   const load = async () => {
     const my = ++seq;
     const got = await getHourlyRace(league);
@@ -363,14 +419,110 @@ export function installRacing(player: Player) {
     info = got;
     if (!selectedTrack) selectedTrack = got?.currentTrack || got?.track || racetrackNames()[0] || 'track';
     render();
-    await loadRecords();
-    await loadPending();
+    await Promise.all([loadRecords(), loadPending(), loadLobby()]);
   };
 
-  const startRace = async () => {
-    if (!info) info = await getHourlyRace(league);
-    if (!selectedTrack) selectedTrack = info?.currentTrack || info?.track || racetrackNames()[0] || 'track';
-    const track = selectedTrack || info?.currentTrack || info?.track || racetrackFallback();
+  const showWaiting = (initial: RaceLobbyRoom, sid: string, robotId: string, setupSlot: number) => {
+    if (waitingClose) waitingClose();
+    let room = initial;
+    let closed = false;
+    let navigating = false;
+    let lastPoll = 0;
+    const overlay = document.createElement('div');
+    overlay.className = 'race-waiting';
+    const box = document.createElement('div');
+    box.className = 'race-waiting-box';
+    const title = document.createElement('h3');
+    title.textContent = 'Race lobby';
+    const trackEl = document.createElement('div');
+    trackEl.className = 'track';
+    const countEl = document.createElement('div');
+    countEl.className = 'count';
+    const playersEl = document.createElement('div');
+    playersEl.className = 'players';
+    const prizeEl = document.createElement('div');
+    prizeEl.className = 'prize';
+    prizeEl.textContent = 'Public race: 1st gets 10 credits per opponent, 2nd gets 10 credits per opponent behind 1st, and so on. Credits are paid when all players finish.';
+    const row = document.createElement('div');
+    row.className = 'row';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = 'Leave queue';
+    row.append(cancel);
+    box.append(title, trackEl, countEl, playersEl, prizeEl, row);
+    overlay.append(box);
+    document.body.append(overlay);
+    const render = () => {
+      trackEl.textContent = `${room.track} · ${room.league} · ${room.playerCount} player${room.playerCount === 1 ? '' : 's'}`;
+      const left = Math.max(0, Math.ceil((room.startAt - Date.now()) / 1000));
+      countEl.textContent = left > 0 ? String(left) : 'GO!';
+      playersEl.textContent = room.players.length ? room.players.map((p) => p.name).join(', ') : 'Waiting for players…';
+    };
+    const stop = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(tick);
+      overlay.remove();
+      if (waitingClose === stop) waitingClose = undefined;
+    };
+    const leave = async () => {
+      if (navigating) return;
+      stop();
+      if (sid && robotId) await leaveRaceLobby(sid, Number(robotId), room.id);
+    };
+    const go = () => {
+      if (navigating || closed) return;
+      navigating = true;
+      stop();
+      const p = new URLSearchParams();
+      p.set('map', room.track);
+      p.set('mode', 'race');
+      p.set('rl', room.league);
+      p.set('room', room.id);
+      p.set('start', String(room.startAt));
+      try { sessionStorage.removeItem('rr_race_session'); sessionStorage.removeItem('rr_race_robotid'); } catch { /* ignore */ }
+      if (robotId) {
+        try {
+          sessionStorage.setItem('rr_race_session', sid);
+          sessionStorage.setItem('rr_race_robotid', robotId);
+        } catch { /* ignore */ }
+        if (setupSlot > 0) p.set('rs', String(setupSlot));
+      } else {
+        p.set('parts', 'r1,h2,ma1,b1,v6');
+        p.set('pos', 'f');
+      }
+      location.href = `index?${p.toString()}`;
+    };
+    const tick = window.setInterval(async () => {
+      if (closed) return;
+      if (Date.now() >= room.startAt - 8000) { go(); return; }
+      render();
+      if (Date.now() - lastPoll < 1000) return;
+      lastPoll = Date.now();
+      const next = await getRaceLobbyRoom(room.id);
+      if (closed) return;
+      if (!next) {
+        stop();
+        window.alert('The race room closed.');
+        return;
+      }
+      room = next;
+      if (Date.now() >= room.startAt - 8000) { go(); return; }
+      render();
+    }, 250);
+    cancel.addEventListener('click', () => void leave());
+    waitingClose = stop;
+    render();
+    if (Date.now() >= room.startAt - 8000) go();
+  };
+
+  const startRace = async (opts: { track?: string; league?: RaceLeague; room?: string } = {}) => {
+    const raceLeague = opts.league ?? league;
+    if (!opts.track) {
+      if (!info) info = await getHourlyRace(league);
+      if (!selectedTrack) selectedTrack = info?.currentTrack || info?.track || racetrackNames()[0] || 'track';
+    }
+    const track = opts.track || selectedTrack || info?.currentTrack || info?.track || racetrackFallback();
     if (!track) return;
     changeSetting('gameMode', 'race');
     changeSetting('raceTrack', track);
@@ -380,6 +532,9 @@ export function installRacing(player: Player) {
       sid ? getRacingGarage(sid) : Promise.resolve(null),
     ]);
     const garage: RacingGarageData | null = garageRes && garageRes.ok ? garageRes.data : null;
+    const hourlyTrack = (info?.currentTrack || info?.track || '').toLowerCase();
+    const hourlyRace = !opts.room && track.toLowerCase() === hourlyTrack;
+    let raceType: 'practice' | 'public' = opts.room || hourlyRace ? 'public' : 'practice';
     try { dialog.close(); } catch { /* ignore */ }
 
     const overlay = document.createElement('div');
@@ -392,8 +547,42 @@ export function installRacing(player: Player) {
     h.textContent = robots.length
       ? 'Pick one of your robots to race with.'
       : 'You are not logged in, so the test robot is used. Log in to race with your own robot.';
+    const typeRow = document.createElement('div');
+    typeRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;';
+    const typeLabel = document.createElement('span');
+    typeLabel.textContent = opts.room ? 'Open race:' : hourlyRace ? 'Hourly race:' : 'Race type:';
+    typeLabel.style.cssText = 'color:#7f9fb0;font-size:12px;';
+    typeRow.append(typeLabel);
+    if (opts.room || hourlyRace) {
+      const note = document.createElement('span');
+      note.style.cssText = 'color:#ffe66d;font-size:12px;';
+      note.textContent = opts.room ? `public race on ${track} (${raceLeague})` : 'public queue with a 60 second countdown';
+      typeRow.append(note);
+    } else {
+      const typeBtnStyle = 'padding:5px 12px;border:1px solid rgba(0,255,255,0.4);border-radius:2px;font:700 11px ui-monospace,Consolas,monospace;letter-spacing:0.08em;text-transform:uppercase;cursor:pointer;';
+      const practiceBtn = document.createElement('button');
+      practiceBtn.type = 'button';
+      practiceBtn.textContent = 'Practice';
+      practiceBtn.style.cssText = typeBtnStyle;
+      const publicBtn = document.createElement('button');
+      publicBtn.type = 'button';
+      publicBtn.textContent = 'Public race';
+      publicBtn.style.cssText = typeBtnStyle;
+      const updateType = () => {
+        for (const [btn, val] of [[practiceBtn, 'practice'], [publicBtn, 'public']] as const) {
+          const on = raceType === val;
+          btn.style.background = on ? 'linear-gradient(135deg,#ffe45c,#ffb300)' : 'rgba(0,30,45,0.7)';
+          btn.style.color = on ? '#1a1200' : '#9fe9f5';
+          btn.style.borderColor = on ? '#fff3a0' : 'rgba(0,255,255,0.4)';
+        }
+      };
+      practiceBtn.addEventListener('click', () => { raceType = 'practice'; updateType(); });
+      publicBtn.addEventListener('click', () => { raceType = 'public'; updateType(); });
+      updateType();
+      typeRow.append(practiceBtn, publicBtn);
+    }
     const choices = [{ value: '', label: 'Test robot (Crusher)' }, ...robots.map((r) => ({ value: String(r.robotid), label: r.robotname }))];
-    const presetId = ((): string => { try { return localStorage.getItem('rr-race-preset-robot.' + league) || ''; } catch { return ''; } })();
+    const presetId = ((): string => { try { return localStorage.getItem('rr-race-preset-robot.' + raceLeague) || ''; } catch { return ''; } })();
     let robotId = choices.some((c) => c.value === presetId) ? presetId : '';
     let setupSlot = 0;
     const setupRow = document.createElement('div');
@@ -420,15 +609,15 @@ export function installRacing(player: Player) {
     const refreshSetupOptions = () => {
       setupMenu.replaceChildren();
       const g = robotId ? garage?.robots.find((r) => String(r.robotid) === robotId) : undefined;
-      const slots = g?.setups?.[league] || [];
+      const slots = g?.setups?.[raceLeague] || [];
       // Regular Garage setup is only usable when its engine fits the selected league.
-      const regularAllowed = !g || engineAllowedInLeague(g.regular.motor, league);
+      const regularAllowed = !g || engineAllowedInLeague(g.regular.motor, raceLeague);
       const saved: { slot: number; name: string }[] = [];
       const options: { value: string; label: string; disabled: boolean }[] = [];
       options.push({ value: '0', label: 'Regular Garage setup' + (regularAllowed ? '' : ' (engine too low)'), disabled: !regularAllowed });
       slots.forEach((s, i) => {
         if (!s) return;
-        if (RACE_LEAGUE_RANK[engineLeague(s.motor)] > RACE_LEAGUE_RANK[league]) return;
+        if (RACE_LEAGUE_RANK[engineLeague(s.motor)] > RACE_LEAGUE_RANK[raceLeague]) return;
         saved.push({ slot: i + 1, name: s.name });
         options.push({ value: String(i + 1), label: `Setup ${i + 1}: ${s.name}`, disabled: false });
       });
@@ -513,7 +702,7 @@ export function installRacing(player: Player) {
     remember.style.cssText = 'display:flex;align-items:center;gap:6px;margin:10px 0 0;color:#7f9fb0;font-size:12px;';
     const rememberCb = document.createElement('input');
     rememberCb.type = 'checkbox';
-    remember.append(rememberCb, document.createTextNode(`Remember this robot for ${league} races`));
+    remember.append(rememberCb, document.createTextNode(`Remember this robot for ${raceLeague} races`));
     const row = document.createElement('div');
     row.className = 'race-chooser-row';
     const cancel = document.createElement('button');
@@ -527,18 +716,23 @@ export function installRacing(player: Player) {
     go.className = 'race-chooser-go';
     go.textContent = 'Start';
     cancel.addEventListener('click', () => overlay.remove());
-    go.addEventListener('click', () => {
+    go.addEventListener('click', async () => {
       if (setupSlot < 0) return;
+      if (raceType === 'public' && (!sid || !robotId)) {
+        window.alert('Log in and choose one of your robots to enter a public race.');
+        return;
+      }
+      go.disabled = true;
       const p = new URLSearchParams();
       p.set('map', track);
       p.set('mode', 'race');
       try { sessionStorage.removeItem('rr_race_session'); sessionStorage.removeItem('rr_race_robotid'); } catch { /* ignore */ }
-      p.set('rl', league);
+      p.set('rl', raceLeague);
       if (robotId) {
         try {
           sessionStorage.setItem('rr_race_session', sid);
           sessionStorage.setItem('rr_race_robotid', robotId);
-          if (rememberCb.checked) localStorage.setItem('rr-race-preset-robot.' + league, robotId);
+          if (rememberCb.checked) localStorage.setItem('rr-race-preset-robot.' + raceLeague, robotId);
         } catch { /* ignore */ }
         if (setupSlot > 0) {
           p.set('rs', String(setupSlot));
@@ -547,11 +741,25 @@ export function installRacing(player: Player) {
         p.set('parts', 'r1,h2,ma1,b1,v6');
         p.set('pos', 'f');
       }
+      if (raceType === 'practice') {
+        p.set('practice', '1');
+        overlay.remove();
+        location.href = `index?${p.toString()}`;
+        return;
+      }
+      const roomRes = opts.room
+        ? await joinRaceLobby(sid, Number(robotId), opts.room)
+        : await enterRaceLobby(sid, Number(robotId), track, raceLeague);
+      if (!roomRes.ok) {
+        window.alert(roomRes.error || 'Could not enter the race.');
+        go.disabled = false;
+        return;
+      }
       overlay.remove();
-      location.href = `index?${p.toString()}`;
+      showWaiting(roomRes.room, sid, robotId, setupSlot);
     });
     row.append(cancel, go);
-    box.append(t, h, dropdown, setupRow, remember, row);
+    box.append(t, h, typeRow, dropdown, setupRow, remember, row);
     overlay.append(box);
     overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
     document.body.append(overlay);
@@ -577,6 +785,7 @@ export function installRacing(player: Player) {
     timer = window.setInterval(() => {
       const line = dialog.querySelector('#race-track-line');
       if (line && info) line.textContent = `Hourly track: ${info.currentTrack || info.track} · new track in ${formatLeft(info.endsAt - Date.now())}`;
+      if (dialog.open && Date.now() - lobbyRefreshAt > 3000) void loadLobby();
     }, 1000);
   };
 
