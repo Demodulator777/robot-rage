@@ -272,7 +272,8 @@ let postRaceShown = false;
 let ghostRoomId: string | null = null;
 let ghostTimer: number | undefined;
 const ghosts = new Map<number, THREE.Group>();
-const ghostPos = new Map<number, { h: number; v: number; r: number; at: number; ph: number; pv: number; pr: number; pat: number }>();
+interface GhostSample { h: number; v: number; r: number; t: number; }
+const ghostHistory = new Map<number, GhostSample[]>();
 const ghostLooks = new Map<number, { parts: string[]; pos: string[]; map: string }>();
 const ghostPending = new Set<number>();
 const ghostChassis = new Map<string, Promise<W3dMember | null>>();
@@ -328,7 +329,7 @@ export function resetLapRace() {
   if (racePingTimer !== undefined) { clearInterval(racePingTimer); racePingTimer = undefined; }
   for (const g of ghosts.values()) g.parent?.remove(g);
   ghosts.clear();
-  ghostPos.clear();
+  ghostHistory.clear();
   ghostLooks.clear();
   ghostPending.clear();
   raceReadySent = false;
@@ -356,7 +357,7 @@ export function cleanupLapRace() {
   if (racePingTimer !== undefined) { clearInterval(racePingTimer); racePingTimer = undefined; }
   for (const g of ghosts.values()) g.parent?.remove(g);
   ghosts.clear();
-  ghostPos.clear();
+  ghostHistory.clear();
   ghostLooks.clear();
   ghostPending.clear();
   raceReadySent = false;
@@ -733,34 +734,72 @@ async function createGhost(rid: number, roomId: string, look: { parts: string[];
   return rot;
 }
 
+const GHOST_RENDER_DELAY = 100;   // ms behind the latest sample (interpolation buffer)
+const GHOST_MAX_EXTRAP = 150;     // ms of prediction beyond the latest sample
+
+function shortestAngleDelta(a: number, b: number): number {
+  let d = b - a;
+  while (d > 180) d -= 360;
+  while (d < -180) d += 360;
+  return d;
+}
+
+/** Sample a ghost's position at a given render time, interpolating between known
+ *  samples or extrapolating slightly beyond the newest one. */
+function sampleGhost(hist: GhostSample[], renderTime: number): { h: number; v: number; r: number } {
+  if (hist.length === 1) return { h: hist[0].h, v: hist[0].v, r: hist[0].r };
+  const first = hist[0];
+  const last = hist[hist.length - 1];
+  if (renderTime <= first.t) return { h: first.h, v: first.v, r: first.r };
+  if (renderTime >= last.t) {
+    // Extrapolate from the last two samples, capped to GHOST_MAX_EXTRAP.
+    const prev = hist[hist.length - 2];
+    const dt = last.t - prev.t;
+    const elapsed = Math.min(renderTime - last.t, GHOST_MAX_EXTRAP);
+    if (dt <= 0) return { h: last.h, v: last.v, r: last.r };
+    const vx = (last.h - prev.h) / dt;
+    const vy = (last.v - prev.v) / dt;
+    const vr = shortestAngleDelta(prev.r, last.r) / dt;
+    let r = last.r + vr * elapsed;
+    while (r > 180) r -= 360;
+    while (r < -180) r += 360;
+    return { h: last.h + vx * elapsed, v: last.v + vy * elapsed, r };
+  }
+  // Find the surrounding pair and linearly interpolate.
+  for (let i = 0; i < hist.length - 1; i++) {
+    const a = hist[i];
+    const b = hist[i + 1];
+    if (renderTime >= a.t && renderTime <= b.t) {
+      const span = b.t - a.t;
+      if (span <= 0) return { h: b.h, v: b.v, r: b.r };
+      const t = (renderTime - a.t) / span;
+      const h = a.h + (b.h - a.h) * t;
+      const v = a.v + (b.v - a.v) * t;
+      const dr = shortestAngleDelta(a.r, b.r);
+      let r = a.r + dr * t;
+      while (r > 180) r -= 360;
+      while (r < -180) r += 360;
+      return { h, v, r };
+    }
+  }
+  return { h: last.h, v: last.v, r: last.r };
+}
+
 function updateGhosts() {
   const baseY = -530;
   const now = Date.now();
   for (const [rid, g] of ghosts) {
     if (!g) continue;
-    const p = ghostPos.get(rid);
-    if (!p || now - p.at > 3000) { g.visible = false; continue; }
+    const hist = ghostHistory.get(rid);
+    if (!hist || !hist.length) { g.visible = false; continue; }
+    const last = hist[hist.length - 1];
+    if (now - last.t > 3000) { g.visible = false; continue; }
     g.visible = true;
-    let h = p.h;
-    let v = p.v;
-    let r = p.r;
-    const dt = p.at - p.pat;
-    if (dt > 0 && now > p.at) {
-      const vx = (p.h - p.ph) / dt;
-      const vy = (p.v - p.pv) / dt;
-      const elapsed = Math.min(now - p.at, 100);
-      h = p.h + vx * elapsed;
-      v = p.v + vy * elapsed;
-      // Shortest-path rotation extrapolation.
-      let dr = p.r - p.pr;
-      while (dr > 180) dr -= 360;
-      while (dr < -180) dr += 360;
-      const vr = dr / dt;
-      r = p.r + vr * elapsed;
-    }
-    if (g.position) g.position.set(stageX(h), baseY, stageZ(v));
+    const renderTime = now - GHOST_RENDER_DELAY;
+    const s = sampleGhost(hist, renderTime);
+    if (g.position) g.position.set(stageX(s.h), baseY, stageZ(s.v));
     // The robot's 3D group is rotated by its parent: world Y = -angle + 90.
-    if (g.rotation) g.rotation.y = ((-Number(r) + 90) * Math.PI) / 180;
+    if (g.rotation) g.rotation.y = ((-Number(s.r) + 90) * Math.PI) / 180;
     g.updateMatrix();
     g.updateMatrixWorld(true);
   }
@@ -786,17 +825,23 @@ async function ghostSync() {
     }
     const list = await getRacePositions(roomId);
     if (ghostRoomId !== roomId) return;
+    const recv = Date.now();
     const myId = id.robotid;
     for (const p of list) {
       if (p.robotid === myId) continue;
-      const prev = ghostPos.get(p.robotid);
-      ghostPos.set(p.robotid, {
-        h: p.h, v: p.v, r: p.r, at: Date.now(),
-        ph: prev ? prev.h : p.h,
-        pv: prev ? prev.v : p.v,
-        pr: prev ? prev.r : p.r,
-        pat: prev ? prev.at : Date.now(),
-      });
+      const hist = ghostHistory.get(p.robotid) ?? [];
+      const last = hist.length ? hist[hist.length - 1] : null;
+      // Drop history on a teleport / long gap so we do not interpolate across it.
+      if (last && (Math.hypot(p.h - last.h, p.v - last.v) > 200 || recv - last.t > 2000)) {
+        hist.length = 0;
+      }
+      const newLast = hist.length ? hist[hist.length - 1] : null;
+      if (!newLast || newLast.h !== p.h || newLast.v !== p.v || newLast.r !== p.r || recv - newLast.t > 0) {
+        hist.push({ h: p.h, v: p.v, r: p.r, t: recv });
+      }
+      while (hist.length > 20) hist.shift();
+      while (hist.length > 1 && recv - hist[0].t > 1000) hist.shift();
+      ghostHistory.set(p.robotid, hist);
       if (!ghosts.has(p.robotid) && !ghostPending.has(p.robotid)) {
         ghostPending.add(p.robotid);
         void (async () => {
@@ -821,7 +866,7 @@ async function ghostSync() {
         const g = ghosts.get(rid);
         if (g) g.parent?.remove(g);
         ghosts.delete(rid);
-        ghostPos.delete(rid);
+        ghostHistory.delete(rid);
       }
     }
     updateGhosts();
