@@ -199,7 +199,25 @@ function currentRaceTrack(tracks = raceTracks(), now = Date.now()) {
 
 function hourlyEntries(store, hourStart, track, league) {
   const bucket = store.hours?.[hourStart]?.[String(track).toLowerCase()]?.[league];
-  return Array.isArray(bucket) ? topLaps(bucket) : [];
+  return Array.isArray(bucket) ? topHourly(bucket) : [];
+}
+
+/** Keep only the best time per robot (lowest time) for the hourly board. */
+function topHourly(list) {
+  const bestByRobot = new Map();
+  const anon = [];
+  for (const e of Array.isArray(list) ? list : []) {
+    if (!e || typeof e !== "object" || !Number.isFinite(e.time) || e.time <= 0) continue;
+    if (Number.isFinite(e.robotid) && e.robotid > 0) {
+      const cur = bestByRobot.get(e.robotid);
+      if (!cur || e.time < cur.time || (e.time === cur.time && (Number(e.at) || 0) < (Number(cur.at) || 0))) {
+        bestByRobot.set(e.robotid, e);
+      }
+    } else {
+      anon.push(e);
+    }
+  }
+  return topLaps([...bestByRobot.values(), ...anon]);
 }
 
 /** Keep the current hour's fastest 10 race times, with the robot that set them. */
@@ -210,7 +228,7 @@ function addHourlyEntry(entry, hourStart, track, league) {
   const maps = (hours[mapKey] ||= {});
   const list = (maps[league] ||= []);
   list.push(entry);
-  maps[league] = topLaps(list);
+  maps[league] = topHourly(list);
   writeHourlyStore(store);
 }
 
@@ -228,8 +246,16 @@ function settleRaceHours(dbStore, now = Date.now()) {
         if (!Array.isArray(list)) continue;
         const key = `${h}|${mapKey}|${league}`;
         if (store.paid[key]) continue;
-        const ranked = list
-          .filter((e) => e && Number.isFinite(e.time) && Number.isFinite(e.robotid) && e.robotid > 0)
+        // One best time per robot: keep the fastest entry for each robotid.
+        const bestByRobot = new Map();
+        for (const e of list || []) {
+          if (!e || !Number.isFinite(e.time) || !Number.isFinite(e.robotid) || e.robotid <= 0) continue;
+          const cur = bestByRobot.get(e.robotid);
+          if (!cur || e.time < cur.time || (e.time === cur.time && (Number(e.at) || 0) < (Number(cur.at) || 0))) {
+            bestByRobot.set(e.robotid, e);
+          }
+        }
+        const ranked = [...bestByRobot.values()]
           .sort((a, b) => a.time - b.time || (Number(a.at) || 0) - (Number(b.at) || 0))
           .slice(0, 10);
         for (let i = 0; i < ranked.length; i++) {

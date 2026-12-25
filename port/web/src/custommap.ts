@@ -615,7 +615,10 @@ export function updateLapRace() {
           let countdownMs = 4000;
     try {
       const startAt = Number(new URLSearchParams(location.search).get('start'));
-      if (Number.isFinite(startAt) && startAt > 0) countdownMs = Math.max(0, startAt - Date.now());
+      if (Number.isFinite(startAt) && startAt > 0) {
+        const remaining = startAt - Date.now();
+        countdownMs = remaining > 0 ? Math.max(4000, remaining) : 4000;
+      }
     } catch { /* ignore */ }
     lapRace = {
       key,

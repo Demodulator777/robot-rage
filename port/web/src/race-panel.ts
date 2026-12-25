@@ -495,7 +495,7 @@ export function installRacing(player: Player) {
     };
     const tick = window.setInterval(async () => {
       if (closed) return;
-      if (Date.now() >= room.startAt - 8000) { go(); return; }
+      if (Date.now() >= room.startAt - 12000) { go(); return; }
       render();
       if (Date.now() - lastPoll < 1000) return;
       lastPoll = Date.now();
@@ -507,13 +507,13 @@ export function installRacing(player: Player) {
         return;
       }
       room = next;
-      if (Date.now() >= room.startAt - 8000) { go(); return; }
+      if (Date.now() >= room.startAt - 12000) { go(); return; }
       render();
     }, 250);
     cancel.addEventListener('click', () => void leave());
     waitingClose = stop;
     render();
-    if (Date.now() >= room.startAt - 8000) go();
+    if (Date.now() >= room.startAt - 12000) go();
   };
 
   const startRace = async (opts: { track?: string; league?: RaceLeague; room?: string } = {}) => {
