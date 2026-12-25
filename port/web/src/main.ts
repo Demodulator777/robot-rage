@@ -30,6 +30,7 @@ import { LList, LPropList, TAB, item, itemCount, lingoString, propList, setItemD
 import './movies';
 import { createPartDescription } from './movies/robotwars/s049-part-description';
 import { cleanupLapRace, installCustomMap2D, resetCustomMap, useMap } from './custommap';
+import { installRacingGarage } from './racing-garage';
 import { deserializeMap, findMap, mapsReady, refreshMaps, serializeMap, ensureMapSession, ensureAdminToken, getRacingSetupForRace, wearRacingSetup, type GameMap } from './mapdata';
 import { propsReady, refreshProps as refreshPropsFromServer, getProp } from './propdata';
 import { isCustomProp, isGeneratedProp } from './props3d';
@@ -299,6 +300,7 @@ async function main() {
   const ini = parseIniFile(await (await fetch(`${location.origin}/game/main.ini`)).text());
 
   const player = boot(document.getElementById('stage') as HTMLDivElement, '/assets');
+  installRacingGarage(player);
   player.paused = true;
   // ?map=<name> swaps the arena for a map: a saved one from the builder, or the built-in
   // "test" (mapdata.ts). Its pieces build the 3D world (BuildWorld) and the hidden
