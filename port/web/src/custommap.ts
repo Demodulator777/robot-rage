@@ -751,7 +751,7 @@ async function createGhost(rid: number, roomId: string, look: { parts: string[];
 }
 
 const GHOST_RENDER_DELAY = 60;    // ms behind the latest sample (interpolation buffer)
-const GHOST_MAX_EXTRAP = 160;     // ms of prediction beyond the latest sample
+const GHOST_MAX_EXTRAP = 0;      // no prediction: avoids jumps when a new sample arrives
 const GHOST_JITTER_WINDOW = 240;  // recent (recv - sent) values used to align clocks
 // Recent (receive time - server send time) values. The smallest one is the true
 // clock offset plus the fastest path, so subtracting the extra delay from each
@@ -838,14 +838,19 @@ function updateGhosts() {
     if (g.position) g.position.set(stageX(s.h), baseY, stageZ(s.v));
     // The robot's 3D group is rotated by its parent: world Y = -angle + 90.
     if (g.rotation) g.rotation.y = ((-Number(s.r) + 90) * Math.PI) / 180;
-    // Roll the wheels by the distance moved since the last drawn frame. One map pixel
-    // is 4 robot units and the game turns wheels by about 2.5 degrees per unit.
+    // Roll the wheels by the signed movement since the last drawn frame, matching the
+    // game's k = 2*speed + 0.5*|dx| + 0.5*|dy| (speed is signed along the heading).
     if (spin && spin.wheels.length) {
       if (spin.lastH !== null && spin.lastV !== null) {
-        const d = Math.hypot(s.h - spin.lastH, s.v - spin.lastV);
-        if (d > 0 && d < 100) {
-          const turn = (10 * d * Math.PI) / 180;
-          for (const w of spin.wheels) w.rotateX(turn);
+        const dh = s.h - spin.lastH;
+        const dv = s.v - spin.lastV;
+        const dx = 4 * dh;
+        const dy = 4 * dv;
+        const radH = (Number(s.r) * Math.PI) / 180;
+        const speed = 4 * (dh * Math.cos(radH) + dv * Math.sin(radH));
+        const k = 2 * speed + 0.5 * Math.abs(dx) + 0.5 * Math.abs(dy);
+        if (Math.abs(k) > 0.001) {
+          for (const w of spin.wheels) w.rotateX((k * Math.PI) / 180);
         }
       }
       spin.lastH = s.h;
