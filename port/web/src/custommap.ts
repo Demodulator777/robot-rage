@@ -814,7 +814,23 @@ type Face = 'left' | 'right' | 'up' | 'down';
 /** The band across a solid's face that the matching direction collides with (map pixels). */
 const FACE = 8;
 
-function faceBand(s: Rect, dir: Face): Rect {
+function faceBand(s: Rect, dir: Face, kerb = false): Rect {
+  // Walls keep a band half outside the solid (the original behaviour, which prevents
+  // tunneling). Kerbs are low and the early hit reads as a mismatched hit box, so their
+  // band sits entirely inside the solid: the robot stops with its leading edge at the
+  // kerb's visual edge.
+  if (kerb) {
+    switch (dir) {
+      case 'left':
+        return { left: s.right - FACE, top: s.top, right: s.right, bottom: s.bottom };
+      case 'right':
+        return { left: s.left, top: s.top, right: s.left + FACE, bottom: s.bottom };
+      case 'up':
+        return { left: s.left, top: s.bottom - FACE, right: s.right, bottom: s.bottom };
+      case 'down':
+        return { left: s.left, top: s.top, right: s.right, bottom: s.top + FACE };
+    }
+  }
   const h = FACE / 2;
   switch (dir) {
     // Moving -x meets the solid's right face; +x its left face; -y its bottom; +y its top.
@@ -889,7 +905,7 @@ function addToArenaMaps() {
     const same = existing && existing.width === MAP.width && existing.height === MAP.height;
     const image = new DImage(MAP.width, MAP.height, 32, same ? new Uint8ClampedArray(existing.data) : new Uint8ClampedArray(MAP.width * MAP.height * 4));
     image.useAlpha = true;
-    fillRects(image, map.walls.map((w) => faceBand(w, dir)), collisionBounds(MAP));
+    fillRects(image, map.walls.map((w) => faceBand(w, dir, w.height <= KERB_HEIGHT)), collisionBounds(MAP));
     const m = newMember(cast, 'bitmap') as BitmapMember;
     m.name = `map-extra-wall-${i + 1}`;
     m.useAlpha = true;
@@ -978,7 +994,7 @@ function fillRotatedRect(img: DImage, cx: number, cy: number, w: number, h: numb
 }
 
 /** Add the four face bands of a rotated rectangle to the bitmap for dir. */
-function addRotatedRectBands(img: DImage, dirIndex: number, cx: number, cy: number, w: number, h: number, deg: number, bounds: CollisionBounds) {
+function addRotatedRectBands(img: DImage, dirIndex: number, cx: number, cy: number, w: number, h: number, deg: number, bounds: CollisionBounds, kerb = false) {
   const r = (deg * Math.PI) / 180;
   const c = Math.cos(r);
   const s = Math.sin(r);
@@ -993,7 +1009,7 @@ function addRotatedRectBands(img: DImage, dirIndex: number, cx: number, cy: numb
   for (let i = 0; i < 4; i++) {
     const a = corners[i];
     const b = corners[(i + 1) % 4];
-    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    let mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     const len = Math.hypot(dx, dy);
@@ -1001,6 +1017,11 @@ function addRotatedRectBands(img: DImage, dirIndex: number, cx: number, cy: numb
     const n = rotVec(origNormals[i].x, origNormals[i].y, deg);
     const idx = Math.abs(n.x) >= Math.abs(n.y) ? (n.x >= 0 ? 0 : 1) : (n.y >= 0 ? 2 : 3);
     if (idx !== dirIndex) continue;
+    // Kerbs: shift the band into the solid so it starts at the visual edge instead of
+    // extending past it.
+    if (kerb) {
+      mid = { x: mid.x - (n.x * FACE) / 2, y: mid.y - (n.y * FACE) / 2 };
+    }
     // The band runs along the face: its length is the edge length and its thickness is FACE.
     fillRotatedRect(img, mid.x, mid.y, len, FACE, angle, bounds);
   }
@@ -1022,20 +1043,21 @@ function wallMask(dir: Face): DImage {
   for (const w of map.walls) {
     if (openKerbs && w.height <= KERB_HEIGHT) continue;
     const rot = w.rotation ?? 0;
+    const isKerb = w.height <= KERB_HEIGHT;
     if (Math.abs(rot) < 0.001) {
-      fillRects(img, [faceBand(w, dir)], bounds);
+      fillRects(img, [faceBand(w, dir, isKerb)], bounds);
     } else {
       const cx = (w.left + w.right) / 2;
       const cy = (w.top + w.bottom) / 2;
       const bw = w.right - w.left;
       const bh = w.bottom - w.top;
-      addRotatedRectBands(img, dirIndex, cx, cy, bw, bh, rot, bounds);
+      addRotatedRectBands(img, dirIndex, cx, cy, bw, bh, rot, bounds, isKerb);
     }
   }
 
   // Non-rotated fence end caps.
   const caps = fenceEnds();
-  for (const c of caps) fillRects(img, [faceBand(c, dir)], bounds);
+  for (const c of caps) fillRects(img, [faceBand(c, dir, false)], bounds);
 
   // Rotated fence end caps.
   for (const f of map.fences) {
