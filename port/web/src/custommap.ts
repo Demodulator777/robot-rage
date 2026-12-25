@@ -294,6 +294,11 @@ let lapTopLeague: RaceLeague | null = null;
 let lapTopSeq = 0;
 
 /** Clear the lap count (a new map or a new match). The saved best lap stays. */
+export function closePostRace() {
+  if (postRaceOverlay) { postRaceOverlay.remove(); postRaceOverlay = null; postRaceResults = null; stopLobbyPoll(); }
+}
+(window as any).__closePostRace = closePostRace;
+
 export function resetLapRace() {
   lapRace = null;
   lapTop = [];
@@ -374,6 +379,7 @@ function showPostRaceOverlay() {
   racing.textContent = 'Racing';
   racing.style.cssText = 'padding:9px 18px;border:1px solid rgba(0,255,255,0.5);background:rgba(0,30,45,0.7);color:#aff;cursor:pointer;font:700 13px/1 ui-monospace,Consolas,monospace;letter-spacing:0.08em;text-transform:uppercase;';
   racing.addEventListener('click', () => {
+    closePostRace();
     const fn = (window as any).__openRacing;
     if (typeof fn === 'function') fn();
   });

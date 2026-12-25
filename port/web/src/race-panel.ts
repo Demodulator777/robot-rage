@@ -78,7 +78,7 @@ html.touch.in-arena #race-link { display: none; }
 #racing .lobby .rjoin { padding: 4px 12px; border: 1px solid rgba(255, 220, 60, 0.6); border-radius: 2px; background: rgba(255, 220, 60, 0.15); color: #ffe66d; cursor: pointer; font: 700 11px/1 ui-monospace, Consolas, monospace; letter-spacing: 0.08em; text-transform: uppercase; }
 #racing .lobby .rjoin:hover { background: #ffe66d; color: #1a1200; }
 #racing .lobby .empty { color: #6c8796; font-size: 12px; font-style: italic; }
-.race-waiting { position: fixed; inset: 0; z-index: 10001; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at center, rgba(0, 40, 60, 0.65), rgba(0, 0, 0, 0.9)); backdrop-filter: blur(3px); }
+.race-waiting { position: fixed; inset: 0; z-index: 10005; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at center, rgba(0, 40, 60, 0.65), rgba(0, 0, 0, 0.9)); backdrop-filter: blur(3px); }
 .race-waiting-box { width: min(460px, calc(100vw - 32px)); box-sizing: border-box; padding: 22px 26px; color: #d8f6ff; font: 13px/1.5 'Segoe UI', sans-serif; background: linear-gradient(145deg, #05080f, #0a1020 48%, #070a14); border: 1px solid rgba(0, 255, 255, 0.55); box-shadow: 0 0 34px rgba(0, 220, 255, 0.35); }
 .race-waiting-box h3 { margin: 0 0 8px; font: 900 18px/1.1 ui-monospace, Consolas, monospace; letter-spacing: 0.14em; text-transform: uppercase; color: #ffe66d; }
 .race-waiting-box .track { color: #9fe9f5; margin-bottom: 10px; }
@@ -88,7 +88,7 @@ html.touch.in-arena #race-link { display: none; }
 .race-waiting-box .row { display: flex; justify-content: flex-end; }
 .race-waiting-box button { padding: 7px 18px; border: 1px solid rgba(0, 255, 255, 0.45); border-radius: 2px; background: rgba(0, 255, 255, 0.08); color: #aff; cursor: pointer; font: 700 12px/1 ui-monospace, Consolas, monospace; letter-spacing: 0.1em; text-transform: uppercase; }
 .race-waiting-box button:hover { background: #6ffcff; color: #061018; }
-.race-chooser { position: fixed; inset: 0; z-index: 10000; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at center, rgba(0, 40, 60, 0.6), rgba(0, 0, 0, 0.88)); backdrop-filter: blur(3px); }
+.race-chooser { position: fixed; inset: 0; z-index: 10005; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at center, rgba(0, 40, 60, 0.6), rgba(0, 0, 0, 0.88)); backdrop-filter: blur(3px); }
 .race-chooser-box { width: min(430px, calc(100vw - 32px)); box-sizing: border-box; padding: 20px 24px 22px; color: #d8f6ff;
   background:
     radial-gradient(circle at 12% 0%, rgba(0, 240, 255, 0.16), transparent 38%),
@@ -812,6 +812,7 @@ export function installRacing(player: Player) {
   };
 
   const open = () => {
+    try { (window as any).__closePostRace?.(); } catch { /* ignore */ }
     render();
     dialog.showModal();
     dialog.scrollTop = 0;
