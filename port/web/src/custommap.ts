@@ -272,12 +272,11 @@ let postRaceShown = false;
 let ghostRoomId: string | null = null;
 let ghostTimer: number | undefined;
 const ghosts = new Map<number, THREE.Group>();
-const ghostPos = new Map<number, { h: number; v: number; r: number; at: number }>();
+const ghostPos = new Map<number, { h: number; v: number; r: number; at: number; ph: number; pv: number; pr: number; pat: number }>();
 const ghostLooks = new Map<number, { parts: string[]; pos: string[]; map: string }>();
 const ghostPending = new Set<number>();
 const ghostChassis = new Map<string, Promise<W3dMember | null>>();
 let ghostStateTimer: number | undefined;
-let ghostSyncInFlight = false;
 let raceReadySent = false;
 let racePingTimer: number | undefined;
 let raceUnloadHooked = false;
@@ -324,7 +323,7 @@ export function closePostRace() {
 (window as any).__closePostRace = closePostRace;
 
 export function resetLapRace() {
-  if (ghostTimer !== undefined) { clearInterval(ghostTimer); ghostTimer = undefined; }
+  if (ghostTimer !== undefined) { clearTimeout(ghostTimer); ghostTimer = undefined; }
   if (ghostStateTimer !== undefined) { clearInterval(ghostStateTimer); ghostStateTimer = undefined; }
   if (racePingTimer !== undefined) { clearInterval(racePingTimer); racePingTimer = undefined; }
   for (const g of ghosts.values()) g.parent?.remove(g);
@@ -352,7 +351,7 @@ export function resetLapRace() {
 
 /** Remove the race HUD, board and countdown from the page (leaving the race). */
 export function cleanupLapRace() {
-  if (ghostTimer !== undefined) { clearInterval(ghostTimer); ghostTimer = undefined; }
+  if (ghostTimer !== undefined) { clearTimeout(ghostTimer); ghostTimer = undefined; }
   if (ghostStateTimer !== undefined) { clearInterval(ghostStateTimer); ghostStateTimer = undefined; }
   if (racePingTimer !== undefined) { clearInterval(racePingTimer); racePingTimer = undefined; }
   for (const g of ghosts.values()) g.parent?.remove(g);
@@ -736,14 +735,32 @@ async function createGhost(rid: number, roomId: string, look: { parts: string[];
 
 function updateGhosts() {
   const baseY = -530;
+  const now = Date.now();
   for (const [rid, g] of ghosts) {
     if (!g) continue;
     const p = ghostPos.get(rid);
-    if (!p || Date.now() - p.at > 3000) { g.visible = false; continue; }
+    if (!p || now - p.at > 3000) { g.visible = false; continue; }
     g.visible = true;
-    if (g.position) g.position.set(stageX(p.h), baseY, stageZ(p.v));
+    let h = p.h;
+    let v = p.v;
+    let r = p.r;
+    const dt = p.at - p.pat;
+    if (dt > 0 && now > p.at) {
+      const vx = (p.h - p.ph) / dt;
+      const vy = (p.v - p.pv) / dt;
+      const elapsed = Math.min(now - p.at, 100);
+      h = p.h + vx * elapsed;
+      v = p.v + vy * elapsed;
+      // Shortest-path rotation extrapolation.
+      let dr = p.r - p.pr;
+      while (dr > 180) dr -= 360;
+      while (dr < -180) dr += 360;
+      const vr = dr / dt;
+      r = p.r + vr * elapsed;
+    }
+    if (g.position) g.position.set(stageX(h), baseY, stageZ(v));
     // The robot's 3D group is rotated by its parent: world Y = -angle + 90.
-    if (g.rotation) g.rotation.y = ((-Number(p.r) + 90) * Math.PI) / 180;
+    if (g.rotation) g.rotation.y = ((-Number(r) + 90) * Math.PI) / 180;
     g.updateMatrix();
     g.updateMatrixWorld(true);
   }
@@ -751,14 +768,13 @@ function updateGhosts() {
 
 async function ghostSync() {
   const roomId = ghostRoomId;
-  if (!roomId) return;
+  if (!roomId) { ghostTimer = undefined; return; }
   if (lapRace && (lapRace as any).finished) {
-    if (ghostTimer !== undefined) { clearInterval(ghostTimer); ghostTimer = undefined; }
+    if (ghostTimer !== undefined) { clearTimeout(ghostTimer); ghostTimer = undefined; }
     if (ghostStateTimer !== undefined) { clearInterval(ghostStateTimer); ghostStateTimer = undefined; }
     return;
   }
-  if (ghostSyncInFlight) return;
-  ghostSyncInFlight = true;
+  const syncStart = Date.now();
   try {
     const id = raceIdentity();
     const sp = sprite(10);
@@ -773,7 +789,14 @@ async function ghostSync() {
     const myId = id.robotid;
     for (const p of list) {
       if (p.robotid === myId) continue;
-      ghostPos.set(p.robotid, { h: p.h, v: p.v, r: p.r, at: Date.now() });
+      const prev = ghostPos.get(p.robotid);
+      ghostPos.set(p.robotid, {
+        h: p.h, v: p.v, r: p.r, at: Date.now(),
+        ph: prev ? prev.h : p.h,
+        pv: prev ? prev.v : p.v,
+        pr: prev ? prev.r : p.r,
+        pat: prev ? prev.at : Date.now(),
+      });
       if (!ghosts.has(p.robotid) && !ghostPending.has(p.robotid)) {
         ghostPending.add(p.robotid);
         void (async () => {
@@ -803,7 +826,14 @@ async function ghostSync() {
     }
     updateGhosts();
   } finally {
-    ghostSyncInFlight = false;
+    const roomId2 = ghostRoomId;
+    const finished = !!(lapRace && (lapRace as any).finished);
+    if (roomId2 === roomId && !finished) {
+      const delay = Math.max(0, 50 - (Date.now() - syncStart));
+      ghostTimer = window.setTimeout(() => void ghostSync(), delay);
+    } else {
+      ghostTimer = undefined;
+    }
   }
 }
 
@@ -873,8 +903,7 @@ function startGhostSync() {
     void sendRaceReady(roomId);
   }
   void pollRaceState();
-  void ghostSync();
-  ghostTimer = window.setInterval(() => void ghostSync(), 50);
+  ghostTimer = window.setTimeout(() => void ghostSync(), 0);
   ghostStateTimer = window.setInterval(() => void pollRaceState(), 250);
 }
 
@@ -1156,7 +1185,7 @@ export function updateLapRace() {
     st.shown = now;
     const leagueTag = `  [${st.league}]`;
     if (st.finished) {
-      if (ghostTimer !== undefined) { clearInterval(ghostTimer); ghostTimer = undefined; }
+      if (ghostTimer !== undefined) { clearTimeout(ghostTimer); ghostTimer = undefined; }
       const totalMs = (st.raceEnd ?? now) - st.raceStart;
       lapHud.textContent = `Race complete!  Best ${formatLapTime(st.best ?? 0)}  Total ${formatLapTime(totalMs)}  (${st.target} laps)${leagueTag}`;
       if (!postRaceShown) {
