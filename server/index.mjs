@@ -950,7 +950,7 @@ const server = createServer(async (req, res) => {
       if (!room) return sendJson(res, 404, { error: "race not found" });
       return sendJson(res, 200, room);
     }
-    if (pathname === "/race/lobby/enter" || pathname === "/race/lobby/join" || pathname === "/race/lobby/leave" || pathname === "/race/lobby/submit") {
+    if (pathname === "/race/lobby/enter" || pathname === "/race/lobby/join" || pathname === "/race/lobby/leave" || pathname === "/race/lobby/submit" || pathname === "/race/lobby/ready") {
       if (req.method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
       let data;
       try { data = await readJsonBody(req, 8 * 1024); } catch (err) {
@@ -961,11 +961,15 @@ const server = createServer(async (req, res) => {
       const who = lobbyMemberRobot(data.sessionid, data.robotid);
       if (!who.member) return sendJson(res, who.status, { error: who.error });
       if (pathname === "/race/lobby/enter") {
-        const out = raceLobby.enter({ member: who.member, robot: who.robot, track: data.track, league: data.league });
+        const out = raceLobby.enter({ member: who.member, robot: who.robot, track: data.track, league: data.league, slot: data.slot });
         return out.ok ? sendJson(res, 200, { ok: true, room: out.room }) : sendJson(res, out.status, { error: out.error });
       }
       if (pathname === "/race/lobby/join") {
-        const out = raceLobby.join({ member: who.member, robot: who.robot, room: data.room });
+        const out = raceLobby.join({ member: who.member, robot: who.robot, room: data.room, slot: data.slot });
+        return out.ok ? sendJson(res, 200, { ok: true, room: out.room }) : sendJson(res, out.status, { error: out.error });
+      }
+      if (pathname === "/race/lobby/ready") {
+        const out = raceLobby.ready({ member: who.member, robot: who.robot, room: data.room });
         return out.ok ? sendJson(res, 200, { ok: true, room: out.room }) : sendJson(res, out.status, { error: out.error });
       }
       if (pathname === "/race/lobby/leave") {
@@ -974,6 +978,12 @@ const server = createServer(async (req, res) => {
       }
       const out = raceLobby.submit({ member: who.member, robot: who.robot, room: data.room, time: data.time });
       return out.ok ? sendJson(res, 200, { ok: true, room: out.room }) : sendJson(res, out.status, { error: out.error });
+    }
+
+    if (pathname === "/race/lobby/robot" && req.method === "GET") {
+      const info = raceLobby.robot(String(url.searchParams.get("room") || ""), Number(url.searchParams.get("robotid") || 0));
+      if (!info) return sendJson(res, 404, { error: "racer not found" });
+      return sendJson(res, 200, info);
     }
 
     if (pathname === "/race/lobby/pos") {

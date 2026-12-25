@@ -430,7 +430,7 @@ export function installRacing(player: Player) {
         row.className = 'room';
         const infoEl = document.createElement('span');
         infoEl.className = 'rinfo';
-        const wait = Math.max(0, Math.ceil((room.startAt - Date.now()) / 1000));
+        const wait = Math.max(0, Math.ceil(((room.waitUntil || room.startAt) - Date.now()) / 1000));
         const names = room.players.map((p) => p.name).join(', ');
         infoEl.textContent = `${room.track} · ${room.league} · ${room.playerCount} player${room.playerCount === 1 ? '' : 's'} · starts in ${wait}s${names ? ' · ' + names : ''}`;
         const join = document.createElement('button');
@@ -488,9 +488,18 @@ export function installRacing(player: Player) {
     document.body.append(overlay);
     const render = () => {
       trackEl.textContent = `${room.track} · ${room.league} · ${room.playerCount} player${room.playerCount === 1 ? '' : 's'}`;
-      const left = Math.max(0, Math.ceil((room.startAt - (Date.now() + clockOffset)) / 1000));
-      countEl.textContent = left > 0 ? String(left) : 'GO!';
-      playersEl.textContent = room.players.length ? room.players.map((p) => p.name).join(', ') : 'Waiting for players…';
+      if (room.status === 'waiting') {
+        const waitUntil = room.waitUntil || room.startAt;
+        const left = Math.max(0, Math.ceil((waitUntil - (Date.now() + clockOffset)) / 1000));
+        countEl.textContent = left > 0 ? `Starts in ${left}s` : 'Loading…';
+      } else if (room.status === 'loading') {
+        countEl.textContent = 'Loading map…';
+      } else {
+        countEl.textContent = 'GO!';
+      }
+      const loaded = room.players.filter((p) => p.loaded).length;
+      const names = room.players.map((p) => `${p.name}${room.status !== 'waiting' ? (p.loaded ? ' ✓' : ' …') : ''}`);
+      playersEl.textContent = names.length ? names.join(', ') + (room.status !== 'waiting' ? ` · ${loaded}/${room.playerCount} loaded` : '') : 'Waiting for players…';
     };
     const stop = () => {
       if (closed) return;
@@ -530,7 +539,7 @@ export function installRacing(player: Player) {
     };
     const tick = window.setInterval(async () => {
       if (closed) return;
-      if (Date.now() + clockOffset >= room.startAt - 20000) { go(); return; }
+      if (room.status !== 'waiting') { go(); return; }
       render();
       if (Date.now() - lastPoll < 1000) return;
       lastPoll = Date.now();
@@ -543,13 +552,13 @@ export function installRacing(player: Player) {
       }
       clockOffset = next.now - Date.now();
       room = next;
-      if (Date.now() + clockOffset >= room.startAt - 20000) { go(); return; }
+      if (room.status !== 'waiting') { go(); return; }
       render();
     }, 250);
     cancel.addEventListener('click', () => void leave());
     waitingClose = stop;
     render();
-    if (Date.now() + clockOffset >= room.startAt - 20000) go();
+    if (room.status !== 'waiting') go();
   };
 
   const startRace = async (opts: { track?: string; league?: RaceLeague; room?: string } = {}) => {
@@ -787,8 +796,8 @@ export function installRacing(player: Player) {
         return;
       }
       const roomRes = opts.room
-        ? await joinRaceLobby(sid, Number(robotId), opts.room)
-        : await enterRaceLobby(sid, Number(robotId), track, raceLeague);
+        ? await joinRaceLobby(sid, Number(robotId), opts.room, setupSlot)
+        : await enterRaceLobby(sid, Number(robotId), track, raceLeague, setupSlot);
       if (!roomRes.ok) {
         window.alert(roomRes.error || 'Could not enter the race.');
         go.disabled = false;

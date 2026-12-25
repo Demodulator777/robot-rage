@@ -89,6 +89,8 @@ export function parseRobot(text) {
   for (const slot of Object.keys(SLOTS)) slots[slot] = partList(rd.get(slot), slot);
   const other = OTHER_SLOTS.flatMap((slot) => partList(rd.get(slot), slot));
   const inventory = partList(pl.get("inventory"), "inventory");
+  const wpnPosRaw = rd.get("wpnPos");
+  const wpnPos = Array.isArray(wpnPosRaw) ? wpnPosRaw.map((x) => symName(x) ?? String(x?.name ?? x ?? "")).filter(Boolean) : [];
   const money = pl.get("money");
   if (!Number.isInteger(money)) throw new RobotDataError("money is not an integer");
   const pansar = pl.get("pansar");
@@ -98,6 +100,7 @@ export function parseRobot(text) {
     info1: pl.get("info1"),
     pansar,
     slots,
+    wpnPos,
     inventory,
     owned: [...Object.values(slots).flat(), ...other, ...inventory],
     spans: { money: pl.entry("money"), info1: pl.entry("info1"), pansar: pl.entry("pansar") },

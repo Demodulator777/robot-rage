@@ -23,10 +23,14 @@ import { sym, vector } from './lingo';
 import { DImage } from './director/image';
 import { newMember, type BitmapMember } from './director/members';
 import type { Model, Shockwave3dMember } from './director/s3d';
-import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, submitRaceTime, raceIdentity, engineLeague, getRaceLobbyRoom, submitRaceLobbyResult, submitRacePosition, getRacePositions, FENCE_OFFSET, FENCE_WIDTH, KERB_HEIGHT, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague, type RaceLobbyRoom } from './mapdata';
+import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, submitRaceTime, raceIdentity, engineLeague, getRaceLobbyRoom, markRaceReady, getRaceRobot, submitRaceLobbyResult, submitRacePosition, getRacePositions, FENCE_OFFSET, FENCE_WIDTH, KERB_HEIGHT, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague, type RaceLobbyRoom } from './mapdata';
 import * as THREE from 'three';
 import { raceEnvironment } from './raceenv';
-import { setFallBounds, setFallFloor } from './robot';
+import { applyPaintMap, buildRobot, setFallBounds, setFallFloor, type RobotDescription } from './robot';
+import { parts } from './parts';
+import { W3dMember } from './director/s3d/w3d';
+import { imageTexture } from './director/s3d/resources';
+import { text2image } from './movies/robotwars/s007-jump-movie';
 import { GROUND, buildMapScene, stageX, stageZ, type Trap } from './mapscene';
 import { ARENA_MODELS } from './arenaworld';
 import { FireBehavior } from './movies/arena104/s010-fire-behavior';
@@ -269,6 +273,12 @@ let ghostRoomId: string | null = null;
 let ghostTimer: number | undefined;
 const ghosts = new Map<number, THREE.Group>();
 const ghostPos = new Map<number, { h: number; v: number; r: number; at: number }>();
+const ghostLooks = new Map<number, { parts: string[]; pos: string[]; map: string }>();
+const ghostPending = new Set<number>();
+const ghostChassis = new Map<string, Promise<W3dMember | null>>();
+let ghostStateTimer: number | undefined;
+let raceReadySent = false;
+let raceServer: { status: string; startAt: number; offset: number; at: number } | null = null;
 
 const HUD_CSS = `
 #lap-race-hud { position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:9999; padding:9px 24px; color:#d8f6ff; font:700 15px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:center;
@@ -312,9 +322,14 @@ export function closePostRace() {
 
 export function resetLapRace() {
   if (ghostTimer !== undefined) { clearInterval(ghostTimer); ghostTimer = undefined; }
+  if (ghostStateTimer !== undefined) { clearInterval(ghostStateTimer); ghostStateTimer = undefined; }
   for (const g of ghosts.values()) g.parent?.remove(g);
   ghosts.clear();
   ghostPos.clear();
+  ghostLooks.clear();
+  ghostPending.clear();
+  raceReadySent = false;
+  raceServer = null;
   ghostRoomId = null;
   lapRace = null;
   lapTop = [];
@@ -334,9 +349,14 @@ export function resetLapRace() {
 /** Remove the race HUD, board and countdown from the page (leaving the race). */
 export function cleanupLapRace() {
   if (ghostTimer !== undefined) { clearInterval(ghostTimer); ghostTimer = undefined; }
+  if (ghostStateTimer !== undefined) { clearInterval(ghostStateTimer); ghostStateTimer = undefined; }
   for (const g of ghosts.values()) g.parent?.remove(g);
   ghosts.clear();
   ghostPos.clear();
+  ghostLooks.clear();
+  ghostPending.clear();
+  raceReadySent = false;
+  raceServer = null;
   ghostRoomId = null;
   resetLapRace();
   postRaceOverlay?.remove(); postRaceOverlay = null;
@@ -613,56 +633,103 @@ async function sendLobbyResult(roomId: string, time: number) {
  * of the line by the player robot, time the laps, keep the best lap, and finish after
  * the target number of laps. The HUD sits at the top of the screen.
  */
-function createGhost(rid: number): THREE.Group | null {
+function ghostDescription(look: { parts: string[]; pos: string[] }): RobotDescription {
+  const rd: RobotDescription = { ram: [], torn: [], hjul: [], motor: [], batteri: [], vapen: [], wpnPos: [], special: [], ammunition: [] };
+  for (const id of look.parts) {
+    const typ = parts[id]?.typ as keyof RobotDescription | undefined;
+    if (typ && Array.isArray(rd[typ])) (rd[typ] as string[]).push(id);
+  }
+  rd.wpnPos = look.pos.slice(0, rd.vapen.length);
+  return rd;
+}
+
+function loadGhostChassis(chassis: string): Promise<W3dMember | null> {
+  let p = ghostChassis.get(chassis);
+  if (!p) {
+    const rig = (G as any).world?.rig;
+    p = rig ? W3dMember.load('/assets/robotwars/w3d', chassis, rig).catch(() => null) : Promise.resolve(null);
+    ghostChassis.set(chassis, p);
+  }
+  return p;
+}
+
+/** Decode one of the racer's paint maps (map1A / map1B text) into a texture. */
+function ghostPaintTexture(mapText: string, part: 1 | 2): THREE.Texture | null {
+  if (!mapText) return null;
+  const chunks = mapText.split('\t');
+  const text = chunks[part - 1];
+  if (!text || text.length < 40) return null;
+  try {
+    const ref = member('map1A')?.image as DImage | undefined;
+    const w = ref?.width || 128;
+    const h = ref?.height || 128;
+    const im = new DImage(w, h, 8);
+    const pal = member('map palette');
+    if (pal?.colors) im.palette = pal.colors;
+    text2image(im, text);
+    return imageTexture(im);
+  } catch {
+    return null;
+  }
+}
+
+async function createGhost(rid: number, roomId: string, look: { parts: string[]; pos: string[]; map: string }): Promise<THREE.Group | null> {
   const world = (G as any).world;
   if (!world?.world?.obj) return null;
-  const src = (G as any).gRobot1;
-  const srcObj = (src && (src.obj ?? src)) as THREE.Object3D | undefined;
-  let group: THREE.Group;
-  if (srcObj && typeof srcObj.clone === 'function') {
-    const saved = new Map<any, any>();
-    srcObj.traverse((o: any) => { saved.set(o, o.userData); o.userData = {}; });
-    try {
-      group = srcObj.clone(true) as THREE.Group;
-    } finally {
-      srcObj.traverse((o: any) => { if (saved.has(o)) o.userData = saved.get(o); });
-    }
-  } else {
-    group = new THREE.Group();
-    const geo = new THREE.BoxGeometry(40, 40, 60);
-    const mat = new THREE.MeshBasicMaterial({ color: 0x6ffcff, transparent: true, opacity: 0.45 });
-    group.add(new THREE.Mesh(geo, mat));
+  const rd = ghostDescription(look);
+  if (!rd.ram.length) return null;
+  const ram = rd.ram[0];
+  const chassis = ram === 'r2' ? 'robot2' : ram === 'r3' ? 'robot3' : 'robot1';
+  const src = await loadGhostChassis(chassis);
+  if (!src || ghostRoomId !== roomId) return null;
+  if (ghosts.has(rid)) return ghosts.get(rid)!;
+  const suffix = 'g' + rid;
+  let model;
+  try {
+    model = buildRobot(src, rd, suffix);
+  } catch {
+    return null;
   }
-  group.traverse((o: any) => {
-    if (o.material) {
-      const mats = Array.isArray(o.material) ? o.material : [o.material];
-      const cloned = mats.map((m: any) => {
-        const c = (m && typeof m.clone === 'function') ? m.clone() : m;
-        if (c) {
-          c.transparent = true;
-          c.opacity = 0.5;
-          c.depthWrite = false;
-          if (c.map) c.map = null;
-          if (c.color && typeof c.color.setHex === 'function') c.color.setHex(0x6ffcff);
-        }
-        return c;
-      });
-      o.material = Array.isArray(o.material) ? cloned : cloned[0];
+  const rot = model.rotGroup;
+  try {
+    const rig = (world as any).rig;
+    const m1 = ghostPaintTexture(look.map, 1);
+    if (m1) applyPaintMap(model, rd, 1, suffix, m1, rig);
+    if (rd.torn.length) {
+      const m2 = ghostPaintTexture(look.map, 2);
+      if (m2) applyPaintMap(model, rd, 2, suffix, m2, rig);
+    }
+  } catch { /* keep the base part look */ }
+  // Keep the opponent's own parts and paint, but render them as a translucent ghost car.
+  rot.traverse((o: any) => {
+    o.matrixAutoUpdate = true;
+    const mat = o.material;
+    if (!mat) return;
+    const mats = Array.isArray(mat) ? mat : [mat];
+    for (const m of mats) {
+      if (!m) continue;
+      if (m.uniforms?.uOpacity) {
+        m.uniforms.uOpacity.value = 0.65;
+        m.transparent = true;
+        m.depthWrite = false;
+        m.needsUpdate = true;
+      } else {
+        m.transparent = true;
+        m.opacity = 0.65;
+        m.depthWrite = false;
+        m.needsUpdate = true;
+      }
     }
   });
-  // The robot's scale is baked into its matrix (matrixAutoUpdate is off), so its
-  // `.scale` property is identity; copy that and the ghost ends up ~2-3x too small.
-  // Racing robots are always scaled 2.0, so apply that explicitly.
-  group.scale.set(2, 2, 2);
-  group.matrixAutoUpdate = true;
-  world.world.obj.add(group);
-  ghosts.set(rid, group);
-  return group;
+  rot.matrixAutoUpdate = true;
+  rot.scale.set(1, 1, 1);
+  rot.name = 'ghost' + rid;
+  world.world.obj.add(rot);
+  ghosts.set(rid, rot);
+  return rot;
 }
 
 function updateGhosts() {
-  const src = (G as any).gRobot1;
-  const srcObj = (src && (src.obj ?? src)) as any;
   const baseY = -530;
   for (const [rid, g] of ghosts) {
     if (!g) continue;
@@ -673,13 +740,16 @@ function updateGhosts() {
     // The robot's 3D group is rotated by its parent: world Y = -angle + 90.
     if (g.rotation) g.rotation.y = ((-Number(p.r) + 90) * Math.PI) / 180;
     g.updateMatrix();
+    g.updateMatrixWorld(true);
   }
 }
 
 async function ghostSync() {
-  if (!ghostRoomId) return;
+  const roomId = ghostRoomId;
+  if (!roomId) return;
   if (lapRace && (lapRace as any).finished) {
     if (ghostTimer !== undefined) { clearInterval(ghostTimer); ghostTimer = undefined; }
+    if (ghostStateTimer !== undefined) { clearInterval(ghostStateTimer); ghostStateTimer = undefined; }
     return;
   }
   const id = raceIdentity();
@@ -688,14 +758,32 @@ async function ghostSync() {
   const v = Number(sp?.locV);
   const r = Number((sp as any)?.rotation ?? 0);
   if (Number.isFinite(h) && Number.isFinite(v)) {
-    void submitRacePosition(id.session, id.robotid, ghostRoomId, h, v, r);
+    void submitRacePosition(id.session, id.robotid, roomId, h, v, r);
   }
-  const list = await getRacePositions(ghostRoomId);
+  const list = await getRacePositions(roomId);
+  if (ghostRoomId !== roomId) return;
   const myId = id.robotid;
   for (const p of list) {
     if (p.robotid === myId) continue;
     ghostPos.set(p.robotid, { h: p.h, v: p.v, r: p.r, at: Date.now() });
-    if (!ghosts.has(p.robotid)) createGhost(p.robotid);
+    if (!ghosts.has(p.robotid) && !ghostPending.has(p.robotid)) {
+      ghostPending.add(p.robotid);
+      void (async () => {
+        try {
+          let look = ghostLooks.get(p.robotid);
+          if (!look) {
+            const got = await getRaceRobot(roomId, p.robotid);
+            if (got) {
+              look = { parts: got.parts, pos: got.pos, map: got.map };
+              ghostLooks.set(p.robotid, look);
+            }
+          }
+          if (look && ghostRoomId === roomId && !ghosts.has(p.robotid)) await createGhost(p.robotid, roomId, look);
+        } finally {
+          ghostPending.delete(p.robotid);
+        }
+      })();
+    }
   }
   for (const rid of [...ghosts.keys()]) {
     if (!list.some((p) => p.robotid === rid)) {
@@ -708,12 +796,43 @@ async function ghostSync() {
   updateGhosts();
 }
 
+async function pollRaceState() {
+  const roomId = ghostRoomId;
+  if (!roomId) return;
+  const t0 = Date.now();
+  const room = await getRaceLobbyRoom(roomId);
+  const t1 = Date.now();
+  if (!room || ghostRoomId !== roomId) return;
+  raceServer = { status: room.status, startAt: room.startAt, offset: room.now - Math.round((t0 + t1) / 2), at: t1 };
+}
+
 function startGhostSync() {
   const roomId = new URLSearchParams(location.search).get('room');
   if (!roomId || ghostTimer !== undefined) return;
   ghostRoomId = roomId;
+  if (!raceReadySent) {
+    raceReadySent = true;
+    const id = raceIdentity();
+    void markRaceReady(id.session, id.robotid, roomId);
+  }
+  void pollRaceState();
   void ghostSync();
   ghostTimer = window.setInterval(() => void ghostSync(), 150);
+  ghostStateTimer = window.setInterval(() => void pollRaceState(), 250);
+}
+
+function showCountdownText(text: string, small = false) {
+  if (!countdownEl) {
+    ensureHudStyle();
+    countdownEl = document.createElement('div');
+    countdownEl.id = 'race-countdown';
+    document.body.append(countdownEl);
+  }
+  countdownEl.style.display = '';
+  countdownEl.style.fontSize = small ? '38px' : '';
+  countdownEl.textContent = text;
+  if (lapHud) lapHud.style.display = 'none';
+  if (batteryHud) batteryHud.style.display = 'none';
 }
 
 export function updateLapRace() {
@@ -800,17 +919,26 @@ export function updateLapRace() {
   const st = lapRace;
   if (!st.started) {
     let remaining: number;
-    if (st.startAtServer > 0) {
-      remaining = st.startAtServer - (Date.now() + st.clockOffset);
-      // If the client loaded slightly after the server start time, still show a
-      // short 3,2,1,RAGE countdown instead of starting instantly.
-      if (remaining <= 0 && remaining > -4000) {
-        st.startAtServer = 0;
-        st.countdownUntil = now + 4000;
-        remaining = 4000;
+    let waitText = '';
+    const rs = roomParam ? raceServer : null;
+    if (roomParam) {
+      if (!rs || rs.status === 'waiting' || rs.status === 'loading') {
+        waitText = rs?.status === 'loading' ? 'LOADING' : 'WAITING FOR RACERS';
+        remaining = 1;
+      } else {
+        remaining = rs.startAt - (Date.now() + rs.offset);
+        if (rs.status !== 'countdown' || remaining <= 0) remaining = 0;
       }
+    } else if (st.startAtServer > 0) {
+      remaining = st.startAtServer - (Date.now() + st.clockOffset);
+      if (remaining <= 0) remaining = 0;
     } else {
       remaining = st.countdownUntil - now;
+    }
+    if (waitText) {
+      showCountdownText(waitText, true);
+      if (Number.isFinite(h) && Number.isFinite(v)) { st.prevH = h; st.prevV = v; }
+      return;
     }
     if (remaining > 0) {
       let text = 'RAGE';
@@ -818,23 +946,18 @@ export function updateLapRace() {
       else if (remaining > 3000) text = '3';
       else if (remaining > 2000) text = '2';
       else if (remaining > 1000) text = '1';
-      if (!countdownEl) {
-        ensureHudStyle();
-        countdownEl = document.createElement('div');
-        countdownEl.id = 'race-countdown';
-        document.body.append(countdownEl);
-      }
-      countdownEl.style.display = '';
-      countdownEl.textContent = text;
-      if (lapHud) lapHud.style.display = 'none';
-      if (batteryHud) batteryHud.style.display = 'none';
+      showCountdownText(text);
       if (Number.isFinite(h) && Number.isFinite(v)) { st.prevH = h; st.prevV = v; }
       return;
     }
     if (countdownEl) countdownEl.style.display = 'none';
     st.started = true;
-    st.lapStart = now;
-    st.raceStart = now;
+    // Align the race timer with the server's shared start time, so a client whose
+    // state poll arrived a little late is not penalised on its total time.
+    let lateMs = 0;
+    if (rs && rs.startAt > 0) lateMs = Math.max(0, (Date.now() + rs.offset) - rs.startAt);
+    st.lapStart = now - lateMs;
+    st.raceStart = now - lateMs;
     st.raceEnd = null;
   }
   if (Number.isFinite(h) && Number.isFinite(v)) {

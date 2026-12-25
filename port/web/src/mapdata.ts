@@ -1636,6 +1636,7 @@ export interface RaceLobbyPlayer {
   name: string;
   time: number | null;
   prize?: number;
+  loaded?: boolean;
 }
 
 export interface RaceLobbyResult {
@@ -1652,8 +1653,10 @@ export interface RaceLobbyRoom {
   league: RaceLeague;
   public: boolean;
   startAt: number;
+  waitUntil?: number;
+  loadDeadline?: number;
   now: number;
-  status: 'waiting' | 'racing' | 'done';
+  status: 'waiting' | 'loading' | 'countdown' | 'racing' | 'done';
   playerCount: number;
   players: RaceLobbyPlayer[];
   results: RaceLobbyResult[];
@@ -1661,7 +1664,7 @@ export interface RaceLobbyRoom {
 
 function parseRaceLobbyRoom(raw: any): RaceLobbyRoom | null {
   if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string') return null;
-  const status: RaceLobbyRoom['status'] = raw.status === 'done' ? 'done' : raw.status === 'racing' ? 'racing' : 'waiting';
+  const status: RaceLobbyRoom['status'] = raw.status === 'done' ? 'done' : raw.status === 'racing' ? 'racing' : raw.status === 'countdown' ? 'countdown' : raw.status === 'loading' ? 'loading' : 'waiting';
   const league: RaceLeague = raw.league === 'Beginner' || raw.league === 'Intermediate' || raw.league === 'Advanced' ? raw.league : 'Beginner';
   const players: RaceLobbyPlayer[] = Array.isArray(raw.players)
     ? raw.players.filter((p: any) => p && typeof p.robotid === 'number').map((p: any) => ({
@@ -1669,6 +1672,7 @@ function parseRaceLobbyRoom(raw: any): RaceLobbyRoom | null {
         name: String(p.name || `Robot ${p.robotid}`),
         time: Number.isFinite(Number(p.time)) && Number(p.time) > 0 ? Number(p.time) : null,
         prize: Number(p.prize) || 0,
+        loaded: !!p.loaded,
       }))
     : [];
   const results: RaceLobbyResult[] = Array.isArray(raw.results)
@@ -1686,6 +1690,8 @@ function parseRaceLobbyRoom(raw: any): RaceLobbyRoom | null {
     league,
     public: raw.public !== false,
     startAt: Number(raw.startAt) || 0,
+    waitUntil: Number(raw.waitUntil) || 0,
+    loadDeadline: Number(raw.loadDeadline) || 0,
     now: Number(raw.now) || 0,
     status,
     playerCount: Number(raw.playerCount) || players.length,
@@ -1713,9 +1719,10 @@ export async function enterRaceLobby(
   robotid: number,
   track: string,
   league: RaceLeague,
+  slot: number = 0,
 ): Promise<{ ok: true; room: RaceLobbyRoom } | { ok: false; error: string }> {
   if (!sessionId || !robotid) return { ok: false, error: 'Log in and choose one of your robots.' };
-  const res = await postJson<{ room: unknown }>('/race/lobby/enter', { sessionid: sessionId, robotid, track, league });
+  const res = await postJson<{ room: unknown }>('/race/lobby/enter', { sessionid: sessionId, robotid, track, league, slot });
   if (!res.ok) return { ok: false, error: res.error };
   const room = parseRaceLobbyRoom(res.room);
   return room ? { ok: true, room } : { ok: false, error: 'Bad server reply' };
@@ -1726,9 +1733,10 @@ export async function joinRaceLobby(
   sessionId: string,
   robotid: number,
   roomId: string,
+  slot: number = 0,
 ): Promise<{ ok: true; room: RaceLobbyRoom } | { ok: false; error: string }> {
   if (!sessionId || !robotid) return { ok: false, error: 'Log in and choose one of your robots.' };
-  const res = await postJson<{ room: unknown }>('/race/lobby/join', { sessionid: sessionId, robotid, room: roomId });
+  const res = await postJson<{ room: unknown }>('/race/lobby/join', { sessionid: sessionId, robotid, room: roomId, slot });
   if (!res.ok) return { ok: false, error: res.error };
   const room = parseRaceLobbyRoom(res.room);
   return room ? { ok: true, room } : { ok: false, error: 'Bad server reply' };
@@ -1746,6 +1754,40 @@ export async function getRaceLobbyRoom(roomId: string): Promise<RaceLobbyRoom | 
     const res = await fetch(`/race/lobby/state?room=${encodeURIComponent(roomId)}`, { cache: 'no-store' });
     if (!res.ok) return null;
     return parseRaceLobbyRoom(await res.json());
+  } catch {
+    return null;
+  }
+}
+
+/** Report that this client's map is loaded; the server starts the countdown when all are loaded. */
+export async function markRaceReady(sessionId: string, robotid: number, roomId: string): Promise<RaceLobbyRoom | null> {
+  if (!sessionId || !robotid || !roomId) return null;
+  try {
+    const res = await postJson<{ room: unknown }>('/race/lobby/ready', { sessionid: sessionId, robotid, room: roomId });
+    return res.ok ? parseRaceLobbyRoom(res.room) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One racer's robot parts and paint map, for opponents' ghost cars. */
+export async function getRaceRobot(
+  roomId: string,
+  robotid: number,
+): Promise<{ robotid: number; name: string; parts: string[]; pos: string[]; map: string } | null> {
+  if (!roomId || !robotid) return null;
+  try {
+    const res = await fetch(`/race/lobby/robot?room=${encodeURIComponent(roomId)}&robotid=${robotid}`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const raw: any = await res.json();
+    if (!raw || typeof raw !== 'object') return null;
+    return {
+      robotid: Number(raw.robotid) || robotid,
+      name: String(raw.name || `Robot ${robotid}`),
+      parts: Array.isArray(raw.parts) ? raw.parts.map(String) : [],
+      pos: Array.isArray(raw.pos) ? raw.pos.map(String) : [],
+      map: typeof raw.map === 'string' ? raw.map : '',
+    };
   } catch {
     return null;
   }

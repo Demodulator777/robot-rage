@@ -1,13 +1,20 @@
 // Public racing rooms: a player joins or creates a room, the room waits 60 seconds
-// for more players, then everyone starts together. Each player races locally and
-// submits a total time. Public rooms with at least two players pay credits by rank:
-// rank N of P players gets 10 * (P - N) credits (winner gets 10 per opponent).
+// for more players, then enters the loading phase. Clients open the race map and
+// report when the map is loaded; when every player in the room has loaded (or the
+// load timeout passes), the server starts one synchronized 3,2,1,RAGE countdown for
+// all players at once (startAt = now + 4 seconds).
+// Each player races locally and submits a total time. Public rooms with at least two
+// players pay credits by rank: rank N of P players gets 10 * (P - N) credits (winner
+// gets 10 per opponent).
 
 import { randomBytes } from "node:crypto";
-import { queueCredit } from "./economy.mjs";
+import { queueCredit, parseRobot } from "./economy.mjs";
+import { setupOf } from "./garages.mjs";
 
 export const RACE_LOBBY_WAIT_MS = 60_000;
 export const RACE_LOBBY_MAX_PLAYERS = 16;
+const RACE_LOAD_TIMEOUT_MS = 25_000;
+const RACE_COUNTDOWN_MS = 4_000;
 const RACE_LOBBY_FINISH_MS = 15 * 60_000;
 const RACE_LOBBY_TTL_MS = 30 * 60_000;
 const RACE_LOBBY_POINTS = 10;
@@ -19,15 +26,19 @@ export function roomSnapshot(room, now = Date.now()) {
     name: p.robotname,
     time: Number.isFinite(p.time) ? p.time : null,
     prize: Number.isFinite(p.prize) ? p.prize : 0,
+    loaded: !!p.loaded,
   }));
+  const status = room.settled ? "done" : room.phase || "waiting";
   return {
     id: room.id,
     track: room.track,
     league: room.league,
     public: true,
-    startAt: room.startAt,
+    startAt: room.startAt || 0,
+    waitUntil: room.waitUntil || 0,
+    loadDeadline: room.loadDeadline || 0,
     now,
-    status: room.settled ? "done" : now < room.startAt ? "waiting" : "racing",
+    status,
     playerCount: players.length,
     players,
     results: room.results || [],
@@ -43,10 +54,39 @@ export class RaceLobby {
     this.timer.unref?.();
   }
 
+  /** Advance a room's phase from the server clock (waiting -> loading -> countdown -> racing -> done). */
+  tick(room, now = Date.now()) {
+    if (room.settled) {
+      room.phase = "done";
+      return;
+    }
+    if (room.phase === "waiting" && now >= room.waitUntil) {
+      room.phase = "loading";
+      room.loadDeadline = now + RACE_LOAD_TIMEOUT_MS;
+      this.log(`race lobby: ${room.id} loading (${room.players.size} players)`);
+    }
+    if (room.phase === "loading") {
+      const players = [...room.players.values()];
+      const allLoaded = players.length > 0 && players.every((p) => p.loaded);
+      if (allLoaded || now >= room.loadDeadline) {
+        room.phase = "countdown";
+        room.startAt = now + RACE_COUNTDOWN_MS;
+        this.log(`race lobby: ${room.id} countdown startAt=${room.startAt} (${players.filter((p) => p.loaded).length}/${players.length} loaded)`);
+      }
+    }
+    if (room.phase === "countdown" && now >= room.startAt) {
+      room.phase = "racing";
+    }
+    if (room.phase === "racing" && now > room.startAt + RACE_LOBBY_FINISH_MS) {
+      this.settle(room);
+      room.phase = "done";
+    }
+  }
+
   cleanup(now = Date.now()) {
     for (const [id, room] of this.rooms) {
-      if (!room.settled && now > room.startAt + RACE_LOBBY_FINISH_MS) this.settle(room);
-      if (now > room.startAt + RACE_LOBBY_TTL_MS) this.rooms.delete(id);
+      this.tick(room, now);
+      if (now > room.waitUntil + RACE_LOBBY_TTL_MS) this.rooms.delete(id);
     }
   }
 
@@ -54,32 +94,62 @@ export class RaceLobby {
   list(now = Date.now()) {
     this.cleanup(now);
     return [...this.rooms.values()]
-      .filter((room) => !room.settled && now < room.startAt && room.players.size > 0)
-      .sort((a, b) => a.startAt - b.startAt)
+      .filter((room) => !room.settled && room.phase === "waiting" && room.players.size > 0)
+      .sort((a, b) => a.waitUntil - b.waitUntil)
       .map((room) => roomSnapshot(room, now));
   }
 
-  enter({ member, robot, track, league }, now = Date.now()) {
+  /** A racer's effective robot parts (regular robot, or the chosen racing setup slot). */
+  racerRobot(robot, slot, league) {
+    const slots = { ram: [], torn: [], hjul: [], motor: [], batteri: [], vapen: [] };
+    let pos = [];
+    try {
+      const r = parseRobot(robot.propertyList);
+      for (const k of Object.keys(slots)) slots[k] = [...(r.slots[k] || [])];
+      pos = [...(r.wpnPos || [])];
+    } catch { /* never-saved robot: no parts */ }
+    const s = Number(slot);
+    if (Number.isFinite(s) && s >= 1) {
+      const setup = setupOf(this.store, robot.robotid, league, s);
+      if (setup) {
+        if (setup.ram) slots.ram = [setup.ram];
+        if (setup.hjul) slots.hjul = [setup.hjul];
+        if (setup.motor) slots.motor = [setup.motor];
+        if (setup.batteri) slots.batteri = [setup.batteri];
+        slots.torn = setup.torn ? [setup.torn] : [];
+      }
+    }
+    let parts = [...slots.ram, ...slots.torn, ...slots.hjul, ...slots.motor, ...slots.batteri, ...slots.vapen];
+    // Never-saved robots race as the client's default test robot (main.ts offlineRobot).
+    if (!parts.length) {
+      parts = ["r1", "h2", "ma1", "b1", "v6"];
+      pos = ["f"];
+    }
+    return { parts, pos, map: robot.map || "" };
+  }
+
+  enter({ member, robot, track, league, slot }, now = Date.now()) {
     this.cleanup(now);
     const trackKey = String(track || "").trim().toLowerCase();
     const lg = String(league || "Beginner");
     if (!trackKey || trackKey.length > 64) return { ok: false, status: 400, error: "bad track" };
-    const matches = (room) => !room.settled && now < room.startAt && room.track.toLowerCase() === trackKey && room.league === lg && (room.players.has(robot.robotid) || room.players.size < RACE_LOBBY_MAX_PLAYERS);
+    const matches = (room) => !room.settled && room.phase === "waiting" && room.track.toLowerCase() === trackKey && room.league === lg && (room.players.has(robot.robotid) || room.players.size < RACE_LOBBY_MAX_PLAYERS);
     // Reuse the room this robot is already in, else the first open matching room.
     const existing = [...this.rooms.values()]
       .filter(matches)
-      .sort((a, b) => Number(b.players.has(robot.robotid)) - Number(a.players.has(robot.robotid)) || a.startAt - b.startAt)[0];
+      .sort((a, b) => Number(b.players.has(robot.robotid)) - Number(a.players.has(robot.robotid)) || a.waitUntil - b.waitUntil)[0];
     // One waiting room per robot: leave any other waiting room.
     for (const old of [...this.rooms.values()]) {
       if (old === existing) continue;
+      if (old.settled || old.phase !== "waiting") continue;
       const p = old.players.get(robot.robotid);
-      if (p && p.memberId === member.id && !old.settled) {
+      if (p && p.memberId === member.id) {
         old.players.delete(robot.robotid);
         if (old.players.size === 0) this.rooms.delete(old.id);
       }
     }
     const room = existing || this.createRoom(track, lg, now);
-    this.addPlayer(room, member, robot);
+    this.addPlayer(room, member, robot, slot);
     this.log(`race lobby: ${robot.robotname} entered ${room.id} (${room.track} ${room.league}, ${room.players.size} players)`);
     return { ok: true, room: roomSnapshot(room, now) };
   }
@@ -94,7 +164,10 @@ export class RaceLobby {
       league,
       public: true,
       createdAt: now,
-      startAt: now + RACE_LOBBY_WAIT_MS,
+      waitUntil: now + RACE_LOBBY_WAIT_MS,
+      phase: "waiting",
+      startAt: 0,
+      loadDeadline: 0,
       settled: false,
       results: null,
       players: new Map(),
@@ -104,26 +177,29 @@ export class RaceLobby {
     return room;
   }
 
-  addPlayer(room, member, robot) {
+  addPlayer(room, member, robot, slot = 0) {
+    const prev = room.players.get(robot.robotid);
     room.players.set(robot.robotid, {
       robotid: robot.robotid,
       memberId: member.id,
       robotname: robot.robotname,
-      time: null,
-      finishedAt: null,
-      prize: 0,
-      awarded: false,
+      time: prev ? prev.time : null,
+      finishedAt: prev ? prev.finishedAt : null,
+      prize: prev ? prev.prize : 0,
+      awarded: prev ? prev.awarded : false,
+      loaded: prev ? prev.loaded : false,
+      robot: this.racerRobot(robot, slot, room.league),
     });
   }
 
-  join({ member, robot, room: roomId }, now = Date.now()) {
+  join({ member, robot, room: roomId, slot }, now = Date.now()) {
     this.cleanup(now);
     const room = this.rooms.get(String(roomId || ""));
     if (!room) return { ok: false, status: 404, error: "race not found" };
     if (room.settled) return { ok: false, status: 409, error: "race already finished" };
-    if (now >= room.startAt) return { ok: false, status: 409, error: "race already started" };
+    if (room.phase !== "waiting") return { ok: false, status: 409, error: "race already started" };
     if (!room.players.has(robot.robotid) && room.players.size >= RACE_LOBBY_MAX_PLAYERS) return { ok: false, status: 409, error: "race is full" };
-    this.addPlayer(room, member, robot);
+    this.addPlayer(room, member, robot, slot);
     this.log(`race lobby: ${robot.robotname} joined ${room.id} (${room.players.size} players)`);
     return { ok: true, room: roomSnapshot(room, now) };
   }
@@ -135,18 +211,41 @@ export class RaceLobby {
     if (p && p.memberId === member.id) {
       room.players.delete(robot.robotid);
       if (room.players.size === 0 && !room.settled) this.rooms.delete(room.id);
+      else this.tick(room, now);
     }
     return { ok: true, room: this.rooms.has(room.id) ? roomSnapshot(room, now) : null };
+  }
+
+  /** A racer reports that its map is loaded. The server counts it towards the synchronized countdown. */
+  ready({ member, robot, room: roomId }, now = Date.now()) {
+    this.cleanup(now);
+    const room = this.rooms.get(String(roomId || ""));
+    if (!room) return { ok: false, status: 404, error: "race not found" };
+    const player = room.players.get(robot.robotid);
+    if (!player || player.memberId !== member.id) return { ok: false, status: 403, error: "forbidden" };
+    if (!player.loaded) {
+      player.loaded = true;
+      player.loadedAt = now;
+      this.log(`race lobby: ${player.robotname} loaded ${room.id} (${[...room.players.values()].filter((p) => p.loaded).length}/${room.players.size})`);
+    }
+    this.tick(room, now);
+    return { ok: true, room: roomSnapshot(room, now) };
+  }
+
+  /** One racer's robot look (parts and paint map) for opponents' ghost cars. */
+  robot(roomId, robotid, now = Date.now()) {
+    this.cleanup(now);
+    const room = this.rooms.get(String(roomId || ""));
+    if (!room) return null;
+    const p = room.players.get(Number(robotid));
+    if (!p || !p.robot) return null;
+    return { robotid: p.robotid, name: p.robotname, parts: p.robot.parts, pos: p.robot.pos, map: p.robot.map };
   }
 
   state(roomId, now = Date.now()) {
     this.cleanup(now);
     const room = this.rooms.get(String(roomId || ""));
     if (!room) return null;
-    if (!room.settled && now > room.startAt + RACE_LOBBY_TTL_MS) {
-      this.rooms.delete(room.id);
-      return null;
-    }
     return roomSnapshot(room, now);
   }
 
@@ -182,6 +281,7 @@ export class RaceLobby {
     if (!room.settled && [...room.players.values()].every((p) => Number.isFinite(p.time))) {
       this.settle(room);
     }
+    this.tick(room, now);
     return { ok: true, room: roomSnapshot(room, now) };
   }
 
@@ -189,6 +289,7 @@ export class RaceLobby {
     const room = this.rooms.get(String(roomId || ""));
     if (!room) return { ok: false, status: 404, error: "race not found" };
     if (room.settled) return { ok: true };
+    this.tick(room, now);
     const player = room.players.get(robot.robotid);
     if (!player || player.memberId !== member.id) return { ok: false, status: 403, error: "forbidden" };
     const hh = Number(h);
@@ -242,6 +343,7 @@ export class RaceLobby {
     }
     room.results = results;
     room.settled = true;
+    room.phase = "done";
     if (changed) this.store.save();
   }
 }
