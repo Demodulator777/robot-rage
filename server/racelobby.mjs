@@ -65,6 +65,7 @@ export class RaceLobby {
       room.phase = "loading";
       room.loadDeadline = now + RACE_LOAD_TIMEOUT_MS;
       this.log(`race lobby: ${room.id} loading (${room.players.size} players)`);
+      this.broadcastGhost(room, this.stateMessage(room, now), null);
     }
     if (room.phase === "loading") {
       let players = [...room.players.values()];
@@ -87,10 +88,12 @@ export class RaceLobby {
         room.phase = "countdown";
         room.startAt = now + RACE_COUNTDOWN_MS;
         this.log(`race lobby: ${room.id} countdown startAt=${room.startAt} (${players.length}/${players.length} loaded)`);
+        this.broadcastGhost(room, this.stateMessage(room, now), null);
       }
     }
     if (room.phase === "countdown" && now >= room.startAt) {
       room.phase = "racing";
+      this.broadcastGhost(room, this.stateMessage(room, now), null);
     }
     if (room.phase === "racing" && now > room.startAt + RACE_LOBBY_FINISH_MS) {
       this.settle(room);
@@ -124,6 +127,12 @@ export class RaceLobby {
       if (rid === exceptRobotid || ws.readyState !== 1) continue;
       try { ws.send(text); } catch { /* closing */ }
     }
+  }
+
+  /** Compact room state pushed over the ghost socket (clients no longer poll the HTTP state). */
+  stateMessage(room, now = Date.now()) {
+    const snap = roomSnapshot(room, now);
+    return { t: "state", status: snap.status, startAt: snap.startAt, now, players: snap.players, results: snap.results };
   }
 
   /** Public rooms still waiting for players. */
@@ -342,9 +351,11 @@ export class RaceLobby {
       }
     }
     if (changed) this.store.save();
-    // Settle once every player has finished.
+    // Settle once every player has finished; otherwise push the updated standings.
     if (!room.settled && [...room.players.values()].every((p) => Number.isFinite(p.time))) {
       this.settle(room);
+    } else {
+      this.broadcastGhost(room, this.stateMessage(room, now), null);
     }
     this.tick(room, now);
     return { ok: true, room: roomSnapshot(room, now) };
@@ -371,7 +382,8 @@ export class RaceLobby {
       at: now,
     };
     room.positions.set(robot.robotid, pos);
-    this.broadcastGhost(room, { t: "p", ...pos }, robot.robotid);
+    // Compact array payload: [robotid, h, v, r, sendTime].
+    this.broadcastGhost(room, { t: "p", d: [pos.robotid, pos.h, pos.v, pos.r, pos.at] }, robot.robotid);
     return { ok: true };
   }
 
@@ -386,8 +398,13 @@ export class RaceLobby {
     const old = room.ghostSockets.get(robot.robotid);
     if (old && old !== ws) { try { old.close(4000, "replaced"); } catch { /* gone */ } }
     room.ghostSockets.set(robot.robotid, ws);
-    const positions = [...room.positions.values()].filter((p) => p.robotid !== robot.robotid && now - p.at < 10_000);
-    try { ws.send(JSON.stringify({ t: "snapshot", positions, now })); } catch { /* closing */ }
+    const positions = [...room.positions.values()]
+      .filter((p) => p.robotid !== robot.robotid && now - p.at < 10_000)
+      .map((p) => [p.robotid, p.h, p.v, p.r, p.at]);
+    try {
+      ws.send(JSON.stringify({ t: "snapshot", positions, now }));
+      ws.send(JSON.stringify(this.stateMessage(room, now)));
+    } catch { /* closing */ }
     return { ok: true, room };
   }
 
@@ -436,6 +453,7 @@ export class RaceLobby {
     room.results = results;
     room.settled = true;
     room.phase = "done";
+    this.broadcastGhost(room, this.stateMessage(room), null);
     this.broadcastGhost(room, { t: "done" }, null);
     this.closeGhostSockets(room);
     if (changed) this.store.save();

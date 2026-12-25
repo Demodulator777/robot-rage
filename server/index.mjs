@@ -1591,8 +1591,9 @@ server.on("upgrade", (req, socket, head) => {
         ws.on("message", (data) => {
           let msg;
           try { msg = JSON.parse(data.toString("utf8")); } catch { return; }
-          if (!msg || typeof msg !== "object" || msg.t !== "p") return;
-          raceLobby.updatePosition({ member: who.member, robot: who.robot, room: params.room, h: msg.h, v: msg.v, r: msg.r });
+          if (!msg || typeof msg !== "object" || msg.t !== "p" || !Array.isArray(msg.d)) return;
+          const [h, v, r] = msg.d;
+          raceLobby.updatePosition({ member: who.member, robot: who.robot, room: params.room, h, v, r });
         });
         ws.on("close", () => raceLobby.detachGhost(params.room, who.robot.robotid, ws));
         return;

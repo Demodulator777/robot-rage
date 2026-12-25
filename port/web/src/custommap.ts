@@ -18,12 +18,13 @@
 // VectorToPoint divides by 4). The floor is at the robot's ground height, z = -530.
 
 import { G, member, sendSprite, sprite, the } from './director';
-import { dot } from './director/api';
+import { dot, player } from './director/api';
+import { cycleHooks } from './director/player';
 import { sym, vector } from './lingo';
 import { DImage } from './director/image';
 import { newMember, type BitmapMember } from './director/members';
 import type { Model, Shockwave3dMember } from './director/s3d';
-import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, submitRaceTime, raceIdentity, engineLeague, getRaceLobbyRoom, markRaceReady, pingRaceLoading, getRaceRobot, submitRaceLobbyResult, submitRacePosition, getRacePositions, FENCE_OFFSET, FENCE_WIDTH, KERB_HEIGHT, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague, type RaceLobbyRoom } from './mapdata';
+import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, submitRaceTime, raceIdentity, engineLeague, markRaceReady, pingRaceLoading, getRaceRobot, submitRaceLobbyResult, FENCE_OFFSET, FENCE_WIDTH, KERB_HEIGHT, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague, type RaceLobbyRoom } from './mapdata';
 import * as THREE from 'three';
 import { raceEnvironment } from './raceenv';
 import { applyPaintMap, buildRobot, setFallBounds, setFallFloor, type RobotDescription } from './robot';
@@ -265,22 +266,22 @@ let hudStyle: HTMLStyleElement | null = null;
 let postRaceOverlay: HTMLDivElement | null = null;
 let postRaceResults: HTMLDivElement | null = null;
 let lastLobbyRoom: RaceLobbyRoom | null = null;
-let lobbyPoll: number | undefined;
 let postRaceShown = false;
 
 // Ghost cars for multiplayer races: other racers' robots rendered translucently.
 let ghostRoomId: string | null = null;
-let ghostTimer: number | undefined;
 const ghosts = new Map<number, THREE.Group>();
 interface GhostSample { h: number; v: number; r: number; t: number; }
+/** Compact position wire format: [robotid, h, v, r, sendTime]. */
+type GhostPosTuple = [number, number, number, number, number?];
 const ghostHistory = new Map<number, GhostSample[]>();
+const ghostSpins = new Map<number, { wheels: THREE.Group[]; lastH: number | null; lastV: number | null }>();
 const ghostLooks = new Map<number, { parts: string[]; pos: string[]; map: string }>();
 const ghostPending = new Set<number>();
 const ghostChassis = new Map<string, Promise<W3dMember | null>>();
-let ghostStateTimer: number | undefined;
 let ghostSocket: WebSocket | null = null;
-let ghostSendTimer: number | undefined;
 let ghostReconnectTimer: number | undefined;
+let ghostSentCycle = -1;
 let raceReadySent = false;
 let racePingTimer: number | undefined;
 let raceUnloadHooked = false;
@@ -322,12 +323,11 @@ let lapTopSeq = 0;
 
 /** Clear the lap count (a new map or a new match). The saved best lap stays. */
 export function closePostRace() {
-  if (postRaceOverlay) { postRaceOverlay.remove(); postRaceOverlay = null; postRaceResults = null; stopLobbyPoll(); }
+  if (postRaceOverlay) { postRaceOverlay.remove(); postRaceOverlay = null; postRaceResults = null; }
 }
 
 /** Close the live ghost channel and stop its timers. */
 function stopGhostSocket() {
-  if (ghostSendTimer !== undefined) { clearInterval(ghostSendTimer); ghostSendTimer = undefined; }
   if (ghostReconnectTimer !== undefined) { clearTimeout(ghostReconnectTimer); ghostReconnectTimer = undefined; }
   if (ghostRaf !== undefined) { cancelAnimationFrame(ghostRaf); ghostRaf = undefined; }
   const ws = ghostSocket;
@@ -341,12 +341,11 @@ function stopGhostSocket() {
 
 export function resetLapRace() {
   stopGhostSocket();
-  if (ghostTimer !== undefined) { clearTimeout(ghostTimer); ghostTimer = undefined; }
-  if (ghostStateTimer !== undefined) { clearInterval(ghostStateTimer); ghostStateTimer = undefined; }
   if (racePingTimer !== undefined) { clearInterval(racePingTimer); racePingTimer = undefined; }
   for (const g of ghosts.values()) g.parent?.remove(g);
   ghosts.clear();
   ghostHistory.clear();
+  ghostSpins.clear();
   ghostJitter.length = 0;
   ghostLooks.clear();
   ghostPending.clear();
@@ -358,7 +357,6 @@ export function resetLapRace() {
   lapTopMap = '';
   lapTopSeq++;
   postRaceShown = false;
-  if (lobbyPoll !== undefined) { clearInterval(lobbyPoll); lobbyPoll = undefined; }
   postRaceResults = null;
   lastLobbyRoom = null;
   if (postRaceOverlay) { postRaceOverlay.remove(); postRaceOverlay = null; }
@@ -371,12 +369,11 @@ export function resetLapRace() {
 /** Remove the race HUD, board and countdown from the page (leaving the race). */
 export function cleanupLapRace() {
   stopGhostSocket();
-  if (ghostTimer !== undefined) { clearTimeout(ghostTimer); ghostTimer = undefined; }
-  if (ghostStateTimer !== undefined) { clearInterval(ghostStateTimer); ghostStateTimer = undefined; }
   if (racePingTimer !== undefined) { clearInterval(racePingTimer); racePingTimer = undefined; }
   for (const g of ghosts.values()) g.parent?.remove(g);
   ghosts.clear();
   ghostHistory.clear();
+  ghostSpins.clear();
   ghostJitter.length = 0;
   ghostLooks.clear();
   ghostPending.clear();
@@ -428,7 +425,6 @@ function showPostRaceOverlay() {
         overlay.remove();
         postRaceOverlay = null;
         postRaceResults = null;
-        stopLobbyPoll();
         openRacing();
         return;
       }
@@ -461,7 +457,7 @@ function showPostRaceOverlay() {
   close.type = 'button';
   close.textContent = 'Close';
   close.style.cssText = 'padding:9px 18px;border:1px solid rgba(0,255,255,0.3);background:rgba(0,20,30,0.6);color:#9fe9f5;cursor:pointer;font:700 13px/1 ui-monospace,Consolas,monospace;letter-spacing:0.08em;text-transform:uppercase;';
-  close.addEventListener('click', () => { overlay.remove(); postRaceOverlay = null; postRaceResults = null; stopLobbyPoll(); });
+  close.addEventListener('click', () => { overlay.remove(); postRaceOverlay = null; postRaceResults = null; });
   row.append(again, racing, garage, close);
   box.append(title, results, row);
   overlay.append(box);
@@ -470,15 +466,10 @@ function showPostRaceOverlay() {
       overlay.remove();
       postRaceOverlay = null;
       postRaceResults = null;
-      stopLobbyPoll();
     }
   });
   document.body.append(overlay);
   postRaceOverlay = overlay;
-}
-
-function stopLobbyPoll() {
-  if (lobbyPoll !== undefined) { clearInterval(lobbyPoll); lobbyPoll = undefined; }
 }
 
 /** Render a public race room's standings in the post-race box. */
@@ -643,13 +634,7 @@ async function sendLobbyResult(roomId: string, time: number) {
     const id = raceIdentity();
     const room = await submitRaceLobbyResult(roomId, id.session, id.robotid, time);
     renderLobbyResults(room);
-    if (room && room.status !== 'done' && lobbyPoll === undefined) {
-      lobbyPoll = window.setInterval(async () => {
-        const next = await getRaceLobbyRoom(roomId);
-        renderLobbyResults(next);
-        if (next && next.status === 'done') stopLobbyPoll();
-      }, 1500);
-    }
+    // Later room changes (other racers finishing, final results) arrive over the ghost socket.
   } catch { /* ignore */ }
 }
 
@@ -751,6 +736,17 @@ async function createGhost(rid: number, roomId: string, look: { parts: string[];
   rot.name = 'ghost' + rid;
   world.world.obj.add(rot);
   ghosts.set(rid, rot);
+  // Wheels roll as the ghost moves. The original wheel scripts spin the first models of
+  // the wheel part's model list by the robot's speed each frame (h1 only in matches).
+  const wheelId = rd.hjul[0];
+  const wheelCount = ({ h1: 2, h2: 4, h3: 6, h4: 4, h5: 6 } as Record<string, number>)[wheelId] ?? 0;
+  const wheels = wheelCount
+    ? (parts[wheelId]?.model ?? [])
+        .map((m) => model.models.get((m + suffix).toLowerCase()))
+        .filter((g): g is THREE.Group => !!g)
+        .slice(0, wheelCount)
+    : [];
+  ghostSpins.set(rid, { wheels, lastH: null, lastV: null });
   return rot;
 }
 
@@ -831,16 +827,30 @@ function updateGhosts() {
   const now = Date.now();
   for (const [rid, g] of ghosts) {
     if (!g) continue;
+    const spin = ghostSpins.get(rid);
     const hist = ghostHistory.get(rid);
-    if (!hist || !hist.length) { g.visible = false; continue; }
+    if (!hist || !hist.length) { g.visible = false; if (spin) { spin.lastH = null; spin.lastV = null; } continue; }
     const last = hist[hist.length - 1];
-    if (now - last.t > 5000) { g.visible = false; continue; }
+    if (now - last.t > 5000) { g.visible = false; if (spin) { spin.lastH = null; spin.lastV = null; } continue; }
     g.visible = true;
     const renderTime = now - GHOST_RENDER_DELAY;
     const s = sampleGhost(hist, renderTime);
     if (g.position) g.position.set(stageX(s.h), baseY, stageZ(s.v));
     // The robot's 3D group is rotated by its parent: world Y = -angle + 90.
     if (g.rotation) g.rotation.y = ((-Number(s.r) + 90) * Math.PI) / 180;
+    // Roll the wheels by the distance moved since the last drawn frame. One map pixel
+    // is 4 robot units and the game turns wheels by about 2.5 degrees per unit.
+    if (spin && spin.wheels.length) {
+      if (spin.lastH !== null && spin.lastV !== null) {
+        const d = Math.hypot(s.h - spin.lastH, s.v - spin.lastV);
+        if (d > 0 && d < 100) {
+          const turn = (10 * d * Math.PI) / 180;
+          for (const w of spin.wheels) w.rotateX(turn);
+        }
+      }
+      spin.lastH = s.h;
+      spin.lastV = s.v;
+    }
     g.updateMatrix();
     g.updateMatrixWorld(true);
   }
@@ -859,40 +869,46 @@ function startGhostFrames() {
   if (ghostRaf === undefined && typeof requestAnimationFrame !== 'undefined') ghostRaf = requestAnimationFrame(ghostFrame);
 }
 
-/** Feed opponent position samples into the ghost history (live push or HTTP fallback). */
-function ingestGhostPositions(list: { robotid: number; name?: string; h: number; v: number; r: number; at?: number }[], recv: number) {
+/** Feed opponent position samples (compact arrays) into the ghost history. */
+function ingestGhostPositions(list: GhostPosTuple[], recv: number) {
   const roomId = ghostRoomId;
   if (!roomId) return;
   const myId = raceIdentity().robotid;
   for (const p of list) {
-    if (!p || p.robotid === myId) continue;
-    const hist = ghostHistory.get(p.robotid) ?? [];
+    if (!Array.isArray(p)) continue;
+    const rid = Number(p[0]);
+    const h = Number(p[1]);
+    const v = Number(p[2]);
+    const r = Number(p[3]);
+    const at = Number.isFinite(p[4]) ? Number(p[4]) : undefined;
+    if (!Number.isFinite(rid) || rid === myId || !Number.isFinite(h) || !Number.isFinite(v)) continue;
+    const hist = ghostHistory.get(rid) ?? [];
     const last = hist.length ? hist[hist.length - 1] : null;
-    let t = ghostSampleTime(recv, p.at);
+    let t = ghostSampleTime(recv, at);
     if (last && t <= last.t) t = last.t + 0.01;
     // Drop history on a real teleport / long gap so we do not interpolate across it.
-    if (last && (Math.hypot(p.h - last.h, p.v - last.v) > 200 || t - last.t > 2000)) {
+    if (last && (Math.hypot(h - last.h, v - last.v) > 200 || t - last.t > 2000)) {
       hist.length = 0;
     }
-    hist.push({ h: p.h, v: p.v, r: p.r, t });
+    hist.push({ h, v, r: Number.isFinite(r) ? r : 0, t });
     while (hist.length > 60) hist.shift();
     while (hist.length > 1 && t - hist[0].t > 2000) hist.shift();
-    ghostHistory.set(p.robotid, hist);
-    if (!ghosts.has(p.robotid) && !ghostPending.has(p.robotid)) {
-      ghostPending.add(p.robotid);
+    ghostHistory.set(rid, hist);
+    if (!ghosts.has(rid) && !ghostPending.has(rid)) {
+      ghostPending.add(rid);
       void (async () => {
         try {
-          let look = ghostLooks.get(p.robotid);
+          let look = ghostLooks.get(rid);
           if (!look) {
-            const got = await getRaceRobot(roomId, p.robotid);
+            const got = await getRaceRobot(roomId, rid);
             if (got) {
               look = { parts: got.parts, pos: got.pos, map: got.map };
-              ghostLooks.set(p.robotid, look);
+              ghostLooks.set(rid, look);
             }
           }
-          if (look && ghostRoomId === roomId && !ghosts.has(p.robotid)) await createGhost(p.robotid, roomId, look);
+          if (look && ghostRoomId === roomId && !ghosts.has(rid)) await createGhost(rid, roomId, look);
         } finally {
-          ghostPending.delete(p.robotid);
+          ghostPending.delete(rid);
         }
       })();
     }
@@ -925,7 +941,7 @@ function sendGhostPosition(ws: WebSocket) {
   if (ws.readyState !== WebSocket.OPEN) return;
   const pose = localRacePose();
   if (!pose) return;
-  try { ws.send(JSON.stringify({ t: 'p', h: pose.h, v: pose.v, r: pose.r })); } catch { /* closing */ }
+  try { ws.send(JSON.stringify({ t: 'p', d: [pose.h, pose.v, pose.r] })); } catch { /* closing */ }
 }
 
 /** Live ghost channel: send our position and receive opponents' positions as they move. */
@@ -940,13 +956,9 @@ function connectGhostSocket(roomId: string) {
   ghostSocket = ws;
   ws.onopen = () => {
     if (ghostSocket !== ws || ghostRoomId !== roomId) { try { ws.close(); } catch { /* gone */ } return; }
-    if (ghostTimer !== undefined) { clearTimeout(ghostTimer); ghostTimer = undefined; }
     if (ghostReconnectTimer !== undefined) { clearTimeout(ghostReconnectTimer); ghostReconnectTimer = undefined; }
+    ghostSentCycle = player ? player.frameCycles : -1;
     sendGhostPosition(ws);
-    if (ghostSendTimer !== undefined) clearInterval(ghostSendTimer);
-    ghostSendTimer = window.setInterval(() => {
-      if (ghostSocket === ws) sendGhostPosition(ws);
-    }, 16);
   };
   ws.onmessage = (e) => {
     if (ghostSocket !== ws || ghostRoomId !== roomId) return;
@@ -955,23 +967,49 @@ function connectGhostSocket(roomId: string) {
     if (!msg || typeof msg !== 'object') return;
     if (msg.t === 'snapshot' && Array.isArray(msg.positions)) {
       ingestGhostPositions(msg.positions, Date.now());
-    } else if (msg.t === 'p') {
-      ingestGhostPositions([msg], Date.now());
+    } else if (msg.t === 'p' && Array.isArray(msg.d)) {
+      ingestGhostPositions([msg.d], Date.now());
+    } else if (msg.t === 'state') {
+      const now = Date.now();
+      const id = raceIdentity();
+      const players = Array.isArray(msg.players) ? msg.players : [];
+      const status = String(msg.status || 'waiting');
+      raceServer = {
+        status,
+        startAt: Number(msg.startAt) || 0,
+        offset: (Number(msg.now) || now) - now,
+        at: now,
+        present: !id.robotid || players.some((p: { robotid?: number }) => p?.robotid === id.robotid),
+      };
+      const room = {
+        id: roomId,
+        track: '',
+        league: '',
+        public: true,
+        startAt: Number(msg.startAt) || 0,
+        waitUntil: 0,
+        loadDeadline: 0,
+        now,
+        status,
+        playerCount: players.length,
+        players,
+        results: Array.isArray(msg.results) ? msg.results : [],
+      } as unknown as RaceLobbyRoom;
+      renderLobbyResults(room);
     } else if (msg.t === 'l') {
       const rid = Number(msg.robotid);
       const g = ghosts.get(rid);
       if (g) g.parent?.remove(g);
       ghosts.delete(rid);
       ghostHistory.delete(rid);
+      ghostSpins.delete(rid);
       updateGhosts();
     }
   };
   ws.onclose = () => {
     if (ghostSocket === ws) ghostSocket = null;
-    if (ghostSendTimer !== undefined) { clearInterval(ghostSendTimer); ghostSendTimer = undefined; }
     if (ghostRoomId !== roomId || (lapRace && (lapRace as any).finished)) return;
-    // Fall back to HTTP polling and retry the socket shortly.
-    if (ghostTimer === undefined) ghostTimer = window.setTimeout(() => void ghostSync(), 0);
+    // No HTTP fallback: wait for the socket to come back and reconnect.
     if (ghostReconnectTimer === undefined) {
       ghostReconnectTimer = window.setTimeout(() => {
         ghostReconnectTimer = undefined;
@@ -980,52 +1018,6 @@ function connectGhostSocket(roomId: string) {
     }
   };
   ws.onerror = () => { /* close follows */ };
-}
-
-async function ghostSync() {
-  const roomId = ghostRoomId;
-  if (!roomId) { ghostTimer = undefined; return; }
-  if (ghostSocket && ghostSocket.readyState === WebSocket.OPEN) { ghostTimer = undefined; return; }
-  if (lapRace && (lapRace as any).finished) {
-    stopGhostSocket();
-    if (ghostTimer !== undefined) { clearTimeout(ghostTimer); ghostTimer = undefined; }
-    if (ghostStateTimer !== undefined) { clearInterval(ghostStateTimer); ghostStateTimer = undefined; }
-    return;
-  }
-  const syncStart = Date.now();
-  try {
-    const id = raceIdentity();
-    const pose = localRacePose();
-    if (pose) {
-      void submitRacePosition(id.session, id.robotid, roomId, pose.h, pose.v, pose.r);
-    }
-    const list = await getRacePositions(roomId);
-    if (ghostRoomId !== roomId) return;
-    // A failed request (rate limit, timeout) must not clear the ghosts.
-    if (list) ingestGhostPositions(list, Date.now());
-  } finally {
-    const roomId2 = ghostRoomId;
-    const finished = !!(lapRace && (lapRace as any).finished);
-    const live = !!(ghostSocket && ghostSocket.readyState === WebSocket.OPEN);
-    if (roomId2 === roomId && !finished && !live) {
-      const delay = Math.max(0, 100 - (Date.now() - syncStart));
-      ghostTimer = window.setTimeout(() => void ghostSync(), delay);
-    } else {
-      ghostTimer = undefined;
-    }
-  }
-}
-
-async function pollRaceState() {
-  const roomId = ghostRoomId;
-  if (!roomId) return;
-  const t0 = Date.now();
-  const room = await getRaceLobbyRoom(roomId);
-  const t1 = Date.now();
-  if (!room || ghostRoomId !== roomId) return;
-  const myId = raceIdentity().robotid;
-  const present = !myId || room.players.some((p) => p.robotid === myId);
-  raceServer = { status: room.status, startAt: room.startAt, offset: room.now - Math.round((t0 + t1) / 2), at: t1, present };
 }
 
 /** Tell the server this racer's map is loaded; retry until the server confirms. */
@@ -1083,11 +1075,18 @@ function startGhostSync() {
     raceReadySent = true;
     void sendRaceReady(roomId);
   }
-  void pollRaceState();
-  if (ghostTimer === undefined) ghostTimer = window.setTimeout(() => void ghostSync(), 0);
-  if (ghostStateTimer === undefined) ghostStateTimer = window.setInterval(() => void pollRaceState(), 250);
   connectGhostSocket(roomId);
 }
+
+// Send our position once per game frame cycle (after the physics step), not on a timer.
+cycleHooks.add(() => {
+  const ws = ghostSocket;
+  if (!ws || ws.readyState !== WebSocket.OPEN || !ghostRoomId || !player) return;
+  const cycle = player.frameCycles;
+  if (cycle === ghostSentCycle) return;
+  ghostSentCycle = cycle;
+  sendGhostPosition(ws);
+});
 
 function showCountdownText(text: string, small = false) {
   if (!countdownEl) {
@@ -1367,7 +1366,6 @@ export function updateLapRace() {
     st.shown = now;
     const leagueTag = `  [${st.league}]`;
     if (st.finished) {
-      if (ghostTimer !== undefined) { clearTimeout(ghostTimer); ghostTimer = undefined; }
       const totalMs = (st.raceEnd ?? now) - st.raceStart;
       lapHud.textContent = `Race complete!  Best ${formatLapTime(st.best ?? 0)}  Total ${formatLapTime(totalMs)}  (${st.target} laps)${leagueTag}`;
       if (!postRaceShown) {
