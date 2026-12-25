@@ -1444,6 +1444,8 @@ export interface RacingGarageRobot {
   regular: RegularGarageConfig;
   owned: string[];
   setups: Record<RaceLeague, (SavedRaceSetup | null)[]>;
+  raceCount?: number;
+  freeRacesRemaining?: number;
 }
 
 export interface RacingShopItem {

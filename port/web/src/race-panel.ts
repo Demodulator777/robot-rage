@@ -297,13 +297,16 @@ export function installRacing(player: Player) {
     const pendingBox = document.createElement('div');
     pendingBox.className = 'pending';
     pendingBox.id = 'race-pending';
+    const limitsBox = document.createElement('div');
+    limitsBox.className = 'pending';
+    limitsBox.id = 'race-limits';
     const lobbyBox = document.createElement('div');
     lobbyBox.className = 'lobby';
     lobbyBox.id = 'race-lobby';
     const boards = document.createElement('div');
     boards.className = 'boards';
     boards.id = 'race-boards';
-    dialog.replaceChildren(header, trackLine, hint, leagues, trackRow, startRow, lobbyBox, pendingBox, boards);
+    dialog.replaceChildren(header, trackLine, hint, leagues, trackRow, startRow, lobbyBox, pendingBox, limitsBox, boards);
   };
 
   const loadRecords = async () => {
@@ -378,6 +381,36 @@ export function installRacing(player: Player) {
     box.replaceChildren(...children);
   };
 
+  const loadLimits = async () => {
+    const box = dialog.querySelector('#race-limits');
+    if (!box) return;
+    const sid = sessionId();
+    const h = document.createElement('h3');
+    h.textContent = 'Daily races';
+    const children: HTMLElement[] = [h];
+    if (!sid) {
+      const sub = document.createElement('div'); sub.className = 'empty'; sub.textContent = 'Log in to see free races remaining.'; children.push(sub);
+    } else {
+      const garageRes = await getRacingGarage(sid);
+      if (garageRes.ok) {
+        for (const r of garageRes.data.robots) {
+          const row = document.createElement('div');
+          row.className = 'prow';
+          const name = document.createElement('span'); name.className = 'pname'; name.textContent = r.robotname || `Robot ${r.robotid}`;
+          const amt = document.createElement('span'); amt.className = 'pamt'; amt.textContent = `${r.freeRacesRemaining ?? 20} free races left today`;
+          row.append(name, amt);
+          children.push(row);
+        }
+        if (!garageRes.data.robots.length) {
+          const sub = document.createElement('div'); sub.className = 'empty'; sub.textContent = 'No robots.'; children.push(sub);
+        }
+      } else {
+        const sub = document.createElement('div'); sub.className = 'empty'; sub.textContent = 'Could not load race limits.'; children.push(sub);
+      }
+    }
+    box.replaceChildren(...children);
+  };
+
   const loadLobby = async () => {
     const box = dialog.querySelector('#race-lobby');
     if (!box) return;
@@ -419,7 +452,7 @@ export function installRacing(player: Player) {
     info = got;
     if (!selectedTrack) selectedTrack = got?.currentTrack || got?.track || racetrackNames()[0] || 'track';
     render();
-    await Promise.all([loadRecords(), loadPending(), loadLobby()]);
+    await Promise.all([loadRecords(), loadPending(), loadLobby(), loadLimits()]);
   };
 
   const showWaiting = (initial: RaceLobbyRoom, sid: string, robotId: string, setupSlot: number) => {
@@ -581,7 +614,10 @@ export function installRacing(player: Player) {
       updateType();
       typeRow.append(practiceBtn, publicBtn);
     }
-    const choices = [{ value: '', label: 'Test robot (Crusher)' }, ...robots.map((r) => ({ value: String(r.robotid), label: r.robotname }))];
+    const choices = [{ value: '', label: 'Test robot (Crusher)' }, ...robots.map((r) => {
+      const g = garage?.robots?.find((x) => x.robotid === r.robotid);
+      return { value: String(r.robotid), label: `${r.robotname} (${g?.freeRacesRemaining ?? 20} free races left)` };
+    })];
     const presetId = ((): string => { try { return localStorage.getItem('rr-race-preset-robot.' + raceLeague) || ''; } catch { return ''; } })();
     let robotId = choices.some((c) => c.value === presetId) ? presetId : '';
     let setupSlot = 0;

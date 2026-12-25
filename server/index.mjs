@@ -75,6 +75,7 @@ const MAPS_FILE = join(DATA_DIR, "maps.json");
 const LAPS_FILE = join(DATA_DIR, "laptimes.json");
 const RACES_FILE = join(DATA_DIR, "racetimes.json");
 const HOURLY_FILE = join(DATA_DIR, "racehourly.json");
+const FREE_RACES_PER_DAY = 20;
 const HOURLY_PRIZE = 100;
 const HOUR_MS = 60 * 60 * 1000;
 // Built-in tracks in the hourly rotation. Add more names here as new built-in tracks ship.
@@ -1126,9 +1127,11 @@ const server = createServer(async (req, res) => {
       if (!member) return send(res, 401, JSON.stringify({ error: "login required" }), { "Content-Type": "application/json" });
       const owned = store.robotsOf(member.id);
       const credits = owned[0] ? ledgerOf(owned[0]).money : 0;
+      const today = new Date().toISOString().slice(0, 10);
       const robots = owned.map((r) => {
         const regular = regularConfigOf(r);
-        return { robotid: r.robotid, robotname: r.robotname, regular, owned: ownedPartsOf(r), setups: setupsOf(store, r) };
+        const count = r.raceDay === today ? (Number(r.raceCount) || 0) : 0;
+        return { robotid: r.robotid, robotname: r.robotname, regular, owned: ownedPartsOf(r), setups: setupsOf(store, r), raceCount: count, freeRacesRemaining: Math.max(0, FREE_RACES_PER_DAY - count) };
       });
       const inventories = {};
       for (const r of owned) inventories[r.robotid] = inventoryOf(member, r.robotid);
