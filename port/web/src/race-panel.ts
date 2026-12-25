@@ -461,6 +461,7 @@ export function installRacing(player: Player) {
     let closed = false;
     let navigating = false;
     let lastPoll = 0;
+    let clockOffset = initial.now - Date.now();
     const overlay = document.createElement('div');
     overlay.className = 'race-waiting';
     const box = document.createElement('div');
@@ -487,7 +488,7 @@ export function installRacing(player: Player) {
     document.body.append(overlay);
     const render = () => {
       trackEl.textContent = `${room.track} · ${room.league} · ${room.playerCount} player${room.playerCount === 1 ? '' : 's'}`;
-      const left = Math.max(0, Math.ceil((room.startAt - Date.now()) / 1000));
+      const left = Math.max(0, Math.ceil((room.startAt - (Date.now() + clockOffset)) / 1000));
       countEl.textContent = left > 0 ? String(left) : 'GO!';
       playersEl.textContent = room.players.length ? room.players.map((p) => p.name).join(', ') : 'Waiting for players…';
     };
@@ -513,6 +514,7 @@ export function installRacing(player: Player) {
       p.set('rl', room.league);
       p.set('room', room.id);
       p.set('start', String(room.startAt));
+      p.set('offset', String(clockOffset));
       try { sessionStorage.removeItem('rr_race_session'); sessionStorage.removeItem('rr_race_robotid'); } catch { /* ignore */ }
       if (robotId) {
         try {
@@ -528,7 +530,7 @@ export function installRacing(player: Player) {
     };
     const tick = window.setInterval(async () => {
       if (closed) return;
-      if (Date.now() >= room.startAt - 12000) { go(); return; }
+      if (Date.now() + clockOffset >= room.startAt - 12000) { go(); return; }
       render();
       if (Date.now() - lastPoll < 1000) return;
       lastPoll = Date.now();
@@ -539,14 +541,15 @@ export function installRacing(player: Player) {
         window.alert('The race room closed.');
         return;
       }
+      clockOffset = next.now - Date.now();
       room = next;
-      if (Date.now() >= room.startAt - 12000) { go(); return; }
+      if (Date.now() + clockOffset >= room.startAt - 12000) { go(); return; }
       render();
     }, 250);
     cancel.addEventListener('click', () => void leave());
     waitingClose = stop;
     render();
-    if (Date.now() >= room.startAt - 12000) go();
+    if (Date.now() + clockOffset >= room.startAt - 12000) go();
   };
 
   const startRace = async (opts: { track?: string; league?: RaceLeague; room?: string } = {}) => {

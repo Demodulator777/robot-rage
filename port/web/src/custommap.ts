@@ -625,8 +625,10 @@ export function updateLapRace() {
           let countdownMs = 4000;
     try {
       const startAt = Number(new URLSearchParams(location.search).get('start'));
+      const offset = Number(new URLSearchParams(location.search).get('offset'));
+      const clockOffset = Number.isFinite(offset) ? offset : 0;
       if (Number.isFinite(startAt) && startAt > 0) {
-        const remaining = startAt - Date.now();
+        const remaining = startAt - (Date.now() + clockOffset);
         countdownMs = remaining > 0 ? Math.max(4000, remaining) : 4000;
       }
     } catch { /* ignore */ }
