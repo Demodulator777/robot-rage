@@ -1,8 +1,9 @@
 // Public racing rooms: a player joins or creates a room, the room waits 60 seconds
-// for more players, then enters the loading phase. Clients open the race map and
-// report when the map is loaded; when every player in the room has loaded (or the
-// load timeout passes), the server starts one synchronized 3,2,1,RAGE countdown for
-// all players at once (startAt = now + 4 seconds).
+// for more players, then enters the loading phase. Clients open the race map, ping
+// while it is loading and report when it is loaded. When every player in the room
+// has loaded, the server starts one synchronized 3,2,1,RAGE countdown for all
+// players at once (startAt = now + 4 seconds). A racer that stops pinging (closed
+// tab or crash) is dropped only after a long silence, never while still loading.
 // Each player races locally and submits a total time. Public rooms with at least two
 // players pay credits by rank: rank N of P players gets 10 * (P - N) credits (winner
 // gets 10 per opponent).
@@ -13,7 +14,7 @@ import { setupOf } from "./garages.mjs";
 
 export const RACE_LOBBY_WAIT_MS = 60_000;
 export const RACE_LOBBY_MAX_PLAYERS = 16;
-const RACE_LOAD_TIMEOUT_MS = 25_000;
+const RACE_LOAD_TIMEOUT_MS = 45_000;
 const RACE_COUNTDOWN_MS = 4_000;
 const RACE_LOBBY_FINISH_MS = 15 * 60_000;
 const RACE_LOBBY_TTL_MS = 30 * 60_000;
@@ -66,12 +67,26 @@ export class RaceLobby {
       this.log(`race lobby: ${room.id} loading (${room.players.size} players)`);
     }
     if (room.phase === "loading") {
-      const players = [...room.players.values()];
-      const allLoaded = players.length > 0 && players.every((p) => p.loaded);
-      if (allLoaded || now >= room.loadDeadline) {
+      let players = [...room.players.values()];
+      // Never start while a racer is still loading. Only racers that stopped pinging
+      // (closed tab or crash) are dropped, after a long silence.
+      if (now >= room.loadDeadline && players.some((p) => !p.loaded)) {
+        for (const p of players.filter((x) => !x.loaded)) {
+          room.players.delete(p.robotid);
+          room.positions.delete(p.robotid);
+          this.log(`race lobby: ${p.robotname} dropped from ${room.id} (map not loaded)`);
+        }
+        players = [...room.players.values()];
+        if (!players.length) {
+          this.rooms.delete(room.id);
+          this.log(`race lobby: ${room.id} closed (no racer loaded the map)`);
+          return;
+        }
+      }
+      if (players.length > 0 && players.every((p) => p.loaded)) {
         room.phase = "countdown";
         room.startAt = now + RACE_COUNTDOWN_MS;
-        this.log(`race lobby: ${room.id} countdown startAt=${room.startAt} (${players.filter((p) => p.loaded).length}/${players.length} loaded)`);
+        this.log(`race lobby: ${room.id} countdown startAt=${room.startAt} (${players.length}/${players.length} loaded)`);
       }
     }
     if (room.phase === "countdown" && now >= room.startAt) {
@@ -187,7 +202,7 @@ export class RaceLobby {
       finishedAt: prev ? prev.finishedAt : null,
       prize: prev ? prev.prize : 0,
       awarded: prev ? prev.awarded : false,
-      loaded: prev ? prev.loaded : false,
+      loaded: false,
       robot: this.racerRobot(robot, slot, room.league),
     });
   }
@@ -205,15 +220,36 @@ export class RaceLobby {
   }
 
   leave({ member, robot, room: roomId }, now = Date.now()) {
+    this.cleanup(now);
     const room = this.rooms.get(String(roomId || ""));
     if (!room) return { ok: true };
+    // Once the countdown starts the racer belongs to the race: leaving the page must
+    // not remove them from the room or from its results.
+    if (room.phase !== "waiting" && room.phase !== "loading") {
+      return { ok: true, room: roomSnapshot(room, now) };
+    }
     const p = room.players.get(robot.robotid);
     if (p && p.memberId === member.id) {
       room.players.delete(robot.robotid);
+      room.positions.delete(robot.robotid);
       if (room.players.size === 0 && !room.settled) this.rooms.delete(room.id);
       else this.tick(room, now);
     }
     return { ok: true, room: this.rooms.has(room.id) ? roomSnapshot(room, now) : null };
+  }
+
+  /** An unloaded racer is still loading its map: keep the room's load deadline open. */
+  loading({ member, robot, room: roomId }, now = Date.now()) {
+    this.cleanup(now);
+    const room = this.rooms.get(String(roomId || ""));
+    if (!room) return { ok: false, status: 404, error: "race not found" };
+    const player = room.players.get(robot.robotid);
+    if (!player || player.memberId !== member.id) return { ok: false, status: 403, error: "forbidden" };
+    if (!player.loaded && room.phase === "loading") {
+      room.loadDeadline = now + RACE_LOAD_TIMEOUT_MS;
+      player.loadingAt = now;
+    }
+    return { ok: true, room: roomSnapshot(room, now) };
   }
 
   /** A racer reports that its map is loaded. The server counts it towards the synchronized countdown. */

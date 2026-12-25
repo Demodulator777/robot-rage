@@ -1770,6 +1770,14 @@ export async function markRaceReady(sessionId: string, robotid: number, roomId: 
   }
 }
 
+/** While a racer's map is still loading, keep the room's load timeout open. */
+export async function pingRaceLoading(sessionId: string, robotid: number, roomId: string): Promise<void> {
+  if (!sessionId || !robotid || !roomId) return;
+  try {
+    await postJson('/race/lobby/loading', { sessionid: sessionId, robotid, room: roomId });
+  } catch { /* ignore */ }
+}
+
 /** One racer's robot parts and paint map, for opponents' ghost cars. */
 export async function getRaceRobot(
   roomId: string,

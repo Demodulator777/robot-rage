@@ -23,7 +23,7 @@ import { sym, vector } from './lingo';
 import { DImage } from './director/image';
 import { newMember, type BitmapMember } from './director/members';
 import type { Model, Shockwave3dMember } from './director/s3d';
-import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, submitRaceTime, raceIdentity, engineLeague, getRaceLobbyRoom, markRaceReady, getRaceRobot, submitRaceLobbyResult, submitRacePosition, getRacePositions, FENCE_OFFSET, FENCE_WIDTH, KERB_HEIGHT, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague, type RaceLobbyRoom } from './mapdata';
+import { MAP, defaultMap, findMap, mapExtents, mapFloorRects, getLapTimes, submitLapTime, submitRaceTime, raceIdentity, engineLeague, getRaceLobbyRoom, markRaceReady, pingRaceLoading, getRaceRobot, submitRaceLobbyResult, submitRacePosition, getRacePositions, FENCE_OFFSET, FENCE_WIDTH, KERB_HEIGHT, type GameMap, type LapEntry, type Rect, type Fence, type RaceLeague, type RaceLobbyRoom } from './mapdata';
 import * as THREE from 'three';
 import { raceEnvironment } from './raceenv';
 import { applyPaintMap, buildRobot, setFallBounds, setFallFloor, type RobotDescription } from './robot';
@@ -278,7 +278,9 @@ const ghostPending = new Set<number>();
 const ghostChassis = new Map<string, Promise<W3dMember | null>>();
 let ghostStateTimer: number | undefined;
 let raceReadySent = false;
-let raceServer: { status: string; startAt: number; offset: number; at: number } | null = null;
+let racePingTimer: number | undefined;
+let raceUnloadHooked = false;
+let raceServer: { status: string; startAt: number; offset: number; at: number; present: boolean } | null = null;
 
 const HUD_CSS = `
 #lap-race-hud { position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:9999; padding:9px 24px; color:#d8f6ff; font:700 15px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:center;
@@ -323,6 +325,7 @@ export function closePostRace() {
 export function resetLapRace() {
   if (ghostTimer !== undefined) { clearInterval(ghostTimer); ghostTimer = undefined; }
   if (ghostStateTimer !== undefined) { clearInterval(ghostStateTimer); ghostStateTimer = undefined; }
+  if (racePingTimer !== undefined) { clearInterval(racePingTimer); racePingTimer = undefined; }
   for (const g of ghosts.values()) g.parent?.remove(g);
   ghosts.clear();
   ghostPos.clear();
@@ -350,6 +353,7 @@ export function resetLapRace() {
 export function cleanupLapRace() {
   if (ghostTimer !== undefined) { clearInterval(ghostTimer); ghostTimer = undefined; }
   if (ghostStateTimer !== undefined) { clearInterval(ghostStateTimer); ghostStateTimer = undefined; }
+  if (racePingTimer !== undefined) { clearInterval(racePingTimer); racePingTimer = undefined; }
   for (const g of ghosts.values()) g.parent?.remove(g);
   ghosts.clear();
   ghostPos.clear();
@@ -803,7 +807,54 @@ async function pollRaceState() {
   const room = await getRaceLobbyRoom(roomId);
   const t1 = Date.now();
   if (!room || ghostRoomId !== roomId) return;
-  raceServer = { status: room.status, startAt: room.startAt, offset: room.now - Math.round((t0 + t1) / 2), at: t1 };
+  const myId = raceIdentity().robotid;
+  const present = !myId || room.players.some((p) => p.robotid === myId);
+  raceServer = { status: room.status, startAt: room.startAt, offset: room.now - Math.round((t0 + t1) / 2), at: t1, present };
+}
+
+/** Tell the server this racer's map is loaded; retry until the server confirms. */
+async function sendRaceReady(roomId: string) {
+  const id = raceIdentity();
+  for (let attempt = 0; attempt < 20; attempt++) {
+    if (ghostRoomId !== roomId) return;
+    if (await markRaceReady(id.session, id.robotid, roomId)) return;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
+/** While the race map is still loading, keep telling the server this racer is alive. */
+function startRaceLoadingPing() {
+  const roomId = new URLSearchParams(location.search).get('room');
+  if (!roomId || racePingTimer !== undefined) return;
+  racePingTimer = window.setInterval(() => {
+    if (raceReadySent) {
+      if (racePingTimer !== undefined) { clearInterval(racePingTimer); racePingTimer = undefined; }
+      return;
+    }
+    const id = raceIdentity();
+    void pingRaceLoading(id.session, id.robotid, roomId);
+  }, 5000);
+}
+
+/** If the tab closes, leave the room so the others can start (the server ignores this once the countdown runs). */
+function hookRaceUnload() {
+  if (raceUnloadHooked || typeof window === 'undefined') return;
+  raceUnloadHooked = true;
+  window.addEventListener('pagehide', () => {
+    const roomId = new URLSearchParams(location.search).get('room');
+    if (!roomId) return;
+    try {
+      const id = raceIdentity();
+      const body = new Blob([JSON.stringify({ sessionid: id.session, robotid: id.robotid, room: roomId })], { type: 'text/plain' });
+      navigator.sendBeacon('/race/lobby/leave', body);
+    } catch { /* ignore */ }
+  });
+}
+
+// On a race page, start the loading heartbeat and the leave hook as soon as the script runs.
+if (typeof window !== 'undefined' && new URLSearchParams(location.search).get('room')) {
+  startRaceLoadingPing();
+  hookRaceUnload();
 }
 
 function startGhostSync() {
@@ -812,8 +863,7 @@ function startGhostSync() {
   ghostRoomId = roomId;
   if (!raceReadySent) {
     raceReadySent = true;
-    const id = raceIdentity();
-    void markRaceReady(id.session, id.robotid, roomId);
+    void sendRaceReady(roomId);
   }
   void pollRaceState();
   void ghostSync();
@@ -922,6 +972,11 @@ export function updateLapRace() {
     let waitText = '';
     const rs = roomParam ? raceServer : null;
     if (roomParam) {
+      if (rs && !rs.present) {
+        showCountdownText('RACE CLOSED', true);
+        if (Number.isFinite(h) && Number.isFinite(v)) { st.prevH = h; st.prevV = v; }
+        return;
+      }
       if (!rs || rs.status === 'waiting' || rs.status === 'loading') {
         waitText = rs?.status === 'loading' ? 'LOADING' : 'WAITING FOR RACERS';
         remaining = 1;
@@ -955,7 +1010,7 @@ export function updateLapRace() {
     // Align the race timer with the server's shared start time, so a client whose
     // state poll arrived a little late is not penalised on its total time.
     let lateMs = 0;
-    if (rs && rs.startAt > 0) lateMs = Math.max(0, (Date.now() + rs.offset) - rs.startAt);
+    if (rs && rs.startAt > 0) lateMs = Math.min(2000, Math.max(0, (Date.now() + rs.offset) - rs.startAt));
     st.lapStart = now - lateMs;
     st.raceStart = now - lateMs;
     st.raceEnd = null;
