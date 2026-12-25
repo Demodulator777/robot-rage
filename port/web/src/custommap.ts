@@ -638,7 +638,13 @@ function createGhost(rid: number): THREE.Group | null {
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       const cloned = mats.map((m: any) => {
         const c = (m && typeof m.clone === 'function') ? m.clone() : m;
-        if (c) { c.transparent = true; c.opacity = 0.45; if (c.color && typeof c.color.setHex === 'function') c.color.setHex(0x6ffcff); }
+        if (c) {
+          c.transparent = true;
+          c.opacity = 0.5;
+          c.depthWrite = false;
+          if (c.map) c.map = null;
+          if (c.color && typeof c.color.setHex === 'function') c.color.setHex(0x6ffcff);
+        }
         return c;
       });
       o.material = Array.isArray(o.material) ? cloned : cloned[0];
@@ -664,7 +670,8 @@ function updateGhosts() {
     if (!p || Date.now() - p.at > 3000) { g.visible = false; continue; }
     g.visible = true;
     if (g.position) g.position.set(stageX(p.h), baseY, stageZ(p.v));
-    if (g.rotation) g.rotation.y = (p.r * Math.PI) / 180;
+    // The robot's 3D group is rotated by its parent: world Y = -angle + 90.
+    if (g.rotation) g.rotation.y = ((-Number(p.r) + 90) * Math.PI) / 180;
     g.updateMatrix();
   }
 }
@@ -795,6 +802,13 @@ export function updateLapRace() {
     let remaining: number;
     if (st.startAtServer > 0) {
       remaining = st.startAtServer - (Date.now() + st.clockOffset);
+      // If the client loaded slightly after the server start time, still show a
+      // short 3,2,1,RAGE countdown instead of starting instantly.
+      if (remaining <= 0 && remaining > -4000) {
+        st.startAtServer = 0;
+        st.countdownUntil = now + 4000;
+        remaining = 4000;
+      }
     } else {
       remaining = st.countdownUntil - now;
     }
