@@ -213,7 +213,7 @@ function addHourlyEntry(entry, hourStart, track, league) {
   writeHourlyStore(store);
 }
 
-/** Pay 100 credits to each league's fastest race time once its hour has ended. */
+/** Pay the top 10 race times per league once an hour has ended: 100, 90, ..., 10 credits. */
 function settleRaceHours(dbStore, now = Date.now()) {
   const store = readHourlyStore();
   let changed = false;
@@ -227,14 +227,17 @@ function settleRaceHours(dbStore, now = Date.now()) {
         if (!Array.isArray(list)) continue;
         const key = `${h}|${mapKey}|${league}`;
         if (store.paid[key]) continue;
-        const winner = list
+        const ranked = list
           .filter((e) => e && Number.isFinite(e.time) && Number.isFinite(e.robotid) && e.robotid > 0)
-          .sort((a, b) => a.time - b.time || (Number(a.at) || 0) - (Number(b.at) || 0))[0];
-        if (winner) {
-          const target = dbStore.robot(winner.robotid);
+          .sort((a, b) => a.time - b.time || (Number(a.at) || 0) - (Number(b.at) || 0))
+          .slice(0, 10);
+        for (let i = 0; i < ranked.length; i++) {
+          const entry = ranked[i];
+          const prize = (10 - i) * 10;
+          const target = dbStore.robot(entry.robotid);
           if (target) {
-            queueCredit(target, HOURLY_PRIZE, `hourly race winner: ${mapKey} ${league}`);
-            log(`economy: hourly race ${mapKey} ${league} winner ${target.robotname} queued ${HOURLY_PRIZE} credits`);
+            queueCredit(target, prize, `hourly race #${i + 1}: ${mapKey} ${league}`);
+            log(`economy: hourly race ${mapKey} ${league} #${i + 1} ${target.robotname} queued ${prize} credits`);
             changed = true;
           }
         }
