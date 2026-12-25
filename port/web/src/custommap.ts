@@ -613,9 +613,10 @@ function createGhost(rid: number): THREE.Group | null {
   const world = (G as any).world;
   if (!world?.world?.obj) return null;
   const src = (G as any).gRobot1;
+  const srcObj = (src && (src.obj ?? src)) as THREE.Object3D | undefined;
   let group: THREE.Group;
-  if (src && typeof src.clone === 'function') {
-    group = src.clone(true);
+  if (srcObj && typeof srcObj.clone === 'function') {
+    group = srcObj.clone(true) as THREE.Group;
   } else {
     group = new THREE.Group();
     const geo = new THREE.BoxGeometry(40, 40, 60);
@@ -625,10 +626,15 @@ function createGhost(rid: number): THREE.Group | null {
   group.traverse((o: any) => {
     if (o.material) {
       const mats = Array.isArray(o.material) ? o.material : [o.material];
-      for (const m of mats) { m.transparent = true; m.opacity = 0.4; }
+      const cloned = mats.map((m: any) => {
+        const c = (m && typeof m.clone === 'function') ? m.clone() : m;
+        if (c) { c.transparent = true; c.opacity = 0.4; }
+        return c;
+      });
+      o.material = Array.isArray(o.material) ? cloned : cloned[0];
     }
   });
-  if (src && src.scale) group.scale.copy(src.scale);
+  if (srcObj && srcObj.scale) group.scale.copy(srcObj.scale);
   else group.scale.set(2, 2, 2);
   world.world.obj.add(group);
   ghosts.set(rid, group);
@@ -637,7 +643,8 @@ function createGhost(rid: number): THREE.Group | null {
 
 function updateGhosts() {
   const src = (G as any).gRobot1;
-  const baseY = (src && src.position) ? src.position.y : -530;
+  const srcObj = (src && (src.obj ?? src)) as any;
+  const baseY = (srcObj && srcObj.position) ? srcObj.position.y : -530;
   for (const [rid, g] of ghosts) {
     if (!g) continue;
     const p = ghostPos.get(rid);
