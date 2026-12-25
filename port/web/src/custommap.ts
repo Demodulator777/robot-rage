@@ -628,7 +628,7 @@ function createGhost(rid: number): THREE.Group | null {
       for (const m of mats) { m.transparent = true; m.opacity = 0.4; }
     }
   });
-  if (src) group.scale.copy(src.scale);
+  if (src && src.scale) group.scale.copy(src.scale);
   else group.scale.set(2, 2, 2);
   world.world.obj.add(group);
   ghosts.set(rid, group);
@@ -637,13 +637,14 @@ function createGhost(rid: number): THREE.Group | null {
 
 function updateGhosts() {
   const src = (G as any).gRobot1;
-  const baseY = src ? src.position.y : -530;
+  const baseY = (src && src.position) ? src.position.y : -530;
   for (const [rid, g] of ghosts) {
+    if (!g) continue;
     const p = ghostPos.get(rid);
     if (!p || Date.now() - p.at > 3000) { g.visible = false; continue; }
     g.visible = true;
-    g.position.set(stageX(p.h), baseY, stageZ(p.v));
-    g.rotation.y = (p.r * Math.PI) / 180;
+    if (g.position) g.position.set(stageX(p.h), baseY, stageZ(p.v));
+    if (g.rotation) g.rotation.y = (p.r * Math.PI) / 180;
   }
 }
 
