@@ -277,6 +277,7 @@ const ghostLooks = new Map<number, { parts: string[]; pos: string[]; map: string
 const ghostPending = new Set<number>();
 const ghostChassis = new Map<string, Promise<W3dMember | null>>();
 let ghostStateTimer: number | undefined;
+let ghostSyncInFlight = false;
 let raceReadySent = false;
 let racePingTimer: number | undefined;
 let raceUnloadHooked = false;
@@ -756,48 +757,54 @@ async function ghostSync() {
     if (ghostStateTimer !== undefined) { clearInterval(ghostStateTimer); ghostStateTimer = undefined; }
     return;
   }
-  const id = raceIdentity();
-  const sp = sprite(10);
-  const h = Number(sp?.locH);
-  const v = Number(sp?.locV);
-  const r = Number((sp as any)?.rotation ?? 0);
-  if (Number.isFinite(h) && Number.isFinite(v)) {
-    void submitRacePosition(id.session, id.robotid, roomId, h, v, r);
-  }
-  const list = await getRacePositions(roomId);
-  if (ghostRoomId !== roomId) return;
-  const myId = id.robotid;
-  for (const p of list) {
-    if (p.robotid === myId) continue;
-    ghostPos.set(p.robotid, { h: p.h, v: p.v, r: p.r, at: Date.now() });
-    if (!ghosts.has(p.robotid) && !ghostPending.has(p.robotid)) {
-      ghostPending.add(p.robotid);
-      void (async () => {
-        try {
-          let look = ghostLooks.get(p.robotid);
-          if (!look) {
-            const got = await getRaceRobot(roomId, p.robotid);
-            if (got) {
-              look = { parts: got.parts, pos: got.pos, map: got.map };
-              ghostLooks.set(p.robotid, look);
+  if (ghostSyncInFlight) return;
+  ghostSyncInFlight = true;
+  try {
+    const id = raceIdentity();
+    const sp = sprite(10);
+    const h = Number(sp?.locH);
+    const v = Number(sp?.locV);
+    const r = Number((sp as any)?.rotation ?? 0);
+    if (Number.isFinite(h) && Number.isFinite(v)) {
+      void submitRacePosition(id.session, id.robotid, roomId, h, v, r);
+    }
+    const list = await getRacePositions(roomId);
+    if (ghostRoomId !== roomId) return;
+    const myId = id.robotid;
+    for (const p of list) {
+      if (p.robotid === myId) continue;
+      ghostPos.set(p.robotid, { h: p.h, v: p.v, r: p.r, at: Date.now() });
+      if (!ghosts.has(p.robotid) && !ghostPending.has(p.robotid)) {
+        ghostPending.add(p.robotid);
+        void (async () => {
+          try {
+            let look = ghostLooks.get(p.robotid);
+            if (!look) {
+              const got = await getRaceRobot(roomId, p.robotid);
+              if (got) {
+                look = { parts: got.parts, pos: got.pos, map: got.map };
+                ghostLooks.set(p.robotid, look);
+              }
             }
+            if (look && ghostRoomId === roomId && !ghosts.has(p.robotid)) await createGhost(p.robotid, roomId, look);
+          } finally {
+            ghostPending.delete(p.robotid);
           }
-          if (look && ghostRoomId === roomId && !ghosts.has(p.robotid)) await createGhost(p.robotid, roomId, look);
-        } finally {
-          ghostPending.delete(p.robotid);
-        }
-      })();
+        })();
+      }
     }
-  }
-  for (const rid of [...ghosts.keys()]) {
-    if (!list.some((p) => p.robotid === rid)) {
-      const g = ghosts.get(rid);
-      if (g) g.parent?.remove(g);
-      ghosts.delete(rid);
-      ghostPos.delete(rid);
+    for (const rid of [...ghosts.keys()]) {
+      if (!list.some((p) => p.robotid === rid)) {
+        const g = ghosts.get(rid);
+        if (g) g.parent?.remove(g);
+        ghosts.delete(rid);
+        ghostPos.delete(rid);
+      }
     }
+    updateGhosts();
+  } finally {
+    ghostSyncInFlight = false;
   }
-  updateGhosts();
 }
 
 async function pollRaceState() {
@@ -867,7 +874,7 @@ function startGhostSync() {
   }
   void pollRaceState();
   void ghostSync();
-  ghostTimer = window.setInterval(() => void ghostSync(), 150);
+  ghostTimer = window.setInterval(() => void ghostSync(), 50);
   ghostStateTimer = window.setInterval(() => void pollRaceState(), 250);
 }
 
