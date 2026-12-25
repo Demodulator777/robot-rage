@@ -230,6 +230,10 @@ interface LapRaceState {
   started: boolean;
   /** milliSeconds value until which the 3,2,1,RAGE countdown is shown. */
   countdownUntil: number;
+  /** Server wall-clock start time for synchronized multiplayer races (0 if none). */
+  startAtServer: number;
+  /** Client clock offset (serverNow - clientNow) for synchronized races. */
+  clockOffset: number;
   lapStart: number;
   /** milliSeconds value when the race timer started (after countdown). */
   raceStart: number;
@@ -642,6 +646,7 @@ function createGhost(rid: number): THREE.Group | null {
   });
   if (srcObj && srcObj.scale) group.scale.copy(srcObj.scale);
   else group.scale.set(2, 2, 2);
+  group.matrixAutoUpdate = true;
   world.world.obj.add(group);
   ghosts.set(rid, group);
   return group;
@@ -650,7 +655,7 @@ function createGhost(rid: number): THREE.Group | null {
 function updateGhosts() {
   const src = (G as any).gRobot1;
   const srcObj = (src && (src.obj ?? src)) as any;
-  const baseY = (srcObj && srcObj.position) ? srcObj.position.y : -530;
+  const baseY = -530;
   for (const [rid, g] of ghosts) {
     if (!g) continue;
     const p = ghostPos.get(rid);
@@ -658,6 +663,7 @@ function updateGhosts() {
     g.visible = true;
     if (g.position) g.position.set(stageX(p.h), baseY, stageZ(p.v));
     if (g.rotation) g.rotation.y = (p.r * Math.PI) / 180;
+    g.updateMatrix();
   }
 }
 
@@ -746,13 +752,17 @@ export function updateLapRace() {
       }
     } catch { /* ignore */ }
           let countdownMs = 4000;
+    let startAtServer = 0;
+    let clockOffset = 0;
     try {
       const startAt = Number(new URLSearchParams(location.search).get('start'));
       const offset = Number(new URLSearchParams(location.search).get('offset'));
-      const clockOffset = Number.isFinite(offset) ? offset : 0;
+      clockOffset = Number.isFinite(offset) ? offset : 0;
       if (Number.isFinite(startAt) && startAt > 0) {
+        startAtServer = startAt;
         const remaining = startAt - (Date.now() + clockOffset);
-        countdownMs = remaining > 0 ? Math.max(4000, remaining) : 4000;
+        countdownMs = remaining > 0 ? Math.max(0, remaining) : 0;
+        if (countdownMs < 4000 && countdownMs > 0) countdownMs = 4000;
       }
     } catch { /* ignore */ }
     lapRace = {
@@ -762,6 +772,8 @@ export function updateLapRace() {
       done: 0,
       started: false,
       countdownUntil: now + countdownMs,
+      startAtServer,
+      clockOffset,
       lapStart: now,
       raceStart: now,
       raceEnd: null,
@@ -778,8 +790,13 @@ export function updateLapRace() {
   }
   const st = lapRace;
   if (!st.started) {
-    if (now < st.countdownUntil) {
-      const remaining = st.countdownUntil - now;
+    let remaining: number;
+    if (st.startAtServer > 0) {
+      remaining = st.startAtServer - (Date.now() + st.clockOffset);
+    } else {
+      remaining = st.countdownUntil - now;
+    }
+    if (remaining > 0) {
       let text = 'RAGE';
       if (remaining > 4000) text = String(Math.ceil((remaining - 1000) / 1000));
       else if (remaining > 3000) text = '3';
