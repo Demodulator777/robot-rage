@@ -609,7 +609,7 @@ export class RobotBehavior extends Behavior {
         this.speed = -0.5 * this.speed;
       }
     }
-    if (krock === 0 && intersects(this.sp, 15)) {
+    if (krock === 0 && !this.wasTouching[0] && intersects(this.sp, 15)) {
       if (this.dx < 0) {
         console.log('bounce', 15, this.wasTouching, this.dx, this.dy);
         krock = 1;
@@ -621,7 +621,7 @@ export class RobotBehavior extends Behavior {
         this.speed = -0.6 * this.speed;
       }
     }
-    if (krock === 0 && intersects(this.sp, 16)) {
+    if (krock === 0 && !this.wasTouching[1] && intersects(this.sp, 16)) {
       if (this.dx > 0) {
         console.log('bounce', 16, this.wasTouching, this.dx, this.dy);
         krock = 1;
@@ -633,7 +633,7 @@ export class RobotBehavior extends Behavior {
         this.speed = -0.6 * this.speed;
       }
     }
-    if (krock === 0 && intersects(this.sp, 17)) {
+    if (krock === 0 && !this.wasTouching[2] && intersects(this.sp, 17)) {
       if (this.dy < 0) {
         console.log('bounce', 17, this.wasTouching, this.dx, this.dy);
         krock = 1;
@@ -645,7 +645,7 @@ export class RobotBehavior extends Behavior {
         this.speed = -0.6 * this.speed;
       }
     }
-    if (krock === 0 && intersects(this.sp, 18)) {
+    if (krock === 0 && !this.wasTouching[3] && intersects(this.sp, 18)) {
       if (this.dy > 0) {
         console.log('bounce', 18, this.wasTouching, this.dx, this.dy);
         krock = 1;
