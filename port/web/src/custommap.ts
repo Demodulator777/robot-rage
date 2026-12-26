@@ -285,7 +285,7 @@ const ghostSpins = new Map<number, { wheels: THREE.Group[]; lastH: number | null
 const ghostLooks = new Map<number, { parts: string[]; pos: string[]; map: string }>();
 const ghostPending = new Set<number>();
 /** Ghost bots in a public race: robotid -> total race time (0 = not known yet) and a provisional time. */
-const ghostBots = new Map<number, { time: number; provisional: number; pace: number }>();
+const ghostBots = new Map<number, { time: number; provisional: number; pace: number; finished: boolean }>();
 const ghostChassis = new Map<string, Promise<W3dMember | null>>();
 let ghostSocket: WebSocket | null = null;
 let ghostReconnectTimer: number | undefined;
@@ -989,19 +989,16 @@ function humanRaceDistance(): number {
   if (!path || path.total <= 0) return 0;
   const laps = map.laps ?? 4;
   const totalRace = path.total * laps;
-  let h = 0, v = 0;
-  try { h = Number(sprite(10).locH); v = Number(sprite(10).locV); } catch { return 0; }
-  if (!Number.isFinite(h) || !Number.isFinite(v)) return 0;
-  let bestI = 0, bestD = Infinity;
-  for (let i = 0; i < path.pts.length; i++) {
-    const d = Math.hypot(path.pts[i].h - h, path.pts[i].v - v);
-    if (d < bestD) { bestD = d; bestI = i; }
-  }
-  const cumDist = path.cum[bestI] ?? 0;
-  const lapIdx = lapRace?.done ?? 0;
-  let dist = lapIdx * path.total + cumDist;
+  if (!lapRace || !lapRace.started) return 0;
+  let lapRef = 0;
+  if (lapRace.last && lapRace.last > 1000) lapRef = lapRace.last;
+  else if (lapRace.best && lapRace.best > 1000) lapRef = lapRace.best;
+  if (!lapRef) lapRef = path.total > 0 ? Math.max(12000, (path.total / 110) * 1000) : 45000;
+  const frac = Math.min(1, Math.max(0, (Date.now() - lapRace.lapStart) / lapRef));
+  let dist = (lapRace.done + frac) * path.total;
   if (dist < 0) dist = 0;
   if (dist > totalRace) dist = totalRace;
+  if (lapRace.finished) dist = totalRace;
   return dist;
 }
 
@@ -1017,19 +1014,23 @@ function updateBotGhosts(now: number) {
   const totalRace = path.total * laps;
   const roomId = ghostRoomId;
   if (!roomId) return;
-  // Bots drive at their own pace: use the track's all-time best lap (or a default),
-  // never the player's current or best lap, so they do not rubber-band to the player.
-  let lapMs = 0;
-  if (lapTop.length) {
-    const t0 = lapTop[0].time;
-    if (Number.isFinite(t0) && t0 > 1000) lapMs = t0;
-  }
-  if (!lapMs) lapMs = path && path.total > 0 ? Math.max(12000, (path.total / 110) * 1000) : 45000;
+  const humanDist = humanRaceDistance();
   for (const [rid, info] of ghostBots) {
     const pace = info.pace && info.pace > 0 ? info.pace : (0.9 + ((Math.abs(rid) * 37) % 45) / 100);
-    const botTime = Math.max(1000, Math.round(lapMs * laps * pace));
-    if (elapsed >= botTime) continue; // finished: stop samples, the ghost fades out
-    const pose = botPathPose(path, ((elapsed / botTime) * totalRace) % path.total);
+    let botDist = 0;
+    if (humanDist > 0) botDist = humanDist / pace;
+    else botDist = 0;
+    if (botDist >= totalRace) {
+      if (!info.finished) {
+        info.finished = true;
+        const finishPose = botPathPose(path, path.total - 0.001);
+        const hist = ghostHistory.get(rid) ?? [];
+        hist.push({ h: finishPose.h, v: finishPose.v, r: finishPose.r, t: now });
+        ghostHistory.set(rid, hist);
+      }
+      continue; // finished: stop samples, the ghost stays at the finish
+    }
+    const pose = botPathPose(path, botDist % path.total);
     const hist = ghostHistory.get(rid) ?? [];
     const last = hist.length ? hist[hist.length - 1] : null;
     if (last && now <= last.t) continue;
@@ -1213,7 +1214,7 @@ function connectGhostSocket(roomId: string) {
         const pace = Number(p.pace) || 0;
         const prev = ghostBots.get(rid);
         if (prev && prev.time === time && prev.pace === pace) continue;
-        ghostBots.set(rid, { time, provisional: prev?.provisional ?? botProvisionalTime(rid), pace: pace || prev?.pace || 0 });
+        ghostBots.set(rid, { time, provisional: prev?.provisional ?? botProvisionalTime(rid), pace: pace || prev?.pace || 0, finished: prev?.finished ?? false });
         if (prev) ghostHistory.delete(rid); // time changed: restart from the new pace
         ensureGhostCar(roomId, rid);
       }
