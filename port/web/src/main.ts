@@ -202,7 +202,18 @@ async function main() {
             rd.setaProp(sym('torn'), new LList([]));
             rd.setaProp(sym('hjul'), new LList([sym(o.hjul)]));
             rd.setaProp(sym('motor'), new LList([sym(o.motor)]));
-            rd.setaProp(sym('batteri'), new LList([sym(o.batteri)]));
+            rd.setaProp(sym('batteri'), new LList([sym(o.batteri), ...(o.batteri2 ? [sym(o.batteri2)] : [])]));
+            rd.setaProp(sym('vapen'), new LList([]));
+            rd.setaProp(sym('wpnPos'), new LList([]));
+            const stripV = (key: string) => {
+              const l = rd.getaProp(sym(key));
+              if (l instanceof LList) {
+                const kept = [...l].filter((x) => !String(x).startsWith('v'));
+                rd.setaProp(sym(key), new LList(kept));
+              }
+            };
+            stripV('special');
+            stripV('ammunition');
           }
           if (pl instanceof LPropList) pl.setaProp(sym('pansar'), o.pansar);
           setRacePartBonuses(o.bonuses);
@@ -215,6 +226,21 @@ async function main() {
               void wearRacingSetup(account.sid, rid, league, slot);
             }
           } catch { /* ignore */ }
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  // Races are weapon-free: strip any part whose id starts with "v".
+  if (query.get('mode') === 'race' && account?.robot) {
+    try {
+      const pl = prop(account.robot, 'propertyList') as LPropList;
+      const rd = pl instanceof LPropList ? (pl.getaProp(sym('robotDescription')) as LPropList) : undefined;
+      if (rd instanceof LPropList) {
+        rd.setaProp(sym('vapen'), new LList([]));
+        rd.setaProp(sym('wpnPos'), new LList([]));
+        for (const key of ['special', 'ammunition']) {
+          const l = rd.getaProp(sym(key));
+          if (l instanceof LList) rd.setaProp(sym(key), new LList([...l].filter((x) => !String(x).startsWith('v'))));
         }
       }
     } catch { /* ignore */ }

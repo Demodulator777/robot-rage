@@ -1410,6 +1410,7 @@ export interface RaceSetupValues {
   hjul: string;
   motor: string;
   batteri: string;
+  batteri2?: string;
   pansar: number;
   frontWing?: string;
   rearWing?: string;
@@ -1433,6 +1434,7 @@ export interface RegularGarageConfig {
   hjul: string;
   motor: string;
   batteri: string;
+  batteri2?: string;
   pansar: number;
   owned: string[];
   money: number;
@@ -1549,6 +1551,7 @@ export async function getRacingSetupForRace(sessionId: string | null | undefined
       hjul: String(s.hjul || ''),
       motor: String(s.motor || ''),
       batteri: String(s.batteri || ''),
+      batteri2: String(s.batteri2 || ''),
       pansar: Number(s.pansar) || 0,
       frontWing: String(s.frontWing || ''),
       rearWing: String(s.rearWing || ''),

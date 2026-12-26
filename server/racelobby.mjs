@@ -161,6 +161,8 @@ export class RaceLobby {
         if (setup.hjul) slots.hjul = [setup.hjul];
         if (setup.motor) slots.motor = [setup.motor];
         if (setup.batteri) slots.batteri = [setup.batteri];
+        if (setup.batteri2) slots.batteri.push(setup.batteri2);
+        slots.vapen = [];
         slots.torn = setup.torn ? [setup.torn] : [];
       }
     }

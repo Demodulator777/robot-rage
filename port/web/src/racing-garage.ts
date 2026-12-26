@@ -69,6 +69,7 @@ function emptySetup(robot: RacingGarageRobot | undefined, slot: number, league: 
     hjul: r?.hjul || 'h2',
     motor,
     batteri: r?.batteri || 'b1',
+    batteri2: r?.batteri2 || '',
     pansar: Number.isFinite(r?.pansar) ? Number(r?.pansar) : 50,
     frontWing: '',
     rearWing: '',
@@ -378,6 +379,7 @@ function loadSlotToEditor() {
       hjul: saved.hjul,
       motor: saved.motor,
       batteri: saved.batteri,
+      batteri2: saved.batteri2 || '',
       pansar: Number(saved.pansar) || 0,
       frontWing: saved.frontWing || '',
       rearWing: saved.rearWing || '',
@@ -750,6 +752,8 @@ function render() {
   editorBox.append(wheelsSel);
   const batterySel = partSelect('Battery', 'batteri', 'batteri', owned);
   editorBox.append(batterySel);
+  const battery2Sel = partSelect('Battery 2', 'batteri2', 'batteri', owned, true);
+  editorBox.append(battery2Sel);
 
   const equipTitle = document.createElement('div');
   equipTitle.className = 'note';
@@ -867,6 +871,7 @@ function render() {
       hjul: r.hjul || 'h2',
       motor: engineAllowedInLeague(r.motor || 'ma1', selectedLeague) ? (r.motor || 'ma1') : editor.motor,
       batteri: r.batteri || 'b1',
+      batteri2: r.batteri2 || '',
       pansar: Math.min(Number(r.pansar) || 50, maxArmour(r.ram || 'r1', '')),
       frontWing: editor.frontWing || '',
       rearWing: editor.rearWing || '',
@@ -960,6 +965,7 @@ async function saveEditor() {
     hjul: editor.hjul,
     motor: editor.motor,
     batteri: editor.batteri,
+    batteri2: editor.batteri2 || '',
     pansar,
     frontWing: editor.frontWing || '',
     rearWing: editor.rearWing || '',

@@ -124,6 +124,7 @@ export function regularConfigOf(robot) {
     hjul: slots.hjul?.[0] || "",
     motor: slots.motor?.[0] || "",
     batteri: slots.batteri?.[0] || "",
+    batteri2: slots.batteri?.[1] || "",
     pansar,
     owned,
     money: ledgerOf(robot).money,
@@ -157,12 +158,23 @@ export function validateRacingSetup(robot, league, slot, input, inventory = {}) 
     if (!owned.has(id)) return { ok: false, error: `${id} is not owned by this robot` };
     setup[field] = id;
   }
+  // Optional second battery.
+  const batteri2Raw = typeof input.batteri2 === "string" ? input.batteri2.trim() : "";
+  if (batteri2Raw) {
+    const part2 = PARTS[batteri2Raw];
+    if (!part2) return { ok: false, error: `unknown batteri2 part ${batteri2Raw}` };
+    if (part2.typ !== "batteri") return { ok: false, error: `${batteri2Raw} is not a batteri part` };
+    if (!owned.has(batteri2Raw)) return { ok: false, error: `${batteri2Raw} is not owned by this robot` };
+    setup.batteri2 = batteri2Raw;
+  } else {
+    setup.batteri2 = "";
+  }
   const problem = structureProblem({
     ram: [setup.ram],
     torn: setup.torn ? [setup.torn] : [],
     hjul: [setup.hjul],
     motor: [setup.motor],
-    batteri: [setup.batteri],
+    batteri: [setup.batteri, setup.batteri2].filter(Boolean),
     vapen: [],
   });
   if (problem) return { ok: false, error: problem };
