@@ -55,7 +55,6 @@ export class RobotBehavior extends Behavior {
   lastx: number = undefined as unknown as number;
   lasty: number = undefined as unknown as number;
   lastangle: number = undefined as unknown as number;
-  wasTouching: boolean[] = [false, false, false, false];
   dangle: number = undefined as unknown as number;
   speed: number = undefined as unknown as number;
   angle: number = undefined as unknown as number;
@@ -609,9 +608,8 @@ export class RobotBehavior extends Behavior {
         this.speed = -0.5 * this.speed;
       }
     }
-    if (krock === 0 && !this.wasTouching[0] && intersects(this.sp, 15)) {
+    if (krock === 0 && intersects(this.sp, 15)) {
       if (this.dx < 0) {
-        console.log('bounce', 15, this.wasTouching, this.dx, this.dy);
         krock = 1;
         this.dx = 0.8 * Math.abs(this.dx);
         this.x = this.lastx;
@@ -621,9 +619,8 @@ export class RobotBehavior extends Behavior {
         this.speed = -0.6 * this.speed;
       }
     }
-    if (krock === 0 && !this.wasTouching[1] && intersects(this.sp, 16)) {
+    if (krock === 0 && intersects(this.sp, 16)) {
       if (this.dx > 0) {
-        console.log('bounce', 16, this.wasTouching, this.dx, this.dy);
         krock = 1;
         this.dx = -0.8 * Math.abs(this.dx);
         this.x = this.lastx;
@@ -633,9 +630,8 @@ export class RobotBehavior extends Behavior {
         this.speed = -0.6 * this.speed;
       }
     }
-    if (krock === 0 && !this.wasTouching[2] && intersects(this.sp, 17)) {
+    if (krock === 0 && intersects(this.sp, 17)) {
       if (this.dy < 0) {
-        console.log('bounce', 17, this.wasTouching, this.dx, this.dy);
         krock = 1;
         this.dy = 0.8 * Math.abs(this.dy);
         this.x = this.lastx;
@@ -645,9 +641,8 @@ export class RobotBehavior extends Behavior {
         this.speed = -0.6 * this.speed;
       }
     }
-    if (krock === 0 && !this.wasTouching[3] && intersects(this.sp, 18)) {
+    if (krock === 0 && intersects(this.sp, 18)) {
       if (this.dy > 0) {
-        console.log('bounce', 18, this.wasTouching, this.dx, this.dy);
         krock = 1;
         this.dy = -0.8 * Math.abs(this.dy);
         this.x = this.lastx;
@@ -1140,7 +1135,6 @@ export class RobotBehavior extends Behavior {
       this.lasty = this.y;
       this.lastangle = this.angle;
     }
-    this.wasTouching = [15, 16, 17, 18].map((n) => intersects(this.sp, n));
     const st = this.state;
     if (st === s('init')) {
       this.InitRobot();
