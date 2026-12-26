@@ -922,7 +922,7 @@ const server = createServer(async (req, res) => {
         if (league) list = entry[league] || [];
         else list = Object.values(entry).flat();
       }
-      return send(res, 200, JSON.stringify(topLaps(list, true)), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      return send(res, 200, JSON.stringify(topLaps(list)), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
     if (pathname === "/laps/submit") {
       if (req.method !== "POST") return send(res, 405, "method not allowed");
@@ -959,7 +959,7 @@ const server = createServer(async (req, res) => {
         if (member && robot && robot.memberId === member.id) robotid = robot.robotid;
       }
       if (robotid > 0) entry.robotid = robotid;
-      buckets[bucketName] = topLaps([...buckets[bucketName], entry], true);
+      buckets[bucketName] = topLaps([...buckets[bucketName], entry]);
       writeLapsStore(lapsStore);
       return send(res, 200, JSON.stringify(buckets[bucketName]), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
