@@ -72,9 +72,10 @@ const CSS = `
 #touch-controls .fire.locked { background: rgba(255, 190, 40, 0.55); border-color: rgba(255, 240, 150, 0.95); box-shadow: 0 0 0 3px rgba(255, 220, 60, 0.35); }
 #touch-controls .fire.locked::after { content: ''; position: absolute; width: 22%; height: 22%; border-radius: 50%; background: rgba(255, 240, 150, 0.9); }
 #touch-controls .fire b { font-size: 1.7em; line-height: 1; }
-#touch-controls .boost { background: rgba(255, 180, 40, 0.32); border: 2px solid rgba(255, 220, 60, 0.7); color: rgba(255, 240, 150, 0.95); font-weight: 900; letter-spacing: 0.05em;
-  display: flex; align-items: center; justify-content: center; touch-action: none; }
-#touch-controls .boost.down { background: rgba(255, 220, 60, 0.62); border-color: rgba(255, 240, 150, 0.95); }
+#touch-controls .boost { background: linear-gradient(145deg, rgba(5,10,20,0.9), rgba(8,20,35,0.9)); border: 2px solid rgba(0,255,255,0.55); color: #d8f6ff; font: 700 15px/1.2 ui-monospace,Consolas,monospace; letter-spacing: 0.04em; text-transform: uppercase;
+  display: flex; align-items: center; justify-content: center; touch-action: none; clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  box-shadow: 0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); text-shadow: 0 0 8px rgba(0,255,255,0.45); }
+#touch-controls .boost.down { background: linear-gradient(145deg, rgba(40,25,5,0.9), rgba(60,35,8,0.9)); border-color: rgba(255,220,60,0.85); color: #fff3a0; box-shadow: 0 0 24px rgba(255,220,60,0.85), inset 0 0 20px rgba(255,180,40,0.25); }
 `;
 
 class TouchControls {
@@ -199,6 +200,7 @@ class TouchControls {
     this.boostBtn.addEventListener('pointerup', bend);
     this.boostBtn.addEventListener('pointercancel', bend);
     this.root.append(this.boostBtn);
+    if (this.raceMode) this.boostBtn.style.display = 'none';
     document.body.append(this.root);
     addEventListener('blur', () => this.releaseAll());
     document.addEventListener('visibilitychange', () => this.releaseAll());

@@ -296,10 +296,11 @@ const HUD_CSS = `
   clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
   box-shadow: 0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); text-shadow: 0 0 8px rgba(0,255,255,0.45); }
 #lap-race-battery { position:fixed; bottom:48px; left:12px; z-index:9999; padding:9px 18px; color:#d8f6ff; font:700 15px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:left;
-#rr-boost-btn { position:fixed; bottom:108px; left:12px; z-index:10000; width:84px; height:84px; border-radius:50%; display:flex; align-items:center; justify-content:center; cursor:pointer; user-select:none; -webkit-user-select:none; touch-action:none;
-  background:radial-gradient(circle at 30% 30%, rgba(255,220,60,0.35), rgba(255,120,0,0.18)); border:2px solid rgba(255,220,60,0.7); color:#ffe66d; font:900 13px/1.1 ui-monospace,Consolas,monospace; letter-spacing:0.06em; text-transform:uppercase;
-  box-shadow:0 0 16px rgba(255,180,40,0.45), inset 0 0 18px rgba(255,200,60,0.12); }
-#rr-boost-btn.down { background:radial-gradient(circle at 30% 30%, rgba(255,240,120,0.7), rgba(255,160,0,0.5)); border-color:#fff3a0; box-shadow:0 0 24px rgba(255,220,60,0.85), inset 0 0 24px rgba(255,220,60,0.3); color:#fff; }
+#rr-boost-btn { position:fixed; bottom:6px; left:12px; z-index:10000; min-width:120px; padding:9px 18px; height:auto; border-radius:0; display:flex; align-items:center; justify-content:center; cursor:pointer; user-select:none; -webkit-user-select:none; touch-action:none;
+  background: linear-gradient(145deg, rgba(5,10,20,0.9), rgba(8,20,35,0.9)); border:1px solid rgba(0,255,255,0.55); color:#d8f6ff; font:700 15px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; text-transform:uppercase;
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  box-shadow: 0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); text-shadow: 0 0 8px rgba(0,255,255,0.45); }
+#rr-boost-btn.down { background: linear-gradient(145deg, rgba(40,25,5,0.9), rgba(60,35,8,0.9)); border-color:rgba(255,220,60,0.85); color:#fff3a0; box-shadow:0 0 24px rgba(255,220,60,0.85), inset 0 0 20px rgba(255,180,40,0.25); }
 #lap-race-battery.boosting { animation: rr-batt-flash 0.3s ease-in-out infinite; }
 @keyframes rr-batt-flash { 0%,100% { box-shadow:0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); color:#d8f6ff; } 50% { box-shadow:0 0 28px rgba(255,200,60,0.9), inset 0 0 20px rgba(255,180,40,0.25); color:#fff3a0; border-color:#fff3a0; } }
 .rr-boost-particle { position:fixed; border-radius:50%; pointer-events:none; z-index:9998; background:radial-gradient(circle, #fff7a0 0%, #ff9a00 70%); box-shadow:0 0 10px rgba(255,200,60,0.9); opacity:1; transition:transform 0.6s ease-out, opacity 0.6s ease-out; }
@@ -1453,6 +1454,7 @@ export function updateLapRace() {
       const boostDown = keyPressed(macCodeForEventCode(boostCode)) || !!(window as any).__rrBoostHeld;
       batteryHud.textContent = `Battery ${Math.round(energy)}%`;
       batteryHud.classList.toggle('boosting', boostDown);
+      if (boostButton && batteryHud) boostButton.style.width = batteryHud.offsetWidth + 'px';
       if (boostDown) spawnBoostParticles(batteryHud);
     }
   }
