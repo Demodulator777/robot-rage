@@ -173,7 +173,9 @@ class TouchControls {
       this.hold(el, () => {}, fn);
       this.root.append(el);
     }
-      this.boostBtn.className = 'boost';
+    this.bindStick();
+    }
+    this.boostBtn.className = 'boost';
     this.boostBtn.textContent = 'BOOST';
     const boostKey = () => String(setting('boostKey') || 'Space');
     let bid: number | null = null;
@@ -197,8 +199,6 @@ class TouchControls {
     this.boostBtn.addEventListener('pointerup', bend);
     this.boostBtn.addEventListener('pointercancel', bend);
     this.root.append(this.boostBtn);
-    this.bindStick();
-    }
     document.body.append(this.root);
     addEventListener('blur', () => this.releaseAll());
     document.addEventListener('visibilitychange', () => this.releaseAll());
@@ -555,7 +555,18 @@ class TouchControls {
   /** Size and place the controls for the window and the stage's layout. */
   private place() {
     // Race mode's three touch zones are placed by their own CSS percentages.
-    if (this.raceMode) return;
+    if (this.raceMode) {
+      const W = innerWidth;
+      const H = innerHeight;
+      const safe = safeInsets();
+      const size = Math.round(Math.max(72, Math.min(132, Math.min(W, H) * 0.16)));
+      const x = Math.round((W - size) / 2);
+      const y = H - safe.bottom - size - 12;
+      const box = (el: HTMLElement, xx: number, yy: number, d: number) =>
+        Object.assign(el.style, { left: `${xx}px`, top: `${yy}px`, width: `${d}px`, height: `${d}px`, fontSize: `${Math.round(d * 0.28)}px` });
+      box(this.boostBtn, x, y, size);
+      return;
+    }
     const p = this.p;
     const W = innerWidth;
     const H = innerHeight;
