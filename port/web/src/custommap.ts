@@ -285,7 +285,7 @@ const ghostSpins = new Map<number, { wheels: THREE.Group[]; lastH: number | null
 const ghostLooks = new Map<number, { parts: string[]; pos: string[]; map: string }>();
 const ghostPending = new Set<number>();
 /** Ghost bots in a public race: robotid -> total race time (0 = not known yet) and a provisional time. */
-const ghostBots = new Map<number, { time: number; provisional: number }>();
+const ghostBots = new Map<number, { time: number; provisional: number; pace: number }>();
 const ghostChassis = new Map<string, Promise<W3dMember | null>>();
 let ghostSocket: WebSocket | null = null;
 let ghostReconnectTimer: number | undefined;
@@ -555,6 +555,15 @@ function renderLobbyResults(room: RaceLobbyRoom | null): void {
     w.textContent = `Waiting for other racers…${waiting.length ? ' ' + waiting.join(', ') : ''}`;
     el.append(w);
     return;
+  }
+  const totalRacers = room.players.length || room.results.length;
+  const myId = raceIdentity().robotid;
+  const myResult = room.results.find((r) => r.robotid === myId);
+  if (myResult) {
+    const posLine = document.createElement('div');
+    posLine.style.cssText = 'margin-bottom:6px;color:#ffe66d;font-weight:800;';
+    posLine.textContent = `Position: ${myResult.rank}/${totalRacers}`;
+    el.append(posLine);
   }
   for (const r of room.results) {
     const line = document.createElement('div');
@@ -974,6 +983,28 @@ function botProvisionalTime(rid: number): number {
 }
 
 /** Feed each ghost bot a position on the track centreline every frame while it races. */
+/** How far the player has driven along the race, in map pixels (all laps). */
+function humanRaceDistance(): number {
+  const path = botTrackPath();
+  if (!path || path.total <= 0) return 0;
+  const laps = map.laps ?? 4;
+  const totalRace = path.total * laps;
+  let h = 0, v = 0;
+  try { h = Number(sprite(10).locH); v = Number(sprite(10).locV); } catch { return 0; }
+  if (!Number.isFinite(h) || !Number.isFinite(v)) return 0;
+  let bestI = 0, bestD = Infinity;
+  for (let i = 0; i < path.pts.length; i++) {
+    const d = Math.hypot(path.pts[i].h - h, path.pts[i].v - v);
+    if (d < bestD) { bestD = d; bestI = i; }
+  }
+  const cumDist = path.cum[bestI] ?? 0;
+  const lapIdx = lapRace?.done ?? 0;
+  let dist = lapIdx * path.total + cumDist;
+  if (dist < 0) dist = 0;
+  if (dist > totalRace) dist = totalRace;
+  return dist;
+}
+
 function updateBotGhosts(now: number) {
   if (!ghostBots.size) return;
   const rs = raceServer;
@@ -983,13 +1014,22 @@ function updateBotGhosts(now: number) {
   const elapsed = now + rs.offset - rs.startAt;
   if (elapsed < 0) return; // countdown: bots wait on the grid
   const laps = map.laps ?? 4;
-  const totalDist = path.total * laps;
+  const totalRace = path.total * laps;
   const roomId = ghostRoomId;
   if (!roomId) return;
+  const humanDist = humanRaceDistance();
   for (const [rid, info] of ghostBots) {
-    const botTime = info.time > 0 ? info.time : info.provisional;
-    if (!(botTime > 0) || elapsed >= botTime) continue; // finished: stop samples, the ghost fades out
-    const pose = botPathPose(path, ((elapsed / botTime) * totalDist) % path.total);
+    let botDist = 0;
+    const pace = info.pace && info.pace > 0 ? info.pace : 0;
+    if (pace > 0 && humanDist > 0) {
+      botDist = humanDist / pace;
+    } else {
+      const botTime = info.time > 0 ? info.time : info.provisional;
+      if (!(botTime > 0)) continue;
+      botDist = (elapsed / botTime) * totalRace;
+    }
+    if (botDist >= totalRace) continue; // finished: stop samples, the ghost fades out
+    const pose = botPathPose(path, botDist % path.total);
     const hist = ghostHistory.get(rid) ?? [];
     const last = hist.length ? hist[hist.length - 1] : null;
     if (last && now <= last.t) continue;
@@ -1165,14 +1205,15 @@ function connectGhostSocket(roomId: string) {
       const players = Array.isArray(msg.players) ? msg.players : [];
       const status = String(msg.status || 'waiting');
       // Ghost bots in this public race room: register their times and load their car looks.
-      for (const p of players as { robotid?: number; bot?: boolean; botTime?: number }[]) {
+      for (const p of players as { robotid?: number; bot?: boolean; botTime?: number; pace?: number }[]) {
         if (!p || !p.bot) continue;
         const rid = Number(p.robotid);
         if (!Number.isFinite(rid)) continue;
         const time = Number(p.botTime) || 0;
+        const pace = Number(p.pace) || 0;
         const prev = ghostBots.get(rid);
-        if (prev && prev.time === time) continue;
-        ghostBots.set(rid, { time, provisional: prev?.provisional ?? botProvisionalTime(rid) });
+        if (prev && prev.time === time && prev.pace === pace) continue;
+        ghostBots.set(rid, { time, provisional: prev?.provisional ?? botProvisionalTime(rid), pace: pace || prev?.pace || 0 });
         if (prev) ghostHistory.delete(rid); // time changed: restart from the new pace
         ensureGhostCar(roomId, rid);
       }
@@ -1646,10 +1687,22 @@ export function updateLapRace() {
     } else {
       const lapNum = Math.min(st.done + 1, st.target);
       const lastStr = st.last !== null ? formatLapTime(st.last) : '-:--.--';
+      let posSub = '';
+      if (ghostBots.size) {
+        const hd = humanRaceDistance();
+        let rank = 1;
+        for (const info of ghostBots.values()) {
+          const pace = info.pace && info.pace > 0 ? info.pace : 0;
+          const botDist = pace > 0 && hd > 0 ? hd / pace : 0;
+          if (botDist > hd) rank++;
+        }
+        const total = lastLobbyRoom?.players?.length ?? (ghostBots.size + 1);
+        posSub = sub('Pos', `${rank}/${total}`);
+      }
       lapHud.innerHTML =
         `<div class="hud-zone hud-left">${lapBlock(lapNum, st.target)}${leagueChip}</div>` +
         `<div class="hud-zone hud-center"><div class="hud-timeval">${formatLapTime(now - st.lapStart)}</div>${sub('Total', formatLapTime(now - st.raceStart))}</div>` +
-        `<div class="hud-zone hud-right">${sub('Last', lastStr, 'muted')}${sub('Best', bestStr, 'best')}</div>`;
+        `<div class="hud-zone hud-right">${sub('Last', lastStr, 'muted')}${sub('Best', bestStr, 'best')}${posSub}</div>`;
     }
     // Battery indicator (left bottom corner).
     if (batteryHud) {

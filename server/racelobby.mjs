@@ -42,7 +42,7 @@ export function roomSnapshot(room, now = Date.now()) {
     prize: Number.isFinite(p.prize) ? p.prize : 0,
     loaded: !!p.loaded,
     // Bots are ghost cars; botTime is their total race time once it is known.
-    ...(p.bot ? { bot: true, botTime: Number.isFinite(p.time) ? p.time : 0 } : {}),
+    ...(p.bot ? { bot: true, botTime: Number.isFinite(p.time) ? p.time : 0, pace: p.pace } : {}),
   }));
   const status = room.settled ? "done" : room.phase || "waiting";
   return {
