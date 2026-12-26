@@ -294,22 +294,24 @@ let raceUnloadHooked = false;
 let raceServer: { status: string; startAt: number; offset: number; at: number; present: boolean } | null = null;
 
 const HUD_CSS = `
-#lap-race-hud { position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:9999; display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:14px; row-gap:6px; max-width:calc(100vw - 24px); box-sizing:border-box; padding:10px 22px; color:#e8fbff; font:700 14px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:center;
-  background: linear-gradient(180deg, rgba(9,28,44,0.92), rgba(3,11,21,0.95)); border:1px solid rgba(0,240,255,0.5); border-top-color:rgba(160,250,255,0.9);
-  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
-  box-shadow: 0 10px 28px rgba(0,0,0,0.45), 0 0 26px rgba(0,210,255,0.26), inset 0 1px 0 rgba(255,255,255,0.12), inset 0 0 26px rgba(0,160,255,0.08);
-  text-shadow: 0 0 10px rgba(0,240,255,0.35); }
-#lap-race-hud .hud-pill { display:flex; align-items:baseline; gap:7px; padding:5px 11px; background:linear-gradient(180deg, rgba(255,220,90,0.18), rgba(255,180,30,0.05)); border:1px solid rgba(255,220,90,0.45); clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px); }
-#lap-race-hud .hud-stat { display:flex; align-items:baseline; gap:6px; }
+#lap-race-hud { position:fixed; top:0; left:0; right:0; z-index:9999; box-sizing:border-box; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; column-gap:18px; padding:6px 16px 18px; color:#eef9ff; font:700 13px/1.15 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:center;
+  background: linear-gradient(180deg, rgba(2,8,16,0.62) 0%, rgba(2,8,16,0.32) 55%, rgba(2,8,16,0) 100%);
+  text-shadow: 0 1px 4px rgba(0,0,0,0.85), 0 0 10px rgba(0,240,255,0.25); }
+#lap-race-hud .hud-zone { display:flex; align-items:center; gap:10px; min-width:0; }
+#lap-race-hud .hud-left { justify-self:start; }
+#lap-race-hud .hud-center { justify-self:center; flex-direction:column; gap:1px; }
+#lap-race-hud .hud-right { justify-self:end; flex-direction:column; align-items:flex-end; gap:1px; }
+#lap-race-hud .hud-lap { display:flex; align-items:baseline; gap:6px; }
+#lap-race-hud .hud-lapnum { font-size:26px; font-weight:900; line-height:0.95; color:#fff; font-variant-numeric:tabular-nums; }
+#lap-race-hud .hud-laptot { font-size:14px; font-weight:800; color:#8fd8e8; margin-left:1px; }
+#lap-race-hud .hud-timeval { font-size:26px; font-weight:900; line-height:1; color:#fff; font-variant-numeric:tabular-nums; letter-spacing:0.02em; }
+#lap-race-hud .hud-sub { display:flex; align-items:baseline; gap:6px; font-size:11px; font-weight:700; color:#bfe6f2; font-variant-numeric:tabular-nums; }
+#lap-race-hud .hud-sub b { font-weight:800; color:#eaf9ff; font-variant-numeric:tabular-nums; }
+#lap-race-hud .hud-sub b.muted { color:#9dbfcb; }
+#lap-race-hud .hud-sub b.best { color:#8bffd6; text-shadow:0 1px 4px rgba(0,0,0,0.85), 0 0 10px rgba(60,255,200,0.45); }
 #lap-race-hud .hud-label, #lap-race-battery .hud-label { font-size:9px; font-weight:800; letter-spacing:0.16em; text-transform:uppercase; color:#7ed8e8; opacity:0.9; }
-#lap-race-hud .hud-value { font-size:15px; font-weight:800; color:#f4fdff; font-variant-numeric:tabular-nums; }
-#lap-race-hud .hud-pill .hud-label { color:#ffe37a; }
-#lap-race-hud .hud-pill .hud-value { color:#fff4b0; text-shadow:0 0 12px rgba(255,210,70,0.55); }
-#lap-race-hud .hud-stat.muted .hud-value { color:#a9c8d4; }
-#lap-race-hud .hud-stat.best .hud-value { color:#8bffd6; text-shadow:0 0 10px rgba(60,255,200,0.4); }
-#lap-race-hud .hud-sep { width:1px; height:22px; background:linear-gradient(180deg, transparent, rgba(0,240,255,0.45), transparent); }
-#lap-race-hud .hud-msg { color:#ffe66d; font-weight:800; letter-spacing:0.08em; text-transform:uppercase; text-shadow:0 0 12px rgba(255,210,70,0.45); }
-#lap-race-hud .hud-league { padding:3px 8px; font-size:9px; font-weight:800; letter-spacing:0.12em; text-transform:uppercase; color:#bfefff; border:1px solid rgba(0,220,255,0.35); background:rgba(0,60,85,0.35); clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px); }
+#lap-race-hud .hud-msg { font-size:13px; color:#ffe66d; font-weight:800; letter-spacing:0.08em; text-transform:uppercase; text-shadow:0 1px 4px rgba(0,0,0,0.85), 0 0 12px rgba(255,210,70,0.45); }
+#lap-race-hud .hud-league { padding:2px 7px; font-size:9px; font-weight:800; letter-spacing:0.12em; text-transform:uppercase; color:#bfefff; border:1px solid rgba(0,220,255,0.28); background:rgba(0,60,85,0.22); clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px); }
 #lap-race-battery { position:fixed; bottom:56px; left:12px; z-index:9999; width:156px; box-sizing:border-box; padding:8px 12px 9px; color:#e8fbff; font:700 13px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:left;
   background: linear-gradient(180deg, rgba(9,28,44,0.92), rgba(3,11,21,0.95)); border:1px solid rgba(0,240,255,0.5); border-top-color:rgba(160,250,255,0.9);
   clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
@@ -337,11 +339,11 @@ const HUD_CSS = `
 #lap-race-battery.boosting { animation: rr-batt-flash 0.22s ease-in-out infinite; transform: scale(1.05); }
 #lap-race-battery.boosting .hud-batt-fill { background:linear-gradient(90deg, #ffb300, #fff07a); box-shadow:0 0 14px rgba(255,210,70,0.95); }
 @keyframes rr-batt-flash { 0%,100% { box-shadow:0 8px 22px rgba(0,0,0,0.45), 0 0 22px rgba(0,210,255,0.25), inset 0 0 22px rgba(0,160,255,0.08); color:#e8fbff; border-color:rgba(0,240,255,0.5); background:linear-gradient(180deg, rgba(9,28,44,0.92), rgba(3,11,21,0.95)); } 50% { box-shadow:0 0 40px rgba(255,200,60,1), inset 0 0 30px rgba(255,180,40,0.45); color:#fff3a0; border-color:#fff3a0; background:linear-gradient(180deg, rgba(74,42,6,0.96), rgba(38,20,3,0.97)); text-shadow:0 0 14px rgba(255,220,60,0.9); } }
-@media (max-width: 760px) { #lap-race-hud { top:8px; gap:8px; padding:8px 12px; } #lap-race-hud .hud-sep { display:none; } #lap-race-hud .hud-pill { padding:4px 8px; } #lap-race-hud .hud-value { font-size:13px; } #lap-race-hud .hud-label { font-size:8px; } }
+@media (max-width: 760px) { #lap-race-hud { padding:4px 10px 14px; column-gap:8px; } #lap-race-hud .hud-zone { gap:6px; } #lap-race-hud .hud-lapnum, #lap-race-hud .hud-timeval { font-size:19px; } #lap-race-hud .hud-laptot { font-size:11px; } #lap-race-hud .hud-sub { font-size:9px; gap:4px; } #lap-race-hud .hud-msg { font-size:10px; } #lap-race-hud .hud-label { font-size:8px; } #lap-race-hud .hud-league { padding:1px 5px; font-size:8px; } }
 @media (pointer: coarse) { #rr-boost-btn { padding:12px 18px; font-size:16px; bottom:max(4px, env(safe-area-inset-bottom)); } #rr-speed-hud { bottom:max(4px, env(safe-area-inset-bottom)); font-size:22px; } #lap-race-battery { bottom:62px; } }
 .rr-boost-particle { position:fixed; border-radius:50%; pointer-events:none; z-index:9998; background:radial-gradient(circle, #fffbe0 0%, #ffb300 70%); box-shadow:0 0 12px rgba(255,200,60,0.95); opacity:1; transition:transform 0.6s ease-out, opacity 0.6s ease-out; }
-#lap-race-top10 { position:fixed; top:14px; right:14px; z-index:9999; padding:12px 16px 14px; min-width:210px; color:#dcf7ff; font:600 12px/1.7 ui-monospace,Consolas,monospace; white-space:nowrap; pointer-events:none;
-  background:linear-gradient(160deg, rgba(8,30,46,0.93), rgba(3,10,20,0.96)); border:1px solid rgba(0,240,255,0.35); border-top-color:rgba(0,240,255,0.6);
+#lap-race-top10 { position:fixed; top:72px; right:14px; z-index:9999; padding:10px 14px 12px; min-width:200px; color:#dcf7ff; font:600 12px/1.6 ui-monospace,Consolas,monospace; white-space:nowrap; pointer-events:none;
+  background:linear-gradient(160deg, rgba(8,30,46,0.6), rgba(3,10,20,0.72)); border:1px solid rgba(0,240,255,0.3); border-top-color:rgba(0,240,255,0.55);
   clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
   box-shadow: 0 12px 30px rgba(0,0,0,0.45), inset 0 0 28px rgba(0,200,255,0.06); }
 #lap-race-top10 > div:first-child { color:#ffe66d; margin-bottom:6px; padding-bottom:6px; border-bottom:1px solid rgba(0,240,255,0.22); font-weight:800; letter-spacing:0.08em; text-transform:uppercase; text-shadow:0 0 10px rgba(255,220,60,0.4); }
@@ -1482,35 +1484,33 @@ export function updateLapRace() {
   if (now - st.shown > 90) {
     st.shown = now;
     const leagueChip = `<span class="hud-league">${st.league}</span>`;
-    const sep = '<span class="hud-sep"></span>';
-    const stat = (label: string, value: string, cls = '') =>
-      `<span class="hud-stat${cls ? ' ' + cls : ''}"><span class="hud-label">${label}</span><span class="hud-value">${value}</span></span>`;
-    const lapPill = (text: string) =>
-      `<span class="hud-pill"><span class="hud-label">Lap</span><span class="hud-value">${text}</span></span>`;
+    const lapBlock = (num: number, tot: number) =>
+      `<div class="hud-lap"><span class="hud-lapnum">${num}<span class="hud-laptot">/${tot}</span></span><span class="hud-label">Lap</span></div>`;
+    const sub = (label: string, value: string, cls = '') =>
+      `<div class="hud-sub"><span class="hud-label">${label}</span><b${cls ? ` class="${cls}"` : ''}>${value}</b></div>`;
+    const bestStr = st.best !== null ? formatLapTime(st.best) : '-:--.--';
     if (st.finished) {
       const totalMs = (st.raceEnd ?? now) - st.raceStart;
       lapHud.innerHTML =
-        `<span class="hud-msg">Race complete!</span>${sep}` +
-        stat('Best', formatLapTime(st.best ?? 0), 'best') +
-        stat('Total', formatLapTime(totalMs)) +
-        `<span class="hud-league">${st.target} laps</span>${leagueChip}`;
+        `<div class="hud-zone hud-left"><span class="hud-msg">Race complete!</span>${leagueChip}</div>` +
+        `<div class="hud-zone hud-center">${sub('Best', formatLapTime(st.best ?? 0), 'best')}${sub('Total', formatLapTime(totalMs))}</div>` +
+        `<div class="hud-zone hud-right"><span class="hud-league">${st.target} laps</span></div>`;
       if (!postRaceShown) {
         postRaceShown = true;
         showPostRaceOverlay();
       }
     } else if (!st.started) {
       lapHud.innerHTML =
-        lapPill(`1/${st.target}`) + sep +
-        `<span class="hud-msg">Cross the line to start</span>` + sep +
-        stat('Best', st.best !== null ? formatLapTime(st.best) : '-:--.--', 'best') + leagueChip;
+        `<div class="hud-zone hud-left">${lapBlock(1, st.target)}${leagueChip}</div>` +
+        `<div class="hud-zone hud-center"><span class="hud-msg">Cross the line to start</span></div>` +
+        `<div class="hud-zone hud-right">${sub('Best', bestStr, 'best')}</div>`;
     } else {
       const lapNum = Math.min(st.done + 1, st.target);
+      const lastStr = st.last !== null ? formatLapTime(st.last) : '-:--.--';
       lapHud.innerHTML =
-        lapPill(`${lapNum}/${st.target}`) + sep +
-        stat('Time', formatLapTime(now - st.lapStart)) +
-        stat('Total', formatLapTime(now - st.raceStart)) +
-        stat('Last', st.last !== null ? formatLapTime(st.last) : '-:--.--', 'muted') +
-        stat('Best', st.best !== null ? formatLapTime(st.best) : '-:--.--', 'best') + leagueChip;
+        `<div class="hud-zone hud-left">${lapBlock(lapNum, st.target)}${leagueChip}</div>` +
+        `<div class="hud-zone hud-center"><div class="hud-timeval">${formatLapTime(now - st.lapStart)}</div>${sub('Total', formatLapTime(now - st.raceStart))}</div>` +
+        `<div class="hud-zone hud-right">${sub('Last', lastStr, 'muted')}${sub('Best', bestStr, 'best')}</div>`;
     }
     // Battery indicator (left bottom corner).
     if (batteryHud) {
