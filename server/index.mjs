@@ -89,11 +89,11 @@ function readLapsStore() {
       const out = {};
       for (const [key, value] of Object.entries(raw)) {
         if (Array.isArray(value)) {
-          out[key] = { Beginner: topLaps(value, true) };
+          out[key] = { Beginner: topLaps(value) };
         } else if (value && typeof value === "object") {
           const migrated = migrateLeagueBuckets(value);
           const buckets = {};
-          for (const [league, list] of Object.entries(migrated)) buckets[league] = topLaps(list, true);
+          for (const [league, list] of Object.entries(migrated)) buckets[league] = topLaps(list);
           out[key] = buckets;
         }
       }
@@ -121,13 +121,14 @@ function topLaps(list, perRobot = false) {
     }))
     .sort((a, b) => a.time - b.time);
   if (!perRobot) return sorted.slice(0, 10);
+  // Keep the fastest entry per robot. Entries saved before robot ids existed stay
+  // as they are, so no old lap time is dropped.
   const seen = new Set();
   const out = [];
   for (const e of sorted) {
-    const key = e.robotid ? `r${e.robotid}` : e.name ? `n${e.name.toLowerCase()}` : "";
-    if (key) {
-      if (seen.has(key)) continue;
-      seen.add(key);
+    if (e.robotid) {
+      if (seen.has(e.robotid)) continue;
+      seen.add(e.robotid);
     }
     out.push(e);
     if (out.length >= 10) break;
@@ -938,12 +939,12 @@ const server = createServer(async (req, res) => {
       if (!Number.isFinite(time) || time < 1000 || time > 3600000) return send(res, 400, "bad time");
       const league = typeof data.league === "string" ? data.league.trim().slice(0, 32) : '';
       const bucketName = league || 'Beginner';
-      const store = readLapsStore();
-      if (!store[mapName] || Array.isArray(store[mapName])) {
-        const old = Array.isArray(store[mapName]) ? store[mapName] : [];
-        store[mapName] = old.length ? { Beginner: topLaps(old, true) } : {};
+      const lapsStore = readLapsStore();
+      if (!lapsStore[mapName] || Array.isArray(lapsStore[mapName])) {
+        const old = Array.isArray(lapsStore[mapName]) ? lapsStore[mapName] : [];
+        lapsStore[mapName] = old.length ? { Beginner: topLaps(old) } : {};
       }
-      const buckets = store[mapName];
+      const buckets = lapsStore[mapName];
       buckets[bucketName] = buckets[bucketName] || [];
       const entry = { time: Math.round(time), at: Date.now() };
       if (typeof data.racer === "string" && data.racer.trim()) entry.name = data.racer.trim().slice(0, 40);
@@ -959,7 +960,7 @@ const server = createServer(async (req, res) => {
       }
       if (robotid > 0) entry.robotid = robotid;
       buckets[bucketName] = topLaps([...buckets[bucketName], entry], true);
-      writeLapsStore(store);
+      writeLapsStore(lapsStore);
       return send(res, 200, JSON.stringify(buckets[bucketName]), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
 

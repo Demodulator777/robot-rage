@@ -19,6 +19,19 @@ const RACE_COUNTDOWN_MS = 4_000;
 const RACE_LOBBY_FINISH_MS = 15 * 60_000;
 const RACE_LOBBY_TTL_MS = 30 * 60_000;
 const RACE_LOBBY_POINTS = 10;
+// Public races fill every open spot with ghost bots up to this many racers.
+const RACE_LOBBY_BOT_TARGET = 10;
+// Each bot sets its total time as a pace factor of the first human finisher's time.
+const BOT_PACE = [0.88, 0.93, 0.98, 1.04, 1.09, 1.15, 1.21, 1.28, 1.36];
+const BOT_NAMES = ["Rusty", "Vulture", "Rivet", "Torch", "Bulldozer", "Sprocket", "Nitro", "Wrecker", "Blitz"];
+// Bots use simple robot builds (ram, wheels, motor, batteries); no weapon slot.
+const BOT_LOOKS = [
+  { parts: ["r1", "h2", "ma1", "b1"], pos: [] },
+  { parts: ["r2", "h3", "ma2", "b2"], pos: [] },
+  { parts: ["r3", "h4", "ma1", "b1", "b2"], pos: [] },
+  { parts: ["r1", "h5", "ma3", "b3"], pos: [] },
+  { parts: ["r2", "h2", "ma2", "b1", "b2"], pos: [] },
+];
 
 /** Snapshot sent to clients. Player times stay null until submitted. */
 export function roomSnapshot(room, now = Date.now()) {
@@ -28,6 +41,8 @@ export function roomSnapshot(room, now = Date.now()) {
     time: Number.isFinite(p.time) ? p.time : null,
     prize: Number.isFinite(p.prize) ? p.prize : 0,
     loaded: !!p.loaded,
+    // Bots are ghost cars; botTime is their total race time once it is known.
+    ...(p.bot ? { bot: true, botTime: Number.isFinite(p.time) ? p.time : 0 } : {}),
   }));
   const status = room.settled ? "done" : room.phase || "waiting";
   return {
@@ -64,6 +79,7 @@ export class RaceLobby {
     if (room.phase === "waiting" && now >= room.waitUntil) {
       room.phase = "loading";
       room.loadDeadline = now + RACE_LOAD_TIMEOUT_MS;
+      this.fillBots(room);
       this.log(`race lobby: ${room.id} loading (${room.players.size} players)`);
       this.broadcastGhost(room, this.stateMessage(room, now), null);
     }
@@ -78,7 +94,7 @@ export class RaceLobby {
           this.log(`race lobby: ${p.robotname} dropped from ${room.id} (map not loaded)`);
         }
         players = [...room.players.values()];
-        if (!players.length) {
+        if (!players.some((p) => !p.bot)) {
           this.rooms.delete(room.id);
           this.log(`race lobby: ${room.id} closed (no racer loaded the map)`);
           return;
@@ -220,6 +236,7 @@ export class RaceLobby {
       startAt: 0,
       loadDeadline: 0,
       settled: false,
+      botTimesSet: false,
       results: null,
       players: new Map(),
       positions: new Map(),
@@ -227,6 +244,38 @@ export class RaceLobby {
     };
     this.rooms.set(id, room);
     return room;
+  }
+
+  /** Fill a public room with ghost bots, so every race has RACE_LOBBY_BOT_TARGET racers. */
+  fillBots(room) {
+    if (![...room.players.values()].some((p) => !p.bot)) return;
+    const need = Math.max(0, RACE_LOBBY_BOT_TARGET - room.players.size);
+    if (!need) return;
+    let seed = 0;
+    for (const ch of room.id) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+    // Mixed pace list per room, so consecutive rooms do not use the same bot speeds.
+    const paces = BOT_PACE.map((pace, i) => ({ pace, k: (seed + i * 7919) % 1000 }))
+      .sort((a, b) => a.k - b.k)
+      .map((x) => x.pace);
+    for (let i = 0; i < need; i++) {
+      let rid = -(i + 1);
+      while (room.players.has(rid)) rid--;
+      const look = BOT_LOOKS[(seed + i) % BOT_LOOKS.length];
+      room.players.set(rid, {
+        robotid: rid,
+        memberId: 0,
+        robotname: BOT_NAMES[(seed + i) % BOT_NAMES.length],
+        bot: true,
+        pace: paces[i % paces.length],
+        time: null,
+        finishedAt: null,
+        prize: 0,
+        awarded: false,
+        loaded: true,
+        robot: { parts: [...look.parts], pos: [...look.pos], map: "" },
+      });
+    }
+    this.log(`race lobby: ${room.id} added ${need} ghost bots (${room.players.size} racers)`);
   }
 
   addPlayer(room, member, robot, slot = 0) {
@@ -272,7 +321,8 @@ export class RaceLobby {
       const ws = room.ghostSockets?.get(robot.robotid);
       if (ws) { room.ghostSockets.delete(robot.robotid); try { ws.close(); } catch { /* gone */ } }
       this.broadcastGhost(room, { t: "l", robotid: robot.robotid }, robot.robotid);
-      if (room.players.size === 0 && !room.settled) { this.closeGhostSockets(room); this.rooms.delete(room.id); }
+      const humansLeft = [...room.players.values()].some((p) => !p.bot);
+      if ((room.players.size === 0 || !humansLeft) && !room.settled) { this.closeGhostSockets(room); this.rooms.delete(room.id); }
       else this.tick(room, now);
     }
     return { ok: true, room: this.rooms.has(room.id) ? roomSnapshot(room, now) : null };
@@ -337,9 +387,21 @@ export class RaceLobby {
     if (!Number.isFinite(player.time)) {
       player.time = Math.round(t);
       player.finishedAt = now;
+      // The first human finisher sets the pace of every ghost bot.
+      if (!room.botTimesSet && [...room.players.values()].some((p) => p.bot)) {
+        room.botTimesSet = true;
+        for (const p of room.players.values()) {
+          if (!p.bot || !(p.pace > 0)) continue;
+          p.time = Math.max(1000, Math.round(player.time * p.pace));
+          p.prize = 0;
+        }
+      }
       const n = room.players.size;
-      const finished = [...room.players.values()].filter((p) => Number.isFinite(p.time)).length;
-      const rank = finished;
+      // Rank counts every racer with a faster time, bots included.
+      const better = [...room.players.values()].filter(
+        (p) => p !== player && Number.isFinite(p.time) && p.time < player.time,
+      ).length;
+      const rank = better + 1;
       const prize = room.public && n >= 2 ? Math.max(0, (n - rank) * RACE_LOBBY_POINTS) : 0;
       player.prize = prize;
       if (prize > 0 && !player.awarded) {
@@ -435,9 +497,9 @@ export class RaceLobby {
     for (let i = 0; i < ranked.length; i++) {
       const p = ranked[i];
       const rank = i + 1;
-      const prize = Number.isFinite(p.prize) ? p.prize : (room.public && n >= 2 ? Math.max(0, (n - rank) * RACE_LOBBY_POINTS) : 0);
+      const prize = p.bot ? 0 : Number.isFinite(p.prize) ? p.prize : (room.public && n >= 2 ? Math.max(0, (n - rank) * RACE_LOBBY_POINTS) : 0);
       p.prize = prize;
-      if (prize > 0 && !p.awarded) {
+      if (!p.bot && prize > 0 && !p.awarded) {
         const target = this.store.robot(p.robotid);
         if (target && target.memberId === p.memberId) {
           queueCredit(target, prize, `public race ${room.track} ${room.league}: rank ${rank}/${n}`);

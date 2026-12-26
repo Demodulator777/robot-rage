@@ -284,6 +284,8 @@ const ghostHistory = new Map<number, GhostSample[]>();
 const ghostSpins = new Map<number, { wheels: THREE.Group[]; lastH: number | null; lastV: number | null }>();
 const ghostLooks = new Map<number, { parts: string[]; pos: string[]; map: string }>();
 const ghostPending = new Set<number>();
+/** Ghost bots in a public race: robotid -> total race time (0 = not known yet) and a provisional time. */
+const ghostBots = new Map<number, { time: number; provisional: number }>();
 const ghostChassis = new Map<string, Promise<W3dMember | null>>();
 let ghostSocket: WebSocket | null = null;
 let ghostReconnectTimer: number | undefined;
@@ -401,6 +403,8 @@ export function resetLapRace() {
   ghostJitter.length = 0;
   ghostLooks.clear();
   ghostPending.clear();
+  ghostBots.clear();
+  botPathCache = null;
   raceReadySent = false;
   raceServer = null;
   ghostRoomId = null;
@@ -538,7 +542,7 @@ function renderLobbyResults(room: RaceLobbyRoom | null): void {
   if (!room) { el.textContent = 'Race results unavailable.'; return; }
   if (room.status !== 'done') {
     const finished = room.players.filter((p) => p.time !== null);
-    const waiting = room.players.filter((p) => p.time === null).map((p) => p.name);
+    const waiting = room.players.filter((p) => p.time === null && !p.bot).map((p) => p.name);
     for (const p of finished) {
       const line = document.createElement('div');
       const t = formatLapTime(p.time as number);
@@ -893,6 +897,131 @@ function sampleGhost(hist: GhostSample[], renderTime: number): { h: number; v: n
   return { h: last.h, v: last.v, r: last.r };
 }
 
+interface BotPath {
+  mapRef: GameMap | null;
+  pts: { h: number; v: number }[];
+  cum: number[];
+  total: number;
+}
+let botPathCache: BotPath | null = null;
+
+/** The track centreline for ghost bots: the floor pieces in order, starting at the line. */
+function botTrackPath(): BotPath | null {
+  if (botPathCache && botPathCache.mapRef === map) return botPathCache.total > 0 ? botPathCache : null;
+  const pieces = (map.floorPieces ?? []).filter((p) => p.right > p.left && p.bottom > p.top);
+  const pts = pieces.map((p) => ({ h: (p.left + p.right) / 2, v: (p.top + p.bottom) / 2 }));
+  if (pts.length < 3) {
+    botPathCache = { mapRef: map, pts: [], cum: [], total: 0 };
+    return null;
+  }
+  const line = map.lapLine;
+  if (line) {
+    let bestI = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const d = Math.hypot(pts[i].h - line.h, pts[i].v - line.v);
+      if (d < bestD) { bestD = d; bestI = i; }
+    }
+    pts.push(...pts.splice(0, bestI));
+  }
+  const cum = [0];
+  let total = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    total += Math.hypot(b.h - a.h, b.v - a.v);
+    cum.push(total);
+  }
+  botPathCache = { mapRef: map, pts, cum, total };
+  return botPathCache;
+}
+
+/** Pose on the bot path at a distance (map pixels) from the start. */
+function botPathPose(path: BotPath, dist: number): { h: number; v: number; r: number } {
+  const d = Math.max(0, Math.min(path.total, dist));
+  let i = 0;
+  while (i < path.pts.length - 1 && path.cum[i + 1] <= d) i++;
+  const a = path.pts[i];
+  const b = path.pts[(i + 1) % path.pts.length];
+  const segLen = path.cum[i + 1] - path.cum[i];
+  const t = segLen > 0 ? (d - path.cum[i]) / segLen : 0;
+  const h = a.h + (b.h - a.h) * t;
+  const v = a.v + (b.v - a.v) * t;
+  const r = (Math.atan2(b.v - a.v, b.h - a.h) * 180) / Math.PI;
+  return { h, v, r };
+}
+
+/** A provisional total race time for a bot, before the server settles its real time. */
+function botProvisionalTime(rid: number): number {
+  const laps = map.laps ?? 4;
+  let lapMs = 0;
+  try {
+    const raw = localStorage.getItem(bestLapKey(map.name, currentLeague(), raceIdentity().robotid));
+    if (raw) {
+      const n = Number(raw);
+      if (Number.isFinite(n) && n > 1000) lapMs = n;
+    }
+  } catch { /* ignore */ }
+  if (!lapMs && lapTop.length) {
+    const t0 = lapTop[0].time;
+    if (Number.isFinite(t0) && t0 > 1000) lapMs = t0;
+  }
+  const path = botTrackPath();
+  if (!lapMs) lapMs = path && path.total > 0 ? Math.max(12000, (path.total / 110) * 1000) : 45000;
+  // Different steady pace per bot, so they spread out along the track.
+  const pace = 0.9 + ((Math.abs(rid) * 37) % 45) / 100;
+  return Math.round(lapMs * laps * pace);
+}
+
+/** Feed each ghost bot a position on the track centreline every frame while it races. */
+function updateBotGhosts(now: number) {
+  if (!ghostBots.size) return;
+  const rs = raceServer;
+  if (!rs || !(rs.startAt > 0)) return;
+  const path = botTrackPath();
+  if (!path) return;
+  const elapsed = now + rs.offset - rs.startAt;
+  if (elapsed < 0) return; // countdown: bots wait on the grid
+  const laps = map.laps ?? 4;
+  const totalDist = path.total * laps;
+  const roomId = ghostRoomId;
+  if (!roomId) return;
+  for (const [rid, info] of ghostBots) {
+    const botTime = info.time > 0 ? info.time : info.provisional;
+    if (!(botTime > 0) || elapsed >= botTime) continue; // finished: stop samples, the ghost fades out
+    const pose = botPathPose(path, ((elapsed / botTime) * totalDist) % path.total);
+    const hist = ghostHistory.get(rid) ?? [];
+    const last = hist.length ? hist[hist.length - 1] : null;
+    if (last && now <= last.t) continue;
+    hist.push({ h: pose.h, v: pose.v, r: pose.r, t: now });
+    while (hist.length > 60) hist.shift();
+    while (hist.length > 1 && now - hist[0].t > 2000) hist.shift();
+    ghostHistory.set(rid, hist);
+    ensureGhostCar(roomId, rid);
+  }
+}
+
+/** Create a ghost car for an opponent or a bot once its robot look is known. */
+function ensureGhostCar(roomId: string, rid: number) {
+  if (ghosts.has(rid) || ghostPending.has(rid)) return;
+  ghostPending.add(rid);
+  void (async () => {
+    try {
+      let look = ghostLooks.get(rid);
+      if (!look) {
+        const got = await getRaceRobot(roomId, rid);
+        if (got) {
+          look = { parts: got.parts, pos: got.pos, map: got.map };
+          ghostLooks.set(rid, look);
+        }
+      }
+      if (look && ghostRoomId === roomId && !ghosts.has(rid)) await createGhost(rid, roomId, look);
+    } finally {
+      ghostPending.delete(rid);
+    }
+  })();
+}
+
 function updateGhosts() {
   const baseY = -530;
   const now = Date.now();
@@ -936,6 +1065,7 @@ function updateGhosts() {
 /** Redraw the ghosts on every display frame, not only on logic ticks or messages. */
 function ghostFrame() {
   ghostRaf = undefined;
+  updateBotGhosts(Date.now());
   updateGhosts();
   if (ghostRoomId && !(lapRace && lapRace.finished) && typeof requestAnimationFrame !== 'undefined') {
     ghostRaf = requestAnimationFrame(ghostFrame);
@@ -971,24 +1101,7 @@ function ingestGhostPositions(list: GhostPosTuple[], recv: number) {
     while (hist.length > 60) hist.shift();
     while (hist.length > 1 && t - hist[0].t > 2000) hist.shift();
     ghostHistory.set(rid, hist);
-    if (!ghosts.has(rid) && !ghostPending.has(rid)) {
-      ghostPending.add(rid);
-      void (async () => {
-        try {
-          let look = ghostLooks.get(rid);
-          if (!look) {
-            const got = await getRaceRobot(roomId, rid);
-            if (got) {
-              look = { parts: got.parts, pos: got.pos, map: got.map };
-              ghostLooks.set(rid, look);
-            }
-          }
-          if (look && ghostRoomId === roomId && !ghosts.has(rid)) await createGhost(rid, roomId, look);
-        } finally {
-          ghostPending.delete(rid);
-        }
-      })();
-    }
+    if (!ghosts.has(rid) && !ghostPending.has(rid)) ensureGhostCar(roomId, rid);
   }
   startGhostFrames();
 }
@@ -1051,6 +1164,18 @@ function connectGhostSocket(roomId: string) {
       const id = raceIdentity();
       const players = Array.isArray(msg.players) ? msg.players : [];
       const status = String(msg.status || 'waiting');
+      // Ghost bots in this public race room: register their times and load their car looks.
+      for (const p of players as { robotid?: number; bot?: boolean; botTime?: number }[]) {
+        if (!p || !p.bot) continue;
+        const rid = Number(p.robotid);
+        if (!Number.isFinite(rid)) continue;
+        const time = Number(p.botTime) || 0;
+        const prev = ghostBots.get(rid);
+        if (prev && prev.time === time) continue;
+        ghostBots.set(rid, { time, provisional: prev?.provisional ?? botProvisionalTime(rid) });
+        if (prev) ghostHistory.delete(rid); // time changed: restart from the new pace
+        ensureGhostCar(roomId, rid);
+      }
       raceServer = {
         status,
         startAt: Number(msg.startAt) || 0,

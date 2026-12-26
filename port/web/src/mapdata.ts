@@ -1641,6 +1641,9 @@ export interface RaceLobbyPlayer {
   time: number | null;
   prize?: number;
   loaded?: boolean;
+  bot?: boolean;
+  /** A bot's total race time in ms, or 0 while it is not known yet. */
+  botTime?: number;
 }
 
 export interface RaceLobbyResult {
@@ -1677,6 +1680,7 @@ function parseRaceLobbyRoom(raw: any): RaceLobbyRoom | null {
         time: Number.isFinite(Number(p.time)) && Number(p.time) > 0 ? Number(p.time) : null,
         prize: Number(p.prize) || 0,
         loaded: !!p.loaded,
+        ...(p.bot ? { bot: true, botTime: Number(p.botTime) || 0 } : {}),
       }))
     : [];
   const results: RaceLobbyResult[] = Array.isArray(raw.results)
