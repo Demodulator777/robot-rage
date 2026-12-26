@@ -165,6 +165,7 @@ export function validateRacingSetup(robot, league, slot, input, inventory = {}) 
     if (!part2) return { ok: false, error: `unknown batteri2 part ${batteri2Raw}` };
     if (part2.typ !== "batteri") return { ok: false, error: `${batteri2Raw} is not a batteri part` };
     if (!owned.has(batteri2Raw)) return { ok: false, error: `${batteri2Raw} is not owned by this robot` };
+    if (batteri2Raw === setup.batteri) return { ok: false, error: `batteri2 must be a different battery than batteri` };
     setup.batteri2 = batteri2Raw;
   } else {
     setup.batteri2 = "";

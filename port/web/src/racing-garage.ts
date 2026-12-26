@@ -539,6 +539,12 @@ function partSelect(
       if (editor.pansar > max) editor.pansar = max;
       dirty = true;
       render();
+    } else if (field === 'batteri') {
+      (editor as any)[field] = v;
+      // The second battery must be a different part.
+      if (editor.batteri2 === v) editor.batteri2 = '';
+      dirty = true;
+      render();
     } else {
       (editor as any)[field] = v;
       dirty = true;
@@ -752,7 +758,7 @@ function render() {
   editorBox.append(wheelsSel);
   const batterySel = partSelect('Battery', 'batteri', 'batteri', owned);
   editorBox.append(batterySel);
-  const battery2Sel = partSelect('Battery 2', 'batteri2', 'batteri', owned, true);
+  const battery2Sel = partSelect('Battery 2', 'batteri2', 'batteri', owned, true, (id) => id === '' || id !== editor.batteri);
   editorBox.append(battery2Sel);
 
   const equipTitle = document.createElement('div');
