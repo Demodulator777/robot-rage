@@ -710,11 +710,11 @@ export class RobotBehavior extends Behavior {
           if (k.charAt(2) === '1') this.speed = this.speed + boostAccel * dt;
           else if (k.charAt(3) === '1') this.speed = this.speed - boostAccel * dt;
           else this.speed = this.speed + (this.speed >= 0 ? boostAccel : -boostAccel) * dt;
-          // Keep the boost from running away: cap at ~1.5x the normal top speed.
-          const cap = this.topSpeed(dt) * 1.5;
+          // Keep the boost from running away: cap at ~1.2x the normal top speed.
+          const cap = this.topSpeed(dt) * 1.2;
           if (this.speed > cap) this.speed = cap;
           if (this.speed < -cap) this.speed = -cap;
-          this.spendEnergy(this.motorkonst * this.battkonst * 12 + 0.3);
+          this.spendEnergy(this.motorkonst * this.battkonst * 15 + 0.5);
         }
       }
     }
