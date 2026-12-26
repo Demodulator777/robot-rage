@@ -357,7 +357,7 @@ async function main() {
       const quit = document.createElement('button');
       quit.type = 'button';
       quit.textContent = 'Back to game';
-      quit.style.cssText = 'position:fixed;right:12px;bottom:6px;z-index:10001;padding:9px 18px;border:1px solid rgba(0,255,255,0.55);border-radius:0;background:linear-gradient(145deg, rgba(5,10,20,0.9), rgba(8,20,35,0.9));color:#d8f6ff;font:700 15px/1.2 ui-monospace,Consolas,monospace;letter-spacing:0.04em;text-transform:uppercase;cursor:pointer;clip-path:polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);box-shadow:0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08);text-shadow:0 0 8px rgba(0,255,255,0.45);';
+      quit.style.cssText = 'position:fixed;right:12px;bottom:8px;z-index:10001;padding:6px 10px 6px 14px;border:none;border-right:2px solid rgba(0,229,255,0.75);border-radius:0;background:linear-gradient(270deg, rgba(2,8,16,0.62), rgba(2,8,16,0.14));color:#e8fbff;font:800 11px/1.15 ui-monospace,Consolas,monospace;letter-spacing:0.12em;text-transform:uppercase;cursor:pointer;text-shadow:0 1px 4px rgba(0,0,0,0.85), 0 0 8px rgba(0,240,255,0.35);opacity:0.85;transition:opacity 0.15s ease;';
       quit.addEventListener('click', () => {
         try { changeSetting('gameMode', 'battle'); } catch { /* ignore */ }
         // Remove every race overlay, then go straight back to the garage.
