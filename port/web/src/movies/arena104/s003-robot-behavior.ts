@@ -1134,9 +1134,12 @@ export class RobotBehavior extends Behavior {
 
   prepareFrame() {
     this.counter = this.counter + 1;
-    this.lastx = this.x;
-    this.lasty = this.y;
-    this.lastangle = this.angle;
+    const touching = [15, 16, 17, 18].some((n) => intersects(this.sp, n));
+    if (!touching) {
+      this.lastx = this.x;
+      this.lasty = this.y;
+      this.lastangle = this.angle;
+    }
     this.wasTouching = [15, 16, 17, 18].map((n) => intersects(this.sp, n));
     const st = this.state;
     if (st === s('init')) {

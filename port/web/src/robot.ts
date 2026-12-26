@@ -767,11 +767,14 @@ export class RobotBehavior {
   /** prepareFrame: one game tick. */
   prepareFrame() {
     this.counter++;
-    this.lastx = this.x;
-    this.lasty = this.y;
-    this.lastangle = this.angle;
     const sp = this.sprites.robot;
     const [w15, w16, w17, w18] = this.sprites.walls;
+    const touching = [w15, w16, w17, w18].some((w) => intersects(sp, w));
+    if (!touching) {
+      this.lastx = this.x;
+      this.lasty = this.y;
+      this.lastangle = this.angle;
+    }
     this.wasTouching = [w15, w16, w17, w18].map((w) => intersects(sp, w));
     switch (this.state) {
       case 'init':
