@@ -1017,19 +1017,29 @@ function updateBotGhosts(now: number) {
   const totalRace = path.total * laps;
   const roomId = ghostRoomId;
   if (!roomId) return;
-  const humanDist = humanRaceDistance();
+  // Estimate the human's total race time from the last completed lap (or best lap),
+  // so bots keep a steady speed instead of jumping around.
+  let lapMs = 0;
+  try {
+    if (lapRace && Number.isFinite(lapRace.last) && (lapRace.last as number) > 1000) lapMs = lapRace.last as number;
+    else if (lapRace && Number.isFinite(lapRace.best) && (lapRace.best as number) > 1000) lapMs = lapRace.best as number;
+  } catch { /* ignore */ }
+  if (!lapMs) {
+    try {
+      const raw = localStorage.getItem(bestLapKey(map.name, currentLeague(), raceIdentity().robotid));
+      if (raw) { const n = Number(raw); if (Number.isFinite(n) && n > 1000) lapMs = n; }
+    } catch { /* ignore */ }
+  }
+  if (!lapMs && lapTop.length) {
+    const t0 = lapTop[0].time;
+    if (Number.isFinite(t0) && t0 > 1000) lapMs = t0;
+  }
+  if (!lapMs) lapMs = path && path.total > 0 ? Math.max(12000, (path.total / 110) * 1000) : 45000;
   for (const [rid, info] of ghostBots) {
-    let botDist = 0;
-    const pace = info.pace && info.pace > 0 ? info.pace : 0;
-    if (pace > 0 && humanDist > 0) {
-      botDist = humanDist / pace;
-    } else {
-      const botTime = info.time > 0 ? info.time : info.provisional;
-      if (!(botTime > 0)) continue;
-      botDist = (elapsed / botTime) * totalRace;
-    }
-    if (botDist >= totalRace) continue; // finished: stop samples, the ghost fades out
-    const pose = botPathPose(path, botDist % path.total);
+    const pace = info.pace && info.pace > 0 ? info.pace : (0.9 + ((Math.abs(rid) * 37) % 45) / 100);
+    const botTime = Math.max(1000, Math.round(lapMs * laps * pace));
+    if (elapsed >= botTime) continue; // finished: stop samples, the ghost fades out
+    const pose = botPathPose(path, ((elapsed / botTime) * totalRace) % path.total);
     const hist = ghostHistory.get(rid) ?? [];
     const last = hist.length ? hist[hist.length - 1] : null;
     if (last && now <= last.t) continue;
