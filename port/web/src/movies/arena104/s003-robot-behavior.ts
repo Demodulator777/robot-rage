@@ -696,13 +696,20 @@ export class RobotBehavior extends Behavior {
         if (k.charAt(2) === '1') {
           this.speed = this.speed + this.acceleration * dt;
           // The Floaters reach top speed in about 2s but keep the normal top speed.
-          if (this.floater === 1) this.speed = Math.min(this.speed, this.topSpeed(dt));
+          if (this.floater === 1 && k.charAt(7) !== '1') this.speed = Math.min(this.speed, this.topSpeed(dt));
           this.spendEnergy(this.motorkonst * this.battkonst);
         }
         if (k.charAt(3) === '1') {
           this.speed = this.speed - this.acceleration * dt;
-          if (this.floater === 1) this.speed = Math.max(this.speed, -this.topSpeed(dt));
+          if (this.floater === 1 && k.charAt(7) !== '1') this.speed = Math.max(this.speed, -this.topSpeed(dt));
           this.spendEnergy(this.motorkonst * this.battkonst);
+        }
+        // Boost: held key uses battery and pushes speed beyond the normal top speed.
+        if (k.charAt(7) === '1') {
+          if (k.charAt(2) === '1') this.speed = this.speed + this.acceleration * 2 * dt;
+          else if (k.charAt(3) === '1') this.speed = this.speed - this.acceleration * 2 * dt;
+          else this.speed = this.speed + (this.speed >= 0 ? this.acceleration * 2 : -this.acceleration * 2) * dt;
+          this.spendEnergy(this.motorkonst * this.battkonst * 2 + 0.05);
         }
       }
     }

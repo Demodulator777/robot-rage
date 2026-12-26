@@ -259,6 +259,7 @@ interface LapRaceState {
 let lapRace: LapRaceState | null = null;
 let lapHud: HTMLDivElement | null = null;
 let batteryHud: HTMLDivElement | null = null;
+let boostButton: HTMLDivElement | null = null;
 let lapBoard: HTMLDivElement | null = null;
 let wrongWayEl: HTMLDivElement | null = null;
 let countdownEl: HTMLDivElement | null = null;
@@ -293,6 +294,10 @@ const HUD_CSS = `
   clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
   box-shadow: 0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); text-shadow: 0 0 8px rgba(0,255,255,0.45); }
 #lap-race-battery { position:fixed; bottom:48px; left:12px; z-index:9999; padding:9px 18px; color:#d8f6ff; font:700 15px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:left;
+#rr-boost-btn { position:fixed; bottom:108px; left:12px; z-index:10000; width:84px; height:84px; border-radius:50%; display:flex; align-items:center; justify-content:center; cursor:pointer; user-select:none; -webkit-user-select:none; touch-action:none;
+  background:radial-gradient(circle at 30% 30%, rgba(255,220,60,0.35), rgba(255,120,0,0.18)); border:2px solid rgba(255,220,60,0.7); color:#ffe66d; font:900 13px/1.1 ui-monospace,Consolas,monospace; letter-spacing:0.06em; text-transform:uppercase;
+  box-shadow:0 0 16px rgba(255,180,40,0.45), inset 0 0 18px rgba(255,200,60,0.12); }
+#rr-boost-btn.down { background:radial-gradient(circle at 30% 30%, rgba(255,240,120,0.7), rgba(255,160,0,0.5)); border-color:#fff3a0; box-shadow:0 0 24px rgba(255,220,60,0.85), inset 0 0 24px rgba(255,220,60,0.3); color:#fff; }
   background: linear-gradient(145deg, rgba(5,10,20,0.9), rgba(8,20,35,0.9)); border:1px solid rgba(0,255,255,0.55);
   clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
   box-shadow: 0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); text-shadow: 0 0 8px rgba(0,255,255,0.45); }
@@ -362,6 +367,7 @@ export function resetLapRace() {
   if (postRaceOverlay) { postRaceOverlay.remove(); postRaceOverlay = null; }
   if (lapHud) lapHud.style.display = 'none';
   if (batteryHud) batteryHud.style.display = 'none';
+  if (boostButton) boostButton.style.display = 'none';
   if (lapBoard) lapBoard.style.display = 'none';
   if (wrongWayEl) wrongWayEl.style.display = 'none';
 }
@@ -384,6 +390,7 @@ export function cleanupLapRace() {
   postRaceOverlay?.remove(); postRaceOverlay = null;
   lapHud?.remove(); lapHud = null;
   batteryHud?.remove(); batteryHud = null;
+  boostButton?.remove(); boostButton = null;
   lapBoard?.remove(); lapBoard = null;
   countdownEl?.remove(); countdownEl = null;
   wrongWayEl?.remove(); wrongWayEl = null;
@@ -1103,6 +1110,7 @@ function showCountdownText(text: string, small = false) {
   countdownEl.textContent = text;
   if (lapHud) lapHud.style.display = 'none';
   if (batteryHud) batteryHud.style.display = 'none';
+  if (boostButton) boostButton.style.display = 'none';
 }
 
 export function updateLapRace() {
@@ -1114,6 +1122,7 @@ export function updateLapRace() {
   if (!line || target <= 0) {
     if (lapHud) lapHud.style.display = 'none';
     if (batteryHud) batteryHud.style.display = 'none';
+    if (boostButton) boostButton.style.display = 'none';
     if (wrongWayEl) wrongWayEl.style.display = 'none';
     return;
   }
@@ -1129,8 +1138,23 @@ export function updateLapRace() {
     batteryHud.id = 'lap-race-battery';
     document.body.append(batteryHud);
   }
+  if (!boostButton) {
+    boostButton = document.createElement('div');
+    boostButton.id = 'rr-boost-btn';
+    boostButton.textContent = 'BOOST';
+    const setHeld = (down: boolean) => {
+      (window as any).__rrBoostHeld = down;
+      boostButton?.classList.toggle('down', down);
+    };
+    boostButton.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); boostButton?.setPointerCapture(e.pointerId); setHeld(true); });
+    const end = (e: PointerEvent) => { e.stopPropagation(); setHeld(false); };
+    boostButton.addEventListener('pointerup', end);
+    boostButton.addEventListener('pointercancel', end);
+    document.body.append(boostButton);
+  }
   lapHud.style.display = '';
   batteryHud.style.display = '';
+  if (boostButton) boostButton.style.display = '';
   if (!lapBoard) renderLapBoard();
   if (lapBoard) lapBoard.style.display = (lapRace?.finished) ? '' : 'none';
   const sp = sprite(10);

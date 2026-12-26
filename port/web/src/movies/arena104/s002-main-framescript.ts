@@ -21,6 +21,8 @@ import { playsound } from '../robotwars/s030-soundscript';
 import { CameraScript } from './s007-camera-script';
 import { UpdateBatteryHeight, UpdatePansarWidth, VectorToPoint, rankatspel, theOVerlay } from './s006-arena-3d';
 import { floorHoleAt, updateLapRace, updateSpikeTrap } from '../../custommap';
+import { setting } from '../../settings';
+import { macCodeForEventCode } from '../../director/keys';
 import { eq, n, pget, pset, setSp, sp, world } from './util';
 import { clearLobbyBot, updateBattleBots, updateLobbyBot, recordBattleOutcome } from '../../houserobot';
 import { endLobbyBotMatch, updateLobbyBotStats } from '../../lobbybots';
@@ -1140,7 +1142,9 @@ const vapen = (): LList => dot(G.gUserData, 'propertyList', 'robotDescription', 
 /** The arrows and Z, X, C as eight "0"/"1" characters (keyPressed's TRUE is 1). */
 export function keyMap(): string {
   const k = (x: number | string) => (keyPressed(x) ? '1' : '0');
-  return '' + k(123) + k(124) + k(126) + k(125) + k('z') + k('x') + k('c') + '0';
+  const boostCode = String(setting('boostKey') || 'Space');
+  const boostDown = keyPressed(macCodeForEventCode(boostCode)) || !!(window as any).__rrBoostHeld;
+  return '' + k(123) + k(124) + k(126) + k(125) + k('z') + k('x') + k('c') + (boostDown ? '1' : '0');
 }
 
 export function keyMap2(): string {

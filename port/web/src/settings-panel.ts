@@ -257,6 +257,47 @@ export function installSettings(player: Player) {
     }
     dialog.replaceChildren(header, note, cols);
 
+    // Boost key: the key held for the speed boost (stored as a KeyboardEvent.code).
+    const boostSection = document.createElement('section');
+    boostSection.style.paddingTop = '10px';
+    const boostHeading = document.createElement('h3');
+    boostHeading.textContent = 'Boost';
+    boostHeading.style.cssText = 'margin: 0 0 2px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8a8a8a;';
+    const boostRow = document.createElement('label');
+    boostRow.style.display = 'flex';
+    boostRow.style.alignItems = 'center';
+    boostRow.style.gap = '8px';
+    const boostName = document.createElement('span');
+    boostName.textContent = 'Boost key';
+    const boostBtn = document.createElement('button');
+    boostBtn.type = 'button';
+    boostBtn.className = 'done';
+    boostBtn.textContent = String(savedSetting('boostKey') || setting('boostKey') || 'Space');
+    const boostHint = document.createElement('span');
+    boostHint.className = 'hint';
+    boostHint.textContent = 'Click, then press the key to use for boost.';
+    let capturing = false;
+    boostBtn.addEventListener('click', () => {
+      if (capturing) return;
+      capturing = true;
+      boostBtn.textContent = 'Press a key…';
+      const onKey = (e: KeyboardEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const code = e.code || 'Space';
+        changeSetting('boostKey', code as never);
+        boostBtn.textContent = code;
+        capturing = false;
+        removeEventListener('keydown', onKey, true);
+      };
+      addEventListener('keydown', onKey, true);
+      // Cancel capture if the dialog closes.
+      dialog.addEventListener('close', () => { capturing = false; removeEventListener('keydown', onKey, true); }, { once: true });
+    });
+    boostRow.append(boostName, boostBtn);
+    boostSection.append(boostHeading, boostRow, boostHint);
+    dialog.append(boostSection);
+
     // Free credits: queue 10,000 credits for the robot that is selected or loaded.
     const credits = document.createElement('section');
     credits.style.paddingTop = '10px';

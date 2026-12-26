@@ -12,6 +12,7 @@ const CODES: Record<string, number> = {
   Numpad8: 91, Numpad9: 92, F5: 96, F6: 97, F7: 98, F3: 99, F8: 100, F9: 101, F11: 103, F13: 105, F10: 109, F12: 111,
   Insert: 114, Home: 115, PageUp: 116, Delete: 117, F4: 118, End: 119, F2: 120, PageDown: 121, F1: 122,
   ArrowLeft: 123, ArrowRight: 124, ArrowDown: 125, ArrowUp: 126,
+  ShiftLeft: 56, ShiftRight: 60, ControlLeft: 59, AltLeft: 58, MetaLeft: 55,
 };
 
 /** Characters for keys that don't type one (Mac conventions Director follows). */
@@ -74,6 +75,11 @@ export function keyByName(name: string): { code: number; char: string } {
   if (CHARS[name]) return { code, char: CHARS[name] };
   const m = /^(?:Key|Digit)(.)$/.exec(name);
   return { code, char: m ? m[1].toLowerCase() : '' };
+}
+
+/** Mac key code for a KeyboardEvent.code string (e.g. 'Space', 'ShiftLeft'). */
+export function macCodeForEventCode(code: string): number {
+  return CODES[code] ?? 0;
 }
 
 /** The Mac key code a character is typed with (keyPressed("a")). */

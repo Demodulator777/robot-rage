@@ -23,6 +23,7 @@
 import { STAGE_H, bootHooks, type Player } from '../../director';
 import { sym, type LSymbol } from '../../lingo';
 import { onTouchMode, safeInsets } from '../../mobile';
+import { setting } from '../../settings';
 import { MainFramescript } from './s002-main-framescript';
 import { raceFinished } from '../../custommap';
 import { BackyardFramescript } from './s004-backyard-framescript';
@@ -71,6 +72,9 @@ const CSS = `
 #touch-controls .fire.locked { background: rgba(255, 190, 40, 0.55); border-color: rgba(255, 240, 150, 0.95); box-shadow: 0 0 0 3px rgba(255, 220, 60, 0.35); }
 #touch-controls .fire.locked::after { content: ''; position: absolute; width: 22%; height: 22%; border-radius: 50%; background: rgba(255, 240, 150, 0.9); }
 #touch-controls .fire b { font-size: 1.7em; line-height: 1; }
+#touch-controls .boost { background: rgba(255, 180, 40, 0.32); border: 2px solid rgba(255, 220, 60, 0.7); color: rgba(255, 240, 150, 0.95); font-weight: 900; letter-spacing: 0.05em;
+  display: flex; align-items: center; justify-content: center; touch-action: none; }
+#touch-controls .boost.down { background: rgba(255, 220, 60, 0.62); border-color: rgba(255, 240, 150, 0.95); }
 `;
 
 class TouchControls {
@@ -88,6 +92,7 @@ class TouchControls {
   private readonly raceLeft = document.createElement('div');
   private readonly raceRight = document.createElement('div');
   private readonly raceBrake = document.createElement('div');
+  private readonly boostBtn = document.createElement('div');
   private readonly raceMode = new URLSearchParams(location.search).get('mode') === 'race';
   /** The keys these controls hold down. */
   private readonly held = new Set<string>();
@@ -168,7 +173,31 @@ class TouchControls {
       this.hold(el, () => {}, fn);
       this.root.append(el);
     }
-      this.bindStick();
+      this.boostBtn.className = 'boost';
+    this.boostBtn.textContent = 'BOOST';
+    const boostKey = () => String(setting('boostKey') || 'Space');
+    let bid: number | null = null;
+    this.boostBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (bid !== null) return;
+      bid = e.pointerId;
+      try { this.boostBtn.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      this.boostBtn.classList.add('down');
+      this.cancelRelease(boostKey());
+      this.p.virtualKey(boostKey(), true);
+    });
+    const bend = (e: PointerEvent) => {
+      e.stopPropagation();
+      if (e.pointerId !== bid) return;
+      bid = null;
+      this.boostBtn.classList.remove('down');
+      if (this.shown) this.p.virtualKey(boostKey(), false);
+    };
+    this.boostBtn.addEventListener('pointerup', bend);
+    this.boostBtn.addEventListener('pointercancel', bend);
+    this.root.append(this.boostBtn);
+    this.bindStick();
     }
     document.body.append(this.root);
     addEventListener('blur', () => this.releaseAll());
@@ -554,6 +583,8 @@ class TouchControls {
     box(this.fires[0], right - B * 3.2, fireBottom - B, B);
     box(this.fires[1], right - B * 2.1, fireBottom - B, B);
     box(this.fires[2], right - B, fireBottom - B, B);
+    const boostSize = Math.round(B * 1.3);
+    box(this.boostBtn, Math.round((W - boostSize) / 2), fireBottom - boostSize, boostSize);
     // The cameras at the right, above the stage: the main camera, then the spy (V) and
     // rear (B) view toggles when the robot has them.
     const c = Math.round(B * 0.7);
