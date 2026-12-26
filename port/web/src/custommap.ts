@@ -989,16 +989,15 @@ function humanRaceDistance(): number {
   if (!path || path.total <= 0) return 0;
   const laps = map.laps ?? 4;
   const totalRace = path.total * laps;
-  if (!lapRace || !lapRace.started) return 0;
-  let lapRef = 0;
-  if (lapRace.last && lapRace.last > 1000) lapRef = lapRace.last;
-  else if (lapRace.best && lapRace.best > 1000) lapRef = lapRace.best;
-  if (!lapRef) lapRef = path.total > 0 ? Math.max(12000, (path.total / 110) * 1000) : 45000;
-  const frac = Math.min(1, Math.max(0, (Date.now() - lapRace.lapStart) / lapRef));
-  let dist = (lapRace.done + frac) * path.total;
+  const rs = raceServer;
+  if (!rs || !(rs.startAt > 0)) return 0;
+  const now = Date.now();
+  const elapsed = now + (rs.offset || 0) - rs.startAt;
+  if (elapsed < 0) return 0;
+  const lapRef = (lapTop.length && Number(lapTop[0].time) > 1000) ? Number(lapTop[0].time) : (path.total > 0 ? Math.max(12000, (path.total / 110) * 1000) : 45000);
+  let dist = (elapsed / lapRef) * path.total;
   if (dist < 0) dist = 0;
   if (dist > totalRace) dist = totalRace;
-  if (lapRace.finished) dist = totalRace;
   return dist;
 }
 
@@ -1014,7 +1013,11 @@ function updateBotGhosts(now: number) {
   const totalRace = path.total * laps;
   const roomId = ghostRoomId;
   if (!roomId) return;
-  const humanDist = humanRaceDistance();
+  let humanDist = humanRaceDistance();
+  if (!(humanDist > 0) && elapsed > 0) {
+    const lapRef = (lapTop.length && Number(lapTop[0].time) > 1000) ? Number(lapTop[0].time) : (path.total > 0 ? Math.max(12000, (path.total / 110) * 1000) : 45000);
+    humanDist = Math.min(totalRace, (elapsed / lapRef) * path.total);
+  }
   for (const [rid, info] of ghostBots) {
     const pace = info.pace && info.pace > 0 ? info.pace : (0.9 + ((Math.abs(rid) * 37) % 45) / 100);
     let botDist = 0;
