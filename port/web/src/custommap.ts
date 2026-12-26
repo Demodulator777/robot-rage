@@ -261,6 +261,8 @@ interface LapRaceState {
 let lapRace: LapRaceState | null = null;
 let lapHud: HTMLDivElement | null = null;
 let batteryHud: HTMLDivElement | null = null;
+let batteryPct: HTMLSpanElement | null = null;
+let batteryFill: HTMLDivElement | null = null;
 let boostButton: HTMLDivElement | null = null;
 let speedHud: HTMLDivElement | null = null;
 let lapBoard: HTMLDivElement | null = null;
@@ -292,38 +294,73 @@ let raceUnloadHooked = false;
 let raceServer: { status: string; startAt: number; offset: number; at: number; present: boolean } | null = null;
 
 const HUD_CSS = `
-#lap-race-hud { position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:9999; padding:9px 24px; color:#d8f6ff; font:700 15px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:center;
-  background: linear-gradient(145deg, rgba(5,10,20,0.9), rgba(8,20,35,0.9)); border:1px solid rgba(0,255,255,0.55);
+#lap-race-hud { position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:9999; display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:14px; row-gap:6px; max-width:calc(100vw - 24px); box-sizing:border-box; padding:10px 22px; color:#e8fbff; font:700 14px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:center;
+  background: linear-gradient(180deg, rgba(9,28,44,0.92), rgba(3,11,21,0.95)); border:1px solid rgba(0,240,255,0.5); border-top-color:rgba(160,250,255,0.9);
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+  box-shadow: 0 10px 28px rgba(0,0,0,0.45), 0 0 26px rgba(0,210,255,0.26), inset 0 1px 0 rgba(255,255,255,0.12), inset 0 0 26px rgba(0,160,255,0.08);
+  text-shadow: 0 0 10px rgba(0,240,255,0.35); }
+#lap-race-hud .hud-pill { display:flex; align-items:baseline; gap:7px; padding:5px 11px; background:linear-gradient(180deg, rgba(255,220,90,0.18), rgba(255,180,30,0.05)); border:1px solid rgba(255,220,90,0.45); clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px); }
+#lap-race-hud .hud-stat { display:flex; align-items:baseline; gap:6px; }
+#lap-race-hud .hud-label, #lap-race-battery .hud-label { font-size:9px; font-weight:800; letter-spacing:0.16em; text-transform:uppercase; color:#7ed8e8; opacity:0.9; }
+#lap-race-hud .hud-value { font-size:15px; font-weight:800; color:#f4fdff; font-variant-numeric:tabular-nums; }
+#lap-race-hud .hud-pill .hud-label { color:#ffe37a; }
+#lap-race-hud .hud-pill .hud-value { color:#fff4b0; text-shadow:0 0 12px rgba(255,210,70,0.55); }
+#lap-race-hud .hud-stat.muted .hud-value { color:#a9c8d4; }
+#lap-race-hud .hud-stat.best .hud-value { color:#8bffd6; text-shadow:0 0 10px rgba(60,255,200,0.4); }
+#lap-race-hud .hud-sep { width:1px; height:22px; background:linear-gradient(180deg, transparent, rgba(0,240,255,0.45), transparent); }
+#lap-race-hud .hud-msg { color:#ffe66d; font-weight:800; letter-spacing:0.08em; text-transform:uppercase; text-shadow:0 0 12px rgba(255,210,70,0.45); }
+#lap-race-hud .hud-league { padding:3px 8px; font-size:9px; font-weight:800; letter-spacing:0.12em; text-transform:uppercase; color:#bfefff; border:1px solid rgba(0,220,255,0.35); background:rgba(0,60,85,0.35); clip-path: polygon(4px 0, 100% 0, 100% calc(100% - 4px), calc(100% - 4px) 100%, 0 100%, 0 4px); }
+#lap-race-battery { position:fixed; bottom:56px; left:12px; z-index:9999; width:156px; box-sizing:border-box; padding:8px 12px 9px; color:#e8fbff; font:700 13px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:left;
+  background: linear-gradient(180deg, rgba(9,28,44,0.92), rgba(3,11,21,0.95)); border:1px solid rgba(0,240,255,0.5); border-top-color:rgba(160,250,255,0.9);
   clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
-  box-shadow: 0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); text-shadow: 0 0 8px rgba(0,255,255,0.45); }
-#lap-race-battery { position:fixed; bottom:48px; left:12px; z-index:9999; padding:9px 18px; color:#d8f6ff; font:700 15px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:left;
-  background: linear-gradient(145deg, rgba(5,10,20,0.9), rgba(8,20,35,0.9)); border:1px solid rgba(0,255,255,0.55);
+  box-shadow: 0 8px 22px rgba(0,0,0,0.45), 0 0 22px rgba(0,210,255,0.25), inset 0 1px 0 rgba(255,255,255,0.1), inset 0 0 22px rgba(0,160,255,0.08);
+  text-shadow: 0 0 8px rgba(0,240,255,0.35); }
+#lap-race-battery .hud-batt-head { display:flex; align-items:baseline; justify-content:space-between; margin-bottom:6px; }
+#lap-race-battery .hud-batt-pct { font:800 14px/1 ui-monospace,Consolas,monospace; color:#f4fdff; font-variant-numeric:tabular-nums; }
+#lap-race-battery .hud-batt-track { height:6px; background:rgba(0,18,32,0.9); border:1px solid rgba(0,210,255,0.25); overflow:hidden; clip-path: polygon(2px 0, 100% 0, 100% calc(100% - 2px), calc(100% - 2px) 100%, 0 100%, 0 2px); }
+#lap-race-battery .hud-batt-fill { height:100%; width:100%; background:linear-gradient(90deg, #00d9ff, #80ffe0); box-shadow:0 0 10px rgba(0,240,255,0.7); transition:width 0.15s linear; }
+#lap-race-battery.low .hud-batt-fill { background:linear-gradient(90deg, #ff4d4d, #ffa33c); }
+#lap-race-battery.low .hud-batt-pct { color:#ffb0a0; }
+#rr-boost-btn { position:fixed; bottom:6px; left:12px; z-index:10000; min-width:156px; box-sizing:border-box; padding:11px 18px; height:auto; border-radius:0; display:flex; align-items:center; justify-content:center; cursor:pointer; user-select:none; -webkit-user-select:none; touch-action:none;
+  background: linear-gradient(180deg, rgba(8,28,44,0.95), rgba(3,13,24,0.97)); border:1px solid rgba(0,240,255,0.55); border-top-color:rgba(170,250,255,0.95); color:#e8fbff;
+  font:800 15px/1 ui-monospace,Consolas,monospace; letter-spacing:0.16em; text-transform:uppercase;
   clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
-  box-shadow: 0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); text-shadow: 0 0 8px rgba(0,255,255,0.45); }
-#rr-boost-btn { position:fixed; bottom:6px; left:12px; z-index:10000; min-width:120px; padding:9px 18px; height:auto; border-radius:0; display:flex; align-items:center; justify-content:center; cursor:pointer; user-select:none; -webkit-user-select:none; touch-action:none;
-  background: linear-gradient(145deg, rgba(5,10,20,0.9), rgba(8,20,35,0.9)); border:1px solid rgba(0,255,255,0.55); color:#d8f6ff; font:700 15px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; text-transform:uppercase;
+  box-shadow: 0 8px 22px rgba(0,0,0,0.45), 0 0 24px rgba(0,210,255,0.3), inset 0 1px 0 rgba(255,255,255,0.12), inset 0 0 24px rgba(0,160,255,0.09);
+  text-shadow: 0 0 10px rgba(0,240,255,0.45); transition: transform 0.07s ease, box-shadow 0.15s ease, border-color 0.15s ease, color 0.15s ease; }
+#rr-boost-btn:hover { box-shadow: 0 8px 24px rgba(0,0,0,0.45), 0 0 32px rgba(0,230,255,0.45), inset 0 1px 0 rgba(255,255,255,0.16), inset 0 0 26px rgba(0,180,255,0.12); }
+#rr-boost-btn.down { transform:translateY(1px) scale(0.985); background:linear-gradient(180deg, rgba(74,42,6,0.96), rgba(38,20,3,0.97)); border-color:rgba(255,225,90,0.9); color:#fff6b0; box-shadow:0 0 30px rgba(255,210,70,0.9), inset 0 0 24px rgba(255,180,40,0.3); text-shadow:0 0 12px rgba(255,230,120,0.9); }
+#rr-speed-hud { position:fixed; bottom:6px; left:176px; z-index:9999; min-width:86px; box-sizing:border-box; padding:9px 16px 8px; color:#f4fdff; font:900 22px/1 ui-monospace,Consolas,monospace; letter-spacing:0.04em; font-variant-numeric:tabular-nums; white-space:nowrap; pointer-events:none; text-align:center;
+  background: linear-gradient(180deg, rgba(9,28,44,0.92), rgba(3,11,21,0.95)); border:1px solid rgba(0,240,255,0.5); border-top-color:rgba(160,250,255,0.9);
   clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
-  box-shadow: 0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); text-shadow: 0 0 8px rgba(0,255,255,0.45); }
-#rr-speed-hud { position:fixed; bottom:6px; left:148px; z-index:9999; min-width:90px; padding:9px 18px; color:#d8f6ff; font:700 15px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:center;
-  background: linear-gradient(145deg, rgba(5,10,20,0.9), rgba(8,20,35,0.9)); border:1px solid rgba(0,255,255,0.55);
-  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
-  box-shadow: 0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); text-shadow: 0 0 8px rgba(0,255,255,0.45); }
-#rr-boost-btn.down { background: linear-gradient(145deg, rgba(40,25,5,0.9), rgba(60,35,8,0.9)); border-color:rgba(255,220,60,0.85); color:#fff3a0; box-shadow:0 0 24px rgba(255,220,60,0.85), inset 0 0 20px rgba(255,180,40,0.25); }
-#lap-race-battery.boosting { animation: rr-batt-flash 0.22s ease-in-out infinite; transform: scale(1.06); }
-@keyframes rr-batt-flash { 0%,100% { box-shadow:0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); color:#d8f6ff; border-color:rgba(0,255,255,0.55); background: linear-gradient(145deg, rgba(5,10,20,0.9), rgba(8,20,35,0.9)); } 50% { box-shadow:0 0 40px rgba(255,200,60,1), inset 0 0 30px rgba(255,180,40,0.45); color:#fff3a0; border-color:#fff3a0; background: linear-gradient(145deg, rgba(60,35,8,0.95), rgba(90,50,10,0.95)); text-shadow:0 0 14px rgba(255,220,60,0.9); } }
-@media (pointer: coarse) { #rr-boost-btn { padding:12px 18px; font-size:17px; bottom:max(4px, env(safe-area-inset-bottom)); } #rr-speed-hud { bottom:max(4px, env(safe-area-inset-bottom)); } #lap-race-battery { bottom:56px; } }
-.rr-boost-particle { position:fixed; border-radius:50%; pointer-events:none; z-index:9998; background:radial-gradient(circle, #fff7a0 0%, #ff9a00 70%); box-shadow:0 0 10px rgba(255,200,60,0.9); opacity:1; transition:transform 0.6s ease-out, opacity 0.6s ease-out; }
-#lap-race-top10 { position:fixed; top:12px; right:12px; z-index:9999; padding:10px 14px 12px; min-width:190px; color:#d8f6ff; font:600 12px/1.55 ui-monospace,Consolas,monospace; white-space:nowrap; pointer-events:none;
-  background: linear-gradient(160deg, rgba(4,26,40,0.9), rgba(4,12,22,0.94)); border:1px solid rgba(0,255,255,0.35);
-  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
-  box-shadow: inset 0 0 24px rgba(0,255,255,0.06), 0 8px 20px rgba(0,0,0,0.35); }
-#lap-race-top10 > div:first-child { color:#ffe66d; margin-bottom:4px; font-weight:800; letter-spacing:0.06em; text-transform:uppercase; text-shadow:0 0 8px rgba(255,220,60,0.4); }
+  box-shadow: 0 8px 22px rgba(0,0,0,0.45), 0 0 22px rgba(0,210,255,0.25), inset 0 1px 0 rgba(255,255,255,0.1), inset 0 0 22px rgba(0,160,255,0.08);
+  text-shadow: 0 0 14px rgba(0,240,255,0.6); }
+#lap-race-battery.boosting { animation: rr-batt-flash 0.22s ease-in-out infinite; transform: scale(1.05); }
+#lap-race-battery.boosting .hud-batt-fill { background:linear-gradient(90deg, #ffb300, #fff07a); box-shadow:0 0 14px rgba(255,210,70,0.95); }
+@keyframes rr-batt-flash { 0%,100% { box-shadow:0 8px 22px rgba(0,0,0,0.45), 0 0 22px rgba(0,210,255,0.25), inset 0 0 22px rgba(0,160,255,0.08); color:#e8fbff; border-color:rgba(0,240,255,0.5); background:linear-gradient(180deg, rgba(9,28,44,0.92), rgba(3,11,21,0.95)); } 50% { box-shadow:0 0 40px rgba(255,200,60,1), inset 0 0 30px rgba(255,180,40,0.45); color:#fff3a0; border-color:#fff3a0; background:linear-gradient(180deg, rgba(74,42,6,0.96), rgba(38,20,3,0.97)); text-shadow:0 0 14px rgba(255,220,60,0.9); } }
+@media (max-width: 760px) { #lap-race-hud { top:8px; gap:8px; padding:8px 12px; } #lap-race-hud .hud-sep { display:none; } #lap-race-hud .hud-pill { padding:4px 8px; } #lap-race-hud .hud-value { font-size:13px; } #lap-race-hud .hud-label { font-size:8px; } }
+@media (pointer: coarse) { #rr-boost-btn { padding:12px 18px; font-size:16px; bottom:max(4px, env(safe-area-inset-bottom)); } #rr-speed-hud { bottom:max(4px, env(safe-area-inset-bottom)); font-size:22px; } #lap-race-battery { bottom:62px; } }
+.rr-boost-particle { position:fixed; border-radius:50%; pointer-events:none; z-index:9998; background:radial-gradient(circle, #fffbe0 0%, #ffb300 70%); box-shadow:0 0 12px rgba(255,200,60,0.95); opacity:1; transition:transform 0.6s ease-out, opacity 0.6s ease-out; }
+#lap-race-top10 { position:fixed; top:14px; right:14px; z-index:9999; padding:12px 16px 14px; min-width:210px; color:#dcf7ff; font:600 12px/1.7 ui-monospace,Consolas,monospace; white-space:nowrap; pointer-events:none;
+  background:linear-gradient(160deg, rgba(8,30,46,0.93), rgba(3,10,20,0.96)); border:1px solid rgba(0,240,255,0.35); border-top-color:rgba(0,240,255,0.6);
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+  box-shadow: 0 12px 30px rgba(0,0,0,0.45), inset 0 0 28px rgba(0,200,255,0.06); }
+#lap-race-top10 > div:first-child { color:#ffe66d; margin-bottom:6px; padding-bottom:6px; border-bottom:1px solid rgba(0,240,255,0.22); font-weight:800; letter-spacing:0.08em; text-transform:uppercase; text-shadow:0 0 10px rgba(255,220,60,0.4); }
+#lap-race-top10 > div:nth-child(2) { color:#fff6b0; font-weight:800; text-shadow:0 0 8px rgba(255,220,90,0.35); }
 @media (max-width: 768px), (max-height: 500px) { #lap-race-top10 { top:50%; left:50%; right:auto; transform:translate(-50%,-50%); } }
-#race-countdown { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); z-index:10000; padding:30px 64px; color:#ffe66d; text-align:center;
-  background: radial-gradient(circle at 50% 0%, rgba(0,240,255,0.18), rgba(4,8,16,0.96) 70%); border:2px solid #00f0ff;
+#race-countdown { position:fixed; top:50%; left:50%; transform:translate(-50%,-50%); z-index:10000; padding:30px 66px; color:#fff6c8; text-align:center; white-space:nowrap;
+  background:radial-gradient(circle at 50% 0%, rgba(0,240,255,0.22), rgba(4,8,16,0.96) 70%); border:2px solid rgba(0,240,255,0.85);
   clip-path: polygon(18px 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%, 0 18px);
-  font:900 68px/1 ui-monospace,Consolas,monospace; letter-spacing:0.12em;
-  text-shadow: 0 0 12px #ffd24a, 0 0 30px rgba(255,90,0,0.6); box-shadow: 0 0 30px rgba(0,255,255,0.45), inset 0 0 40px rgba(0,255,255,0.08); }
+  font:900 72px/1 ui-monospace,Consolas,monospace; letter-spacing:0.14em;
+  text-shadow:0 0 14px #ffd24a, 0 0 36px rgba(255,90,0,0.65); box-shadow:0 0 44px rgba(0,240,255,0.4), 0 0 90px rgba(255,180,30,0.16), inset 0 0 50px rgba(0,240,255,0.1);
+  animation: rr-countdown-pulse 0.8s ease-in-out infinite; }
+@keyframes rr-countdown-pulse { 0%,100% { transform:translate(-50%,-50%) scale(1); } 50% { transform:translate(-50%,-50%) scale(1.035); } }
+#rr-wrong-way { position:fixed; inset:0; display:none; align-items:center; justify-content:center; z-index:10001; pointer-events:none; }
+#rr-wrong-way .rr-wrong-way-box { padding:18px 44px; color:#ff6a6a; font:900 54px/1 ui-monospace,Consolas,monospace; letter-spacing:0.14em; text-transform:uppercase; text-align:center;
+  background:linear-gradient(180deg, rgba(70,0,0,0.78), rgba(22,0,0,0.84)); border:2px solid #ff3b3b;
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+  text-shadow:0 0 14px #ff0000, 0 0 34px rgba(255,0,0,0.6); box-shadow:0 0 42px rgba(255,40,40,0.5), inset 0 0 30px rgba(255,0,0,0.2);
+  animation: rr-wrong-pulse 0.55s ease-in-out infinite; }
+@keyframes rr-wrong-pulse { 0%,100% { opacity:1; } 50% { opacity:0.55; } }
 `;
 
 function ensureHudStyle() {
@@ -402,7 +439,7 @@ export function cleanupLapRace() {
   resetLapRace();
   postRaceOverlay?.remove(); postRaceOverlay = null;
   lapHud?.remove(); lapHud = null;
-  batteryHud?.remove(); batteryHud = null;
+  batteryHud?.remove(); batteryHud = null; batteryPct = null; batteryFill = null;
   boostButton?.remove(); boostButton = null;
   speedHud?.remove(); speedHud = null;
   lapBoard?.remove(); lapBoard = null;
@@ -1178,6 +1215,9 @@ export function updateLapRace() {
     ensureHudStyle();
     batteryHud = document.createElement('div');
     batteryHud.id = 'lap-race-battery';
+    batteryHud.innerHTML = '<div class="hud-batt-head"><span class="hud-label">Battery</span><span class="hud-batt-pct">100%</span></div><div class="hud-batt-track"><div class="hud-batt-fill"></div></div>';
+    batteryPct = batteryHud.querySelector('.hud-batt-pct');
+    batteryFill = batteryHud.querySelector('.hud-batt-fill');
     document.body.append(batteryHud);
   }
   if (!boostButton) {
@@ -1198,7 +1238,7 @@ export function updateLapRace() {
     ensureHudStyle();
     speedHud = document.createElement('div');
     speedHud.id = 'rr-speed-hud';
-    speedHud.textContent = 'SPD 0.0';
+    speedHud.textContent = '0';
     document.body.append(speedHud);
   }
   lapHud.style.display = '';
@@ -1427,9 +1467,9 @@ export function updateLapRace() {
     // Show "WRONG WAY" in the center after 2 seconds of wrong-way travel.
     if (!wrongWayEl) {
       wrongWayEl = document.createElement('div');
-      wrongWayEl.style.cssText = 'position:fixed;inset:0;display:none;align-items:center;justify-content:center;z-index:10001;pointer-events:none;';
+      wrongWayEl.id = 'rr-wrong-way';
       const box = document.createElement('div');
-      box.style.cssText = 'padding:18px 40px;color:#ff3b3b;font:900 56px/1 ui-monospace,Consolas,monospace;letter-spacing:0.12em;text-transform:uppercase;text-shadow:0 0 14px #ff0000,0 0 34px rgba(255,0,0,0.6);background:rgba(40,0,0,0.55);border:2px solid #ff3b3b;border-radius:6px;';
+      box.className = 'rr-wrong-way-box';
       box.textContent = 'WRONG WAY';
       wrongWayEl.append(box);
       document.body.append(wrongWayEl);
@@ -1441,25 +1481,36 @@ export function updateLapRace() {
   }
   if (now - st.shown > 90) {
     st.shown = now;
-    const leagueTag = `  [${st.league}]`;
+    const leagueChip = `<span class="hud-league">${st.league}</span>`;
+    const sep = '<span class="hud-sep"></span>';
+    const stat = (label: string, value: string, cls = '') =>
+      `<span class="hud-stat${cls ? ' ' + cls : ''}"><span class="hud-label">${label}</span><span class="hud-value">${value}</span></span>`;
+    const lapPill = (text: string) =>
+      `<span class="hud-pill"><span class="hud-label">Lap</span><span class="hud-value">${text}</span></span>`;
     if (st.finished) {
       const totalMs = (st.raceEnd ?? now) - st.raceStart;
-      lapHud.textContent = `Race complete!  Best ${formatLapTime(st.best ?? 0)}  Total ${formatLapTime(totalMs)}  (${st.target} laps)${leagueTag}`;
+      lapHud.innerHTML =
+        `<span class="hud-msg">Race complete!</span>${sep}` +
+        stat('Best', formatLapTime(st.best ?? 0), 'best') +
+        stat('Total', formatLapTime(totalMs)) +
+        `<span class="hud-league">${st.target} laps</span>${leagueChip}`;
       if (!postRaceShown) {
         postRaceShown = true;
         showPostRaceOverlay();
       }
     } else if (!st.started) {
-      lapHud.textContent =
-        `Lap 1/${st.target}   Cross the line to start   ` +
-        `Best ${st.best !== null ? formatLapTime(st.best) : '-:--.--'}${leagueTag}`;
+      lapHud.innerHTML =
+        lapPill(`1/${st.target}`) + sep +
+        `<span class="hud-msg">Cross the line to start</span>` + sep +
+        stat('Best', st.best !== null ? formatLapTime(st.best) : '-:--.--', 'best') + leagueChip;
     } else {
       const lapNum = Math.min(st.done + 1, st.target);
-      lapHud.textContent =
-        `Lap ${lapNum}/${st.target}   Time ${formatLapTime(now - st.lapStart)}   ` +
-        `Total ${formatLapTime(now - st.raceStart)}   ` +
-        `Last ${st.last !== null ? formatLapTime(st.last) : '-:--.--'}   ` +
-        `Best ${st.best !== null ? formatLapTime(st.best) : '-:--.--'}${leagueTag}`;
+      lapHud.innerHTML =
+        lapPill(`${lapNum}/${st.target}`) + sep +
+        stat('Time', formatLapTime(now - st.lapStart)) +
+        stat('Total', formatLapTime(now - st.raceStart)) +
+        stat('Last', st.last !== null ? formatLapTime(st.last) : '-:--.--', 'muted') +
+        stat('Best', st.best !== null ? formatLapTime(st.best) : '-:--.--', 'best') + leagueChip;
     }
     // Battery indicator (left bottom corner).
     if (batteryHud) {
@@ -1470,7 +1521,10 @@ export function updateLapRace() {
       } catch { /* ignore */ }
       const boostCode = String(setting('boostKey') || 'Space');
       const boostDown = keyPressed(macCodeForEventCode(boostCode)) || !!(window as any).__rrBoostHeld;
-      batteryHud.textContent = `Battery ${Math.round(energy)}%`;
+      const pct = Math.round(energy);
+      if (batteryPct) batteryPct.textContent = `${pct}%`;
+      if (batteryFill) batteryFill.style.width = `${Math.max(0, Math.min(100, energy))}%`;
+      batteryHud.classList.toggle('low', energy <= 20);
       batteryHud.classList.toggle('boosting', boostDown);
       if (boostButton && batteryHud) boostButton.style.width = batteryHud.offsetWidth + 'px';
       if (boostDown) spawnBoostParticles(batteryHud);
@@ -1478,12 +1532,10 @@ export function updateLapRace() {
       if (speedHud) {
         let speedVal = 0;
         try {
-          const sp = sprite(10);
-          const list = sp?.scriptInstanceList ?? [];
-          const rb = list.find((inst: any) => inst?.constructor?.name === 'RobotBehavior' && Number.isFinite(inst.speed));
-          if (rb) speedVal = Number((rb as any).speed);
+          const v = Number(sprite(10).getProp('speed'));
+          if (Number.isFinite(v)) speedVal = v;
         } catch { /* ignore */ }
-        speedHud.textContent = `SPD ${Math.abs(speedVal).toFixed(1)}`;
+        speedHud.textContent = String(Math.round(Math.abs(speedVal)));
         if (boostButton) {
           const r = boostButton.getBoundingClientRect();
           speedHud.style.left = `${Math.round(r.right + 8)}px`;
