@@ -443,7 +443,25 @@ function iceServers(value = "stun:stun.l.google.com:19302") {
   return [{ urls: v.split(",").map((u) => u.trim()).filter(Boolean) }];
 }
 const relay = new Relay({ log, iceServers: iceServers(process.env.ICE_SERVERS), onLeave: handleMainAsp.playerLeft });
-const raceLobby = new RaceLobby({ store, log });
+function referenceRaceMs(track, league) {
+  try {
+    const s = readLapsStore();
+    const key = String(track || "").trim().toLowerCase();
+    const entry = s[key];
+    let list = [];
+    if (Array.isArray(entry)) list = entry;
+    else if (entry && typeof entry === "object") {
+      if (league) list = entry[String(league).trim()] || [];
+      else list = Object.values(entry).flat();
+    }
+    const top = topLaps(list);
+    if (Array.isArray(top) && top.length && Number(top[0].time) > 1000) {
+      return Math.round(Number(top[0].time) * 4);
+    }
+  } catch { /* ignore */ }
+  return 60000;
+}
+const raceLobby = new RaceLobby({ store, log, referenceRaceMs });
 
 /** The logged-in member and one of their robots for a race lobby request. */
 function lobbyMemberRobot(sessionid, robotid) {

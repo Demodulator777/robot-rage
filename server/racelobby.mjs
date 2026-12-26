@@ -62,9 +62,10 @@ export function roomSnapshot(room, now = Date.now()) {
 }
 
 export class RaceLobby {
-  constructor({ store, log }) {
+  constructor({ store, log, referenceRaceMs }) {
     this.store = store;
     this.log = log;
+    this.referenceRaceMs = typeof referenceRaceMs === 'function' ? referenceRaceMs : () => 60000;
     this.rooms = new Map();
     this.timer = setInterval(() => this.cleanup(), 60_000);
     this.timer.unref?.();
@@ -251,6 +252,7 @@ export class RaceLobby {
     if (![...room.players.values()].some((p) => !p.bot)) return;
     const need = Math.max(0, RACE_LOBBY_BOT_TARGET - room.players.size);
     if (!need) return;
+    const reference = Math.max(1000, Number(this.referenceRaceMs(room.track, room.league)) || 60000);
     let seed = 0;
     for (const ch of room.id) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
     // Mixed pace list per room, so consecutive rooms do not use the same bot speeds.
@@ -267,7 +269,7 @@ export class RaceLobby {
         robotname: BOT_NAMES[(seed + i) % BOT_NAMES.length],
         bot: true,
         pace: paces[i % paces.length],
-        time: null,
+        time: Math.max(1000, Math.round(reference * paces[i % paces.length])),
         finishedAt: null,
         prize: 0,
         awarded: false,
@@ -387,15 +389,6 @@ export class RaceLobby {
     if (!Number.isFinite(player.time)) {
       player.time = Math.round(t);
       player.finishedAt = now;
-      // The first human finisher sets the pace of every ghost bot.
-      if (!room.botTimesSet && [...room.players.values()].some((p) => p.bot)) {
-        room.botTimesSet = true;
-        for (const p of room.players.values()) {
-          if (!p.bot || !(p.pace > 0)) continue;
-          p.time = Math.max(1000, Math.round(player.time * p.pace));
-          p.prize = 0;
-        }
-      }
       const n = room.players.size;
       // Rank counts every racer with a faster time, bots included.
       const better = [...room.players.values()].filter(

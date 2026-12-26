@@ -1013,16 +1013,12 @@ function updateBotGhosts(now: number) {
   const totalRace = path.total * laps;
   const roomId = ghostRoomId;
   if (!roomId) return;
-  let humanDist = humanRaceDistance();
-  if (!(humanDist > 0) && elapsed > 0) {
-    const lapRef = (lapTop.length && Number(lapTop[0].time) > 1000) ? Number(lapTop[0].time) : (path.total > 0 ? Math.max(12000, (path.total / 110) * 1000) : 45000);
-    humanDist = Math.min(totalRace, (elapsed / lapRef) * path.total);
-  }
+  const lapRef = (lapTop.length && Number(lapTop[0].time) > 1000) ? Number(lapTop[0].time) : (path.total > 0 ? Math.max(12000, (path.total / 110) * 1000) : 45000);
   for (const [rid, info] of ghostBots) {
     const pace = info.pace && info.pace > 0 ? info.pace : (0.9 + ((Math.abs(rid) * 37) % 45) / 100);
-    let botDist = 0;
-    if (humanDist > 0) botDist = humanDist / pace;
-    else botDist = 0;
+    const totalTime = (info.time && info.time > 0) ? info.time : (info.provisional && info.provisional > 0 ? info.provisional : Math.max(1000, lapRef * laps * pace));
+    let botDist = elapsed > 0 ? (elapsed / totalTime) * totalRace : 0;
+    if (botDist < 0) botDist = 0;
     if (botDist >= totalRace) {
       if (!info.finished) {
         info.finished = true;
@@ -1075,7 +1071,8 @@ function updateGhosts() {
     const hist = ghostHistory.get(rid);
     if (!hist || !hist.length) { g.visible = false; if (spin) { spin.lastH = null; spin.lastV = null; } continue; }
     const last = hist[hist.length - 1];
-    if (now - last.t > 5000) { g.visible = false; if (spin) { spin.lastH = null; spin.lastV = null; } continue; }
+    const finishedBot = ghostBots.get(rid)?.finished === true;
+    if (!finishedBot && now - last.t > 5000) { g.visible = false; if (spin) { spin.lastH = null; spin.lastV = null; } continue; }
     g.visible = true;
     const renderTime = now - GHOST_RENDER_DELAY;
     const s = sampleGhost(hist, renderTime);
@@ -1693,11 +1690,47 @@ export function updateLapRace() {
       const lastStr = st.last !== null ? formatLapTime(st.last) : '-:--.--';
       let posSub = '';
       if (ghostBots.size) {
-        const hd = humanRaceDistance();
+        const path = botTrackPath();
+        const laps = map.laps ?? 4;
+        const totalRace = path && path.total > 0 ? path.total * laps : 0;
+        const rs = raceServer;
+        const nowMs = Date.now();
+        const elapsed = rs && rs.startAt > 0 ? nowMs + rs.offset - rs.startAt : 0;
+        const lapRef = (lapTop.length && Number(lapTop[0].time) > 1000) ? Number(lapTop[0].time) : (path && path.total > 0 ? Math.max(12000, (path.total / 110) * 1000) : 45000);
+        // Human progress along the track from the car's actual position.
+        let hd = 0;
+        if (st.finished) {
+          hd = totalRace;
+        } else if (st.started && path && path.total > 0) {
+          let segDist = 0;
+          if (Number.isFinite(h) && Number.isFinite(v)) {
+            // nearest point on the centreline
+            let bestD = Infinity;
+            for (let i = 0; i < path.pts.length; i++) {
+              const a = path.pts[i];
+              const b = path.pts[(i + 1) % path.pts.length];
+              const dx = b.h - a.h, dy = b.v - a.v;
+              const len2 = dx * dx + dy * dy;
+              let t = 0;
+              if (len2 > 0) t = ((h - a.h) * dx + (v - a.v) * dy) / len2;
+              if (t < 0) t = 0; if (t > 1) t = 1;
+              const px = a.h + dx * t, py = a.v + dy * t;
+              const d = Math.hypot(h - px, v - py);
+              if (d < bestD) {
+                bestD = d;
+                segDist = path.cum[i] + t * (path.cum[i + 1] - path.cum[i]);
+              }
+            }
+          }
+          hd = st.done * (path.total) + segDist;
+          if (hd < 0) hd = 0;
+          if (totalRace > 0 && hd > totalRace) hd = totalRace;
+        }
         let rank = 1;
         for (const info of ghostBots.values()) {
-          const pace = info.pace && info.pace > 0 ? info.pace : 0;
-          const botDist = pace > 0 && hd > 0 ? hd / pace : 0;
+          const botPace = info.pace && info.pace > 0 ? info.pace : (0.9 + ((Math.abs(0) * 37) % 45) / 100);
+          const totalTime = (info.time && info.time > 0) ? info.time : (info.provisional && info.provisional > 0 ? info.provisional : Math.max(1000, lapRef * laps * botPace));
+          const botDist = elapsed > 0 && totalTime > 0 ? (elapsed / totalTime) * (path && path.total > 0 ? path.total * laps : 0) : 0;
           if (botDist > hd) rank++;
         }
         const total = lastLobbyRoom?.players?.length ?? (ghostBots.size + 1);
