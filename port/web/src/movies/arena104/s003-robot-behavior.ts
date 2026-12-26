@@ -714,7 +714,7 @@ export class RobotBehavior extends Behavior {
           const cap = this.topSpeed(dt) * 1.5;
           if (this.speed > cap) this.speed = cap;
           if (this.speed < -cap) this.speed = -cap;
-          this.spendEnergy(this.motorkonst * this.battkonst * 6 + 0.15);
+          this.spendEnergy(this.motorkonst * this.battkonst * 12 + 0.3);
         }
       }
     }

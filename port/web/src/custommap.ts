@@ -300,6 +300,9 @@ const HUD_CSS = `
   background:radial-gradient(circle at 30% 30%, rgba(255,220,60,0.35), rgba(255,120,0,0.18)); border:2px solid rgba(255,220,60,0.7); color:#ffe66d; font:900 13px/1.1 ui-monospace,Consolas,monospace; letter-spacing:0.06em; text-transform:uppercase;
   box-shadow:0 0 16px rgba(255,180,40,0.45), inset 0 0 18px rgba(255,200,60,0.12); }
 #rr-boost-btn.down { background:radial-gradient(circle at 30% 30%, rgba(255,240,120,0.7), rgba(255,160,0,0.5)); border-color:#fff3a0; box-shadow:0 0 24px rgba(255,220,60,0.85), inset 0 0 24px rgba(255,220,60,0.3); color:#fff; }
+#lap-race-battery.boosting { animation: rr-batt-flash 0.3s ease-in-out infinite; }
+@keyframes rr-batt-flash { 0%,100% { box-shadow:0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); color:#d8f6ff; } 50% { box-shadow:0 0 28px rgba(255,200,60,0.9), inset 0 0 20px rgba(255,180,40,0.25); color:#fff3a0; border-color:#fff3a0; } }
+.rr-boost-particle { position:fixed; border-radius:50%; pointer-events:none; z-index:9998; background:radial-gradient(circle, #fff7a0 0%, #ff9a00 70%); box-shadow:0 0 10px rgba(255,200,60,0.9); opacity:1; transition:transform 0.6s ease-out, opacity 0.6s ease-out; }
   background: linear-gradient(145deg, rgba(5,10,20,0.9), rgba(8,20,35,0.9)); border:1px solid rgba(0,255,255,0.55);
   clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
   box-shadow: 0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); text-shadow: 0 0 8px rgba(0,255,255,0.45); }
@@ -1115,6 +1118,32 @@ function showCountdownText(text: string, small = false) {
   if (boostButton) boostButton.style.display = 'none';
 }
 
+let boostParticleCooldown = 0;
+function spawnBoostParticles(anchor: HTMLDivElement) {
+  if (boostParticleCooldown > 0) { boostParticleCooldown--; return; }
+  boostParticleCooldown = 2;
+  const rect = anchor.getBoundingClientRect();
+  const cx = rect.left + rect.width * 0.5;
+  const cy = rect.top + rect.height * 0.5;
+  for (let i = 0; i < 3; i++) {
+    const p = document.createElement('div');
+    p.className = 'rr-boost-particle';
+    const size = 4 + Math.random() * 4;
+    p.style.width = size + 'px';
+    p.style.height = size + 'px';
+    p.style.left = (cx - size / 2 + (Math.random() - 0.5) * 24) + 'px';
+    p.style.top = (cy - size / 2) + 'px';
+    document.body.append(p);
+    const dx = (Math.random() - 0.5) * 40;
+    const dy = -20 - Math.random() * 40;
+    requestAnimationFrame(() => {
+      p.style.transform = `translate(${dx}px, ${dy}px)`;
+      p.style.opacity = '0';
+    });
+    window.setTimeout(() => p.remove(), 650);
+  }
+}
+
 export function updateLapRace() {
   const roomParam = new URLSearchParams(location.search).get('room');
   if (roomParam) { startGhostSync(); startGhostFrames(); }
@@ -1422,7 +1451,9 @@ export function updateLapRace() {
       } catch { /* ignore */ }
       const boostCode = String(setting('boostKey') || 'Space');
       const boostDown = keyPressed(macCodeForEventCode(boostCode)) || !!(window as any).__rrBoostHeld;
-      batteryHud.textContent = `Battery ${Math.round(energy)}%${boostDown ? ' (draining)' : ''}`;
+      batteryHud.textContent = `Battery ${Math.round(energy)}%`;
+      batteryHud.classList.toggle('boosting', boostDown);
+      if (boostDown) spawnBoostParticles(batteryHud);
     }
   }
 }
