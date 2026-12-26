@@ -1017,20 +1017,10 @@ function updateBotGhosts(now: number) {
   const totalRace = path.total * laps;
   const roomId = ghostRoomId;
   if (!roomId) return;
-  // Estimate the human's total race time from the last completed lap (or best lap),
-  // so bots keep a steady speed instead of jumping around.
+  // Bots drive at their own pace: use the track's all-time best lap (or a default),
+  // never the player's current or best lap, so they do not rubber-band to the player.
   let lapMs = 0;
-  try {
-    if (lapRace && Number.isFinite(lapRace.last) && (lapRace.last as number) > 1000) lapMs = lapRace.last as number;
-    else if (lapRace && Number.isFinite(lapRace.best) && (lapRace.best as number) > 1000) lapMs = lapRace.best as number;
-  } catch { /* ignore */ }
-  if (!lapMs) {
-    try {
-      const raw = localStorage.getItem(bestLapKey(map.name, currentLeague(), raceIdentity().robotid));
-      if (raw) { const n = Number(raw); if (Number.isFinite(n) && n > 1000) lapMs = n; }
-    } catch { /* ignore */ }
-  }
-  if (!lapMs && lapTop.length) {
+  if (lapTop.length) {
     const t0 = lapTop[0].time;
     if (Number.isFinite(t0) && t0 > 1000) lapMs = t0;
   }
