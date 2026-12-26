@@ -706,10 +706,15 @@ export class RobotBehavior extends Behavior {
         }
         // Boost: held key uses battery and pushes speed beyond the normal top speed.
         if (k.charAt(7) === '1') {
-          if (k.charAt(2) === '1') this.speed = this.speed + this.acceleration * 2 * dt;
-          else if (k.charAt(3) === '1') this.speed = this.speed - this.acceleration * 2 * dt;
-          else this.speed = this.speed + (this.speed >= 0 ? this.acceleration * 2 : -this.acceleration * 2) * dt;
-          this.spendEnergy(this.motorkonst * this.battkonst * 2 + 0.05);
+          const boostAccel = this.acceleration;
+          if (k.charAt(2) === '1') this.speed = this.speed + boostAccel * dt;
+          else if (k.charAt(3) === '1') this.speed = this.speed - boostAccel * dt;
+          else this.speed = this.speed + (this.speed >= 0 ? boostAccel : -boostAccel) * dt;
+          // Keep the boost from running away: cap at ~1.5x the normal top speed.
+          const cap = this.topSpeed(dt) * 1.5;
+          if (this.speed > cap) this.speed = cap;
+          if (this.speed < -cap) this.speed = -cap;
+          this.spendEnergy(this.motorkonst * this.battkonst * 6 + 0.15);
         }
       }
     }

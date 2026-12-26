@@ -18,7 +18,7 @@
 // VectorToPoint divides by 4). The floor is at the robot's ground height, z = -530.
 
 import { G, member, sendSprite, sprite, the } from './director';
-import { dot, player } from './director/api';
+import { dot, keyPressed, player } from './director/api';
 import { cycleHooks } from './director/player';
 import { sym, vector } from './lingo';
 import { DImage } from './director/image';
@@ -29,6 +29,8 @@ import * as THREE from 'three';
 import { raceEnvironment } from './raceenv';
 import { applyPaintMap, buildRobot, setFallBounds, setFallFloor, type RobotDescription } from './robot';
 import { parts } from './parts';
+import { setting } from './settings';
+import { macCodeForEventCode } from './director/keys';
 import { W3dMember } from './director/s3d/w3d';
 import { imageTexture } from './director/s3d/resources';
 import { text2image } from './movies/robotwars/s007-jump-movie';
@@ -1418,7 +1420,9 @@ export function updateLapRace() {
         const ds = sprite(10).getProp('damageStatus');
         if (ds && typeof (ds as any).getaProp === 'function') energy = Math.max(0, Number((ds as any).getaProp(sym('energy')) ?? 0));
       } catch { /* ignore */ }
-      batteryHud.textContent = `Battery ${Math.round(energy)}%`;
+      const boostCode = String(setting('boostKey') || 'Space');
+      const boostDown = keyPressed(macCodeForEventCode(boostCode)) || !!(window as any).__rrBoostHeld;
+      batteryHud.textContent = `Battery ${Math.round(energy)}%${boostDown ? ' (draining)' : ''}`;
     }
   }
 }
