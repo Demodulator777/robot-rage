@@ -573,7 +573,9 @@ export function respawnLapRace() {
   if (lapRace.started) lapRace.lapStart = now;
 }
 
-const bestLapKey = (name: string, league?: RaceLeague) => 'robotrage.bestLap.v2.' + name.toLowerCase() + '.' + (league ?? 'Beginner').toLowerCase();
+// Best lap is stored per robot, map and league, so one robot never shows another robot's time.
+const bestLapKey = (name: string, league?: RaceLeague, robotid?: number) =>
+  'robotrage.bestLap.v3.' + name.toLowerCase() + '.' + (league ?? 'Beginner').toLowerCase() + '.' + (robotid && robotid > 0 ? robotid : 'guest');
 
 /** The name of the robot racing, for the all-time leaderboard. */
 function racerName(): string {
@@ -644,6 +646,7 @@ function renderLapBoard() {
       lapTop.slice(0, 10).forEach((entry, i) => {
       const row = document.createElement('div');
       row.textContent = `${String(i + 1).padStart(2, ' ')}. ${formatLapTime(entry.time)}${entry.name ? '  ' + entry.name : ''}`;
+      if (entry.robotid && entry.robotid === raceIdentity().robotid) row.style.color = '#ffe66d';
       lapBoard!.append(row);
     });
 }
@@ -655,10 +658,24 @@ async function loadLapTop(name: string, league?: RaceLeague) {
   lapTopLeague = league ?? null;
   lapTop = [];
   renderLapBoard();
-  const list = await getLapTimes(name, league);
+        const list = await getLapTimes(name, league);
   if (seq !== lapTopSeq || map.name.toLowerCase() !== lapTopMap) return;
   lapTop = list;
   renderLapBoard();
+  useServerBest(list);
+}
+
+/** Take the selected robot's own best lap from the server board, if it is faster than the local one. */
+function useServerBest(list: LapEntry[]) {
+  if (!lapRace) return;
+  const robotid = raceIdentity().robotid;
+  if (!robotid) return;
+  const mine = list.find((e) => e.robotid === robotid);
+  if (!mine || !Number.isFinite(mine.time)) return;
+  if (lapRace.best === null || mine.time < lapRace.best) {
+    lapRace.best = mine.time;
+    try { localStorage.setItem(bestLapKey(map.name, lapRace.league, robotid), String(mine.time)); } catch { /* ignore */ }
+  }
 }
 
 /** Send a finished lap to the server and show the new top 10. */
@@ -666,7 +683,8 @@ async function sendLapTime(name: string, time: number, racer?: string, league?: 
   const seq = ++lapTopSeq;
   lapTopMap = name.toLowerCase();
   lapTopLeague = league ?? null;
-        const list = await submitLapTime(name, time, racer, league);
+        const id = raceIdentity();
+        const list = await submitLapTime(name, time, racer, league, id.session, id.robotid);
   if (seq !== lapTopSeq || map.name.toLowerCase() !== lapTopMap) return;
   lapTop = list;
   renderLapBoard();
@@ -1255,7 +1273,7 @@ export function updateLapRace() {
     const raceLeague = currentLeague();
     let best: number | null = null;
     try {
-      const raw = localStorage.getItem(bestLapKey(map.name, raceLeague));
+      const raw = localStorage.getItem(bestLapKey(map.name, raceLeague, raceIdentity().robotid));
       if (raw) {
         const n = Number(raw);
         if (Number.isFinite(n) && n > 0) best = n;
@@ -1392,7 +1410,7 @@ export function updateLapRace() {
               st.done++;
               if (st.best === null || lapTime < st.best) {
                 st.best = lapTime;
-                try { localStorage.setItem(bestLapKey(map.name, st.league), String(lapTime)); } catch { /* ignore */ }
+                try { localStorage.setItem(bestLapKey(map.name, st.league, raceIdentity().robotid), String(lapTime)); } catch { /* ignore */ }
               }
               if (st.done >= st.target) {
                 st.finished = true;

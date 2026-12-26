@@ -89,11 +89,11 @@ function readLapsStore() {
       const out = {};
       for (const [key, value] of Object.entries(raw)) {
         if (Array.isArray(value)) {
-          out[key] = { Beginner: topLaps(value) };
+          out[key] = { Beginner: topLaps(value, true) };
         } else if (value && typeof value === "object") {
           const migrated = migrateLeagueBuckets(value);
           const buckets = {};
-          for (const [league, list] of Object.entries(migrated)) buckets[league] = topLaps(list);
+          for (const [league, list] of Object.entries(migrated)) buckets[league] = topLaps(list, true);
           out[key] = buckets;
         }
       }
@@ -108,9 +108,9 @@ function writeLapsStore(store) {
   writeFileSync(LAPS_FILE, JSON.stringify(store, null, 1), "utf8");
 }
 
-/** Keep only valid laps, fastest first, at most 10. */
-function topLaps(list) {
-  return list
+/** Keep only valid laps, fastest first, at most 10. With perRobot, keep one entry per robot (its best). */
+function topLaps(list, perRobot = false) {
+  const sorted = list
     .filter((e) => e && typeof e === "object" && Number.isFinite(e.time) && e.time > 0)
     .map((e) => ({
       time: Math.round(e.time),
@@ -119,8 +119,20 @@ function topLaps(list) {
       ...(typeof e.league === "string" && e.league ? { league: e.league.slice(0, 32) } : {}),
       ...(Number.isFinite(e.robotid) && e.robotid > 0 ? { robotid: Math.round(e.robotid) } : {}),
     }))
-    .sort((a, b) => a.time - b.time)
-    .slice(0, 10);
+    .sort((a, b) => a.time - b.time);
+  if (!perRobot) return sorted.slice(0, 10);
+  const seen = new Set();
+  const out = [];
+  for (const e of sorted) {
+    const key = e.robotid ? `r${e.robotid}` : e.name ? `n${e.name.toLowerCase()}` : "";
+    if (key) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    out.push(e);
+    if (out.length >= 10) break;
+  }
+  return out;
 }
 
 /** Read race-time store: { [map]: { [league]: [{ time, at, name?, league? }] } }. */
@@ -909,7 +921,7 @@ const server = createServer(async (req, res) => {
         if (league) list = entry[league] || [];
         else list = Object.values(entry).flat();
       }
-      return send(res, 200, JSON.stringify(topLaps(list)), { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      return send(res, 200, JSON.stringify(topLaps(list, true)), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }
     if (pathname === "/laps/submit") {
       if (req.method !== "POST") return send(res, 405, "method not allowed");
@@ -929,14 +941,24 @@ const server = createServer(async (req, res) => {
       const store = readLapsStore();
       if (!store[mapName] || Array.isArray(store[mapName])) {
         const old = Array.isArray(store[mapName]) ? store[mapName] : [];
-        store[mapName] = old.length ? { Beginner: topLaps(old) } : {};
+        store[mapName] = old.length ? { Beginner: topLaps(old, true) } : {};
       }
       const buckets = store[mapName];
       buckets[bucketName] = buckets[bucketName] || [];
       const entry = { time: Math.round(time), at: Date.now() };
       if (typeof data.racer === "string" && data.racer.trim()) entry.name = data.racer.trim().slice(0, 40);
       if (league) entry.league = league;
-      buckets[bucketName] = topLaps([...buckets[bucketName], entry]);
+      // Store the lap under the robot that set it, so the board keeps one best lap per robot.
+      let robotid = 0;
+      const sid = typeof data.session === "string" ? data.session : "";
+      const claimed = Number(data.robotid);
+      if (sid && Number.isFinite(claimed) && claimed > 0) {
+        const member = mapMember(sid);
+        const robot = store.robot(claimed);
+        if (member && robot && robot.memberId === member.id) robotid = robot.robotid;
+      }
+      if (robotid > 0) entry.robotid = robotid;
+      buckets[bucketName] = topLaps([...buckets[bucketName], entry], true);
       writeLapsStore(store);
       return send(res, 200, JSON.stringify(buckets[bucketName]), { "Content-Type": "application/json", "Cache-Control": "no-store" });
     }

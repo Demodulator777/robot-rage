@@ -1301,6 +1301,7 @@ export interface LapEntry {
   at?: number;
   name?: string;
   league?: RaceLeague;
+  robotid?: number;
 }
 
 /** The all-time top 10 lap times of a track, fastest first (from the server). */
@@ -1317,12 +1318,12 @@ export async function getLapTimes(name: string, league?: RaceLeague): Promise<La
 }
 
 /** Send a completed lap time to the server; returns the new all-time top 10. */
-export async function submitLapTime(name: string, time: number, racer?: string, league?: RaceLeague): Promise<LapEntry[]> {
+export async function submitLapTime(name: string, time: number, racer?: string, league?: RaceLeague, session?: string, robotid?: number): Promise<LapEntry[]> {
   try {
     const res = await fetch('/laps/submit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ map: name, time, racer, league }),
+      body: JSON.stringify({ map: name, time, racer, league, session, robotid }),
     });
     if (!res.ok) return getLapTimes(name, league);
     const data: unknown = await res.json();
