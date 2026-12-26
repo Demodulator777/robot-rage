@@ -918,7 +918,24 @@ let botPathCache: BotPath | null = null;
 function botTrackPath(): BotPath | null {
   if (botPathCache && botPathCache.mapRef === map) return botPathCache.total > 0 ? botPathCache : null;
   const pieces = (map.floorPieces ?? []).filter((p) => p.right > p.left && p.bottom > p.top);
-  const pts = pieces.map((p) => ({ h: (p.left + p.right) / 2, v: (p.top + p.bottom) / 2 }));
+  // Follow each floor piece along its own centreline (start -> end) instead of
+  // just its centre. Connecting centres cuts across the inside of corners and
+  // sends the ghost bots over the kerbs; walking each piece keeps them on track.
+  const pts: { h: number; v: number }[] = [];
+  for (const p of pieces) {
+    const cx = (p.left + p.right) / 2;
+    const cy = (p.top + p.bottom) / 2;
+    const len = p.right - p.left;
+    const ang = ((p.rotation || 0) * Math.PI) / 180;
+    const dx = Math.cos(ang);
+    const dy = Math.sin(ang);
+    const half = len / 2;
+    const s = { h: cx - dx * half, v: cy - dy * half };
+    const e = { h: cx + dx * half, v: cy + dy * half };
+    // Avoid duplicate consecutive points.
+    if (!pts.length || Math.hypot(pts[pts.length - 1].h - s.h, pts[pts.length - 1].v - s.v) > 0.5) pts.push(s);
+    if (Math.hypot(pts[pts.length - 1].h - e.h, pts[pts.length - 1].v - e.v) > 0.5) pts.push(e);
+  }
   if (pts.length < 3) {
     botPathCache = { mapRef: map, pts: [], cum: [], total: 0 };
     return null;
@@ -978,7 +995,11 @@ function botProvisionalTime(rid: number): number {
   const path = botTrackPath();
   if (!lapMs) lapMs = path && path.total > 0 ? Math.max(12000, (path.total / 110) * 1000) : 45000;
   // Different steady pace per bot, so they spread out along the track.
-  const pace = 0.9 + ((Math.abs(rid) * 37) % 45) / 100;
+  const league = currentLeague();
+  const list = league === 'Advanced' ? [0.84, 0.9, 0.96, 1.02, 1.08, 1.14, 1.2, 1.26, 1.32]
+    : league === 'Intermediate' ? [0.98, 1.04, 1.1, 1.16, 1.22, 1.28, 1.34, 1.4, 1.46]
+    : [1.12, 1.18, 1.24, 1.3, 1.36, 1.42, 1.48, 1.54, 1.6];
+  const pace = list[(Math.abs(rid) - 1) % list.length];
   return Math.round(lapMs * laps * pace);
 }
 
@@ -1015,7 +1036,8 @@ function updateBotGhosts(now: number) {
   if (!roomId) return;
   const lapRef = (lapTop.length && Number(lapTop[0].time) > 1000) ? Number(lapTop[0].time) : (path.total > 0 ? Math.max(12000, (path.total / 110) * 1000) : 45000);
   for (const [rid, info] of ghostBots) {
-    const pace = info.pace && info.pace > 0 ? info.pace : (0.9 + ((Math.abs(rid) * 37) % 45) / 100);
+    const leaguePaceList = currentLeague() === 'Advanced' ? [0.84, 0.9, 0.96, 1.02, 1.08, 1.14, 1.2, 1.26, 1.32] : currentLeague() === 'Intermediate' ? [0.98, 1.04, 1.1, 1.16, 1.22, 1.28, 1.34, 1.4, 1.46] : [1.12, 1.18, 1.24, 1.3, 1.36, 1.42, 1.48, 1.54, 1.6];
+    const pace = info.pace && info.pace > 0 ? info.pace : leaguePaceList[(Math.abs(rid) - 1) % leaguePaceList.length];
     const totalTime = (info.time && info.time > 0) ? info.time : (info.provisional && info.provisional > 0 ? info.provisional : Math.max(1000, lapRef * laps * pace));
     let botDist = elapsed > 0 ? (elapsed / totalTime) * totalRace : 0;
     if (botDist < 0) botDist = 0;
@@ -1728,7 +1750,8 @@ export function updateLapRace() {
         }
         let rank = 1;
         for (const info of ghostBots.values()) {
-          const botPace = info.pace && info.pace > 0 ? info.pace : (0.9 + ((Math.abs(0) * 37) % 45) / 100);
+          const _pl = currentLeague() === 'Advanced' ? [0.84, 0.9, 0.96, 1.02, 1.08, 1.14, 1.2, 1.26, 1.32] : currentLeague() === 'Intermediate' ? [0.98, 1.04, 1.1, 1.16, 1.22, 1.28, 1.34, 1.4, 1.46] : [1.12, 1.18, 1.24, 1.3, 1.36, 1.42, 1.48, 1.54, 1.6];
+          const botPace = info.pace && info.pace > 0 ? info.pace : _pl[0];
           const totalTime = (info.time && info.time > 0) ? info.time : (info.provisional && info.provisional > 0 ? info.provisional : Math.max(1000, lapRef * laps * botPace));
           const botDist = elapsed > 0 && totalTime > 0 ? (elapsed / totalTime) * (path && path.total > 0 ? path.total * laps : 0) : 0;
           if (botDist > hd) rank++;

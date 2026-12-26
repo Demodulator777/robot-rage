@@ -22,16 +22,37 @@ const RACE_LOBBY_POINTS = 10;
 // Public races fill every open spot with ghost bots up to this many racers.
 const RACE_LOBBY_BOT_TARGET = 10;
 // Each bot sets its total time as a pace factor of the first human finisher's time.
-const BOT_PACE = [0.88, 0.93, 0.98, 1.04, 1.09, 1.15, 1.21, 1.28, 1.36];
 const BOT_NAMES = ["Rusty", "Vulture", "Rivet", "Torch", "Bulldozer", "Sprocket", "Nitro", "Wrecker", "Blitz"];
+// Pace factors per league: Beginner bots are slower, Advanced bots are faster.
+const BOT_PACE_BY_LEAGUE = {
+  Beginner: [1.12, 1.18, 1.24, 1.3, 1.36, 1.42, 1.48, 1.54, 1.6],
+  Intermediate: [0.98, 1.04, 1.1, 1.16, 1.22, 1.28, 1.34, 1.4, 1.46],
+  Advanced: [0.84, 0.9, 0.96, 1.02, 1.08, 1.14, 1.2, 1.26, 1.32],
+};
 // Bots use simple robot builds (ram, wheels, motor, batteries); no weapon slot.
-const BOT_LOOKS = [
-  { parts: ["r1", "h2", "ma1", "b1"], pos: [] },
-  { parts: ["r2", "h3", "ma2", "b2"], pos: [] },
-  { parts: ["r3", "h4", "ma1", "b1", "b2"], pos: [] },
-  { parts: ["r1", "h5", "ma3", "b3"], pos: [] },
-  { parts: ["r2", "h2", "ma2", "b1", "b2"], pos: [] },
-];
+const BOT_LOOKS_BY_LEAGUE = {
+  Beginner: [
+    { parts: ["r1", "h2", "ma1", "b1"], pos: [] },
+    { parts: ["r2", "h3", "mb1", "b2"], pos: [] },
+    { parts: ["r1", "h2", "ma1", "b1", "b2"], pos: [] },
+    { parts: ["r2", "h3", "mb1", "b1"], pos: [] },
+    { parts: ["r1", "h3", "ma1", "b2"], pos: [] },
+  ],
+  Intermediate: [
+    { parts: ["r2", "h3", "mb2", "b2"], pos: [] },
+    { parts: ["r3", "h4", "mb2", "b3"], pos: [] },
+    { parts: ["r2", "h4", "mb2", "b2", "b3"], pos: [] },
+    { parts: ["r3", "h3", "mb2", "b3"], pos: [] },
+    { parts: ["r2", "h4", "mb2", "b2"], pos: [] },
+  ],
+  Advanced: [
+    { parts: ["r3", "h4", "mb3", "b3"], pos: [] },
+    { parts: ["r3", "h5", "mb3", "b3", "b3"], pos: [] },
+    { parts: ["r2", "h5", "mb3", "b3"], pos: [] },
+    { parts: ["r3", "h4", "mb3", "b3"], pos: [] },
+    { parts: ["r3", "h5", "mb3", "b3", "b3"], pos: [] },
+  ],
+};
 
 /** Snapshot sent to clients. Player times stay null until submitted. */
 export function roomSnapshot(room, now = Date.now()) {
@@ -255,14 +276,16 @@ export class RaceLobby {
     const reference = Math.max(1000, Number(this.referenceRaceMs(room.track, room.league)) || 60000);
     let seed = 0;
     for (const ch of room.id) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+    const paceList = BOT_PACE_BY_LEAGUE[room.league] || BOT_PACE_BY_LEAGUE.Beginner;
+    const lookList = BOT_LOOKS_BY_LEAGUE[room.league] || BOT_LOOKS_BY_LEAGUE.Beginner;
     // Mixed pace list per room, so consecutive rooms do not use the same bot speeds.
-    const paces = BOT_PACE.map((pace, i) => ({ pace, k: (seed + i * 7919) % 1000 }))
+    const paces = paceList.map((pace, i) => ({ pace, k: (seed + i * 7919) % 1000 }))
       .sort((a, b) => a.k - b.k)
       .map((x) => x.pace);
     for (let i = 0; i < need; i++) {
       let rid = -(i + 1);
       while (room.players.has(rid)) rid--;
-      const look = BOT_LOOKS[(seed + i) % BOT_LOOKS.length];
+      const look = lookList[(seed + i) % lookList.length];
       room.players.set(rid, {
         robotid: rid,
         memberId: 0,
