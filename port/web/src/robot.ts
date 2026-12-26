@@ -7,6 +7,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { loadWeaponOverrides, applyWeaponOverrides } from './weapon-textures';
 import { intersects, MapSprite } from './collision';
 import { currentMap } from './custommap';
+const query = new URLSearchParams(location.search);
 import { FENCE_OFFSET, FENCE_WIDTH, insideRotatedRect } from './mapdata';
 import { LightRig, makeDirectorMaterial } from './director/s3d/material';
 import { parts } from './parts';
@@ -525,7 +526,9 @@ export class RobotBehavior {
     const ram = this.rd.ram[0];
     this.battkonst *= ram === 'r1' ? 0.7 : ram === 'r2' ? 1.2 : ram === 'r3' ? 1.7 : 1;
     this.motorkonst = 0.001 * (parts[this.rd.motor[0]]?.kwh ?? 0);
-    if (setting('gameMode') === 'race') {
+    // Race part bonuses apply only in an actual race, not in Training or other maps.
+    const inRace = query.get('mode') === 'race' || (setting('gameMode') === 'race' && !!currentMap()?.racetrack);
+    if (inRace) {
       this.friction *= 1 + 0.02 * racePartBonuses.grip;
       this.motorkonst *= 1 + 0.05 * racePartBonuses.speed;
     }

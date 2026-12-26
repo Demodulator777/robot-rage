@@ -150,8 +150,9 @@ export const PANEL_TOP = 457;
 const inArena = (p: Player) => p.movie?.name === 'arena104';
 
 /** Race mode: the 3D view fills the screen and the game panel is hidden. */
-const raceMode = () => setting('gameMode') === 'race' || query.get('mode') === 'race';
-const raceFull = (p: Player) => raceMode() && inArena(p);
+// Full-screen race view only on an actual race page (mode=race in the URL). A persisted
+// gameMode='race' setting alone must not strip the panels from Training or other maps.
+const raceFull = (p: Player) => inArena(p) && query.get('mode') === 'race';
 
 /** Widescreen applies in the arena, on a window wider than 4:3. */
 const wideNow = (p: Player) => arenaView.wide && inArena(p) && innerWidth / innerHeight > STAGE_W / STAGE_H;

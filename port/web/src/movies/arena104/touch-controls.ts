@@ -23,7 +23,6 @@
 import { STAGE_H, bootHooks, type Player } from '../../director';
 import { sym, type LSymbol } from '../../lingo';
 import { onTouchMode, safeInsets } from '../../mobile';
-import { setting } from '../../settings';
 import { MainFramescript } from './s002-main-framescript';
 import { raceFinished } from '../../custommap';
 import { BackyardFramescript } from './s004-backyard-framescript';
@@ -89,7 +88,7 @@ class TouchControls {
   private readonly raceLeft = document.createElement('div');
   private readonly raceRight = document.createElement('div');
   private readonly raceBrake = document.createElement('div');
-  private readonly raceMode = setting('gameMode') === 'race' || new URLSearchParams(location.search).get('mode') === 'race';
+  private readonly raceMode = new URLSearchParams(location.search).get('mode') === 'race';
   /** The keys these controls hold down. */
   private readonly held = new Set<string>();
   /** The weapons a finger left on their button has locked on. */
