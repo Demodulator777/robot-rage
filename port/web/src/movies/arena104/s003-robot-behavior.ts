@@ -586,7 +586,7 @@ export class RobotBehavior extends Behavior {
         this.fall();
       }
     }
-    if (intersects(this.sp, 25)) {
+    if (krock === 0 && intersects(this.sp, 25)) {
       if (this.dx < 0) {
         krock = 2;
         this.dx = 0.8 * Math.abs(this.dx);
@@ -597,7 +597,7 @@ export class RobotBehavior extends Behavior {
         this.speed = -0.5 * this.speed;
       }
     }
-    if (intersects(this.sp, 26)) {
+    if (krock === 0 && intersects(this.sp, 26)) {
       if (this.dx > 0) {
         krock = 2;
         this.dx = -0.8 * Math.abs(this.dx);
@@ -608,7 +608,7 @@ export class RobotBehavior extends Behavior {
         this.speed = -0.5 * this.speed;
       }
     }
-    if (intersects(this.sp, 15)) {
+    if (krock === 0 && intersects(this.sp, 15)) {
       if (this.dx < 0) {
         krock = 1;
         this.dx = 0.8 * Math.abs(this.dx);
@@ -619,7 +619,7 @@ export class RobotBehavior extends Behavior {
         this.speed = -0.6 * this.speed;
       }
     }
-    if (intersects(this.sp, 16)) {
+    if (krock === 0 && intersects(this.sp, 16)) {
       if (this.dx > 0) {
         krock = 1;
         this.dx = -0.8 * Math.abs(this.dx);
@@ -630,7 +630,7 @@ export class RobotBehavior extends Behavior {
         this.speed = -0.6 * this.speed;
       }
     }
-    if (intersects(this.sp, 17)) {
+    if (krock === 0 && intersects(this.sp, 17)) {
       if (this.dy < 0) {
         krock = 1;
         this.dy = 0.8 * Math.abs(this.dy);
@@ -641,7 +641,7 @@ export class RobotBehavior extends Behavior {
         this.speed = -0.6 * this.speed;
       }
     }
-    if (intersects(this.sp, 18)) {
+    if (krock === 0 && intersects(this.sp, 18)) {
       if (this.dy > 0) {
         krock = 1;
         this.dy = -0.8 * Math.abs(this.dy);

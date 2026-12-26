@@ -1692,14 +1692,28 @@ function wallMask(dir: Face): DImage {
     if (openKerbs && w.height <= KERB_HEIGHT) continue;
     const rot = w.rotation ?? 0;
     const isKerb = w.height <= KERB_HEIGHT;
-    if (Math.abs(rot) < 0.001) {
-      fillRects(img, [faceBand(w, dir, isKerb)], bounds);
+    if (isKerb) {
+      // Kerbs are solid obstacles: fill the whole solid in every direction map so a robot
+      // cannot slip into the kerb and get sucked in, and there is no band extending past
+      // the visual edge (no invisible border). Break-after-first-bounce in handleMove
+      // prevents the opposing maps from sticking.
+      if (Math.abs(rot) < 0.001) {
+        fillRects(img, [w], bounds);
+      } else {
+        const cx = (w.left + w.right) / 2;
+        const cy = (w.top + w.bottom) / 2;
+        const bw = w.right - w.left;
+        const bh = w.bottom - w.top;
+        fillRotatedRect(img, cx, cy, bw, bh, rot, bounds);
+      }
+    } else if (Math.abs(rot) < 0.001) {
+      fillRects(img, [faceBand(w, dir, false)], bounds);
     } else {
       const cx = (w.left + w.right) / 2;
       const cy = (w.top + w.bottom) / 2;
       const bw = w.right - w.left;
       const bh = w.bottom - w.top;
-      addRotatedRectBands(img, dirIndex, cx, cy, bw, bh, rot, bounds, isKerb);
+      addRotatedRectBands(img, dirIndex, cx, cy, bw, bh, rot, bounds, false);
     }
   }
 

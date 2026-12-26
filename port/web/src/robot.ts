@@ -582,12 +582,12 @@ export class RobotBehavior {
     }
     const [w15, w16, w17, w18] = this.sprites.walls;
     const [f25, f26] = this.sprites.fences;
-    if (intersects(sp, f25) && this.dx < 0) krock = this.bounce('x', 1, 2, -0.5, +(this.dy > 0));
-    if (intersects(sp, f26) && this.dx > 0) krock = this.bounce('x', -1, 2, -0.5, +(this.dy < 0));
-    if (intersects(sp, w15) && this.dx < 0) krock = this.bounce('x', 1, 1, -0.6, +(this.dy > 0));
-    if (intersects(sp, w16) && this.dx > 0) krock = this.bounce('x', -1, 1, -0.6, +(this.dy < 0));
-    if (intersects(sp, w17) && this.dy < 0) krock = this.bounce('y', 1, 1, -0.6, +(this.dx < 0));
-    if (intersects(sp, w18) && this.dy > 0) krock = this.bounce('y', -1, 1, -0.6, +(this.dx > 0));
+    if (krock === 0 && intersects(sp, f25) && this.dx < 0) krock = this.bounce('x', 1, 2, -0.5, +(this.dy > 0));
+    if (krock === 0 && intersects(sp, f26) && this.dx > 0) krock = this.bounce('x', -1, 2, -0.5, +(this.dy < 0));
+    if (krock === 0 && intersects(sp, w15) && this.dx < 0) krock = this.bounce('x', 1, 1, -0.6, +(this.dy > 0));
+    if (krock === 0 && intersects(sp, w16) && this.dx > 0) krock = this.bounce('x', -1, 1, -0.6, +(this.dy < 0));
+    if (krock === 0 && intersects(sp, w17) && this.dy < 0) krock = this.bounce('y', 1, 1, -0.6, +(this.dx < 0));
+    if (krock === 0 && intersects(sp, w18) && this.dy > 0) krock = this.bounce('y', -1, 1, -0.6, +(this.dx > 0));
 
     // Rotated fences are not represented by the vertical fence bitmaps, so test them
     // directly here. Non-rotated fences keep using the bitmaps above.
