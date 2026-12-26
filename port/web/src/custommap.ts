@@ -1464,9 +1464,21 @@ type Face = 'left' | 'right' | 'up' | 'down';
 const FACE = 8;
 
 function faceBand(s: Rect, dir: Face, kerb = false): Rect {
-  // Keep the band half outside the solid for walls and kerbs alike. Putting the kerb
-  // band fully inside the solid let the robot enter the kerb before being stopped,
-  // which sucked it in and got it stuck.
+  // Walls keep a band half outside the solid (prevents tunneling). Kerbs are low, so
+  // their band sits entirely inside the solid: the robot stops with its leading edge
+  // at the kerb's visual edge (no invisible border outside it).
+  if (kerb) {
+    switch (dir) {
+      case 'left':
+        return { left: s.right - FACE, top: s.top, right: s.right, bottom: s.bottom };
+      case 'right':
+        return { left: s.left, top: s.top, right: s.left + FACE, bottom: s.bottom };
+      case 'up':
+        return { left: s.left, top: s.bottom - FACE, right: s.right, bottom: s.bottom };
+      case 'down':
+        return { left: s.left, top: s.top, right: s.right, bottom: s.top + FACE };
+    }
+  }
   const h = FACE / 2;
   switch (dir) {
     // Moving -x meets the solid's right face; +x its left face; -y its bottom; +y its top.
@@ -1653,8 +1665,11 @@ function addRotatedRectBands(img: DImage, dirIndex: number, cx: number, cy: numb
     const n = rotVec(origNormals[i].x, origNormals[i].y, deg);
     const idx = Math.abs(n.x) >= Math.abs(n.y) ? (n.x >= 0 ? 0 : 1) : (n.y >= 0 ? 2 : 3);
     if (idx !== dirIndex) continue;
-    // Keep the band centred on the edge for walls and kerbs alike, so it never sits
-    // fully inside the solid and sucks the robot in.
+    // Kerbs: shift the band into the solid so it starts at the visual edge instead of
+    // extending past it (no invisible border outside the kerb).
+    if (kerb) {
+      mid = { x: mid.x - (n.x * FACE) / 2, y: mid.y - (n.y * FACE) / 2 };
+    }
     // The band runs along the face: its length is the edge length and its thickness is FACE.
     fillRotatedRect(img, mid.x, mid.y, len, FACE, angle, bounds);
   }
