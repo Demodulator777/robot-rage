@@ -250,6 +250,8 @@ interface LapRaceState {
   best: number | null;
   prevH: number | null;
   prevV: number | null;
+  /** True once the robot has crossed the start/finish line in the race direction. */
+  crossedStart: boolean;
   finished: boolean;
   shown: number;
   /** True once the mid-track checkpoint has been crossed this lap. */
@@ -541,7 +543,7 @@ function renderLobbyResults(room: RaceLobbyRoom | null): void {
   el.style.cssText = 'margin:0 0 14px;text-align:left;font:600 12px/1.65 ui-monospace,Consolas,monospace;color:#d8f6ff;';
   if (!room) { el.textContent = 'Race results unavailable.'; return; }
   if (room.status !== 'done') {
-    const finished = room.players.filter((p) => p.time !== null);
+    const finished = room.players.filter((p) => p.time !== null).sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity));
     const waiting = room.players.filter((p) => p.time === null && !p.bot).map((p) => p.name);
     for (const p of finished) {
       const line = document.createElement('div');
@@ -580,6 +582,7 @@ export function respawnLapRace() {
   if (!lapRace) return;
   const now = the.milliSeconds;
   lapRace.checkpointReached = false;
+  lapRace.crossedStart = false;
   lapRace.wrongWaySince = null;
   lapRace.prevH = null;
   lapRace.prevV = null;
@@ -911,44 +914,198 @@ interface BotPath {
   pts: { h: number; v: number }[];
   cum: number[];
   total: number;
+  /** Distance back along the path from the finish line to the start grid (map pixels). */
+  gridLead: number;
 }
 let botPathCache: BotPath | null = null;
 
-/** The track centreline for ghost bots: the floor pieces in order, starting at the line. */
+/** Distance along a closed path (in cum units) of the point nearest (h, v). */
+function pathDistanceNear(pts: { h: number; v: number }[], cum: number[], h: number, v: number): number {
+  let bestD = Infinity;
+  let bestS = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const dx = b.h - a.h;
+    const dy = b.v - a.v;
+    const len2 = dx * dx + dy * dy;
+    let t = len2 > 0 ? ((h - a.h) * dx + (v - a.v) * dy) / len2 : 0;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const d = Math.hypot(h - (a.h + dx * t), v - (a.v + dy * t));
+    if (d < bestD) {
+      bestD = d;
+      bestS = cum[i] + t * (cum[i + 1] - cum[i]);
+    }
+  }
+  return bestS;
+}
+
+// Per-bot pace factors per league (the same lists the race server uses).
+const BOT_PACE_LISTS: Record<RaceLeague, number[]> = {
+  Beginner: [1.12, 1.18, 1.24, 1.3, 1.36, 1.42, 1.48, 1.54, 1.6],
+  Intermediate: [0.98, 1.04, 1.1, 1.16, 1.22, 1.28, 1.34, 1.4, 1.46],
+  Advanced: [0.84, 0.9, 0.96, 1.02, 1.08, 1.14, 1.2, 1.26, 1.32],
+};
+
+function botPaceFor(rid: number): number {
+  const list = BOT_PACE_LISTS[currentLeague()] ?? BOT_PACE_LISTS.Beginner;
+  return list[(Math.abs(rid) - 1) % list.length];
+}
+
+/** Reference lap time for bot pace before the server's bot times arrive. */
+function botLapReferenceMs(): number {
+  if (lapTop.length && Number(lapTop[0].time) > 1000) return Number(lapTop[0].time);
+  // Match the server's fallback reference race time: a 60 s lap (240 s for 4 laps).
+  return 60000;
+}
+
+/** A bot's total race time: the server's value once known, else a provisional estimate. */
+function botTotalTime(rid: number, info: { time: number; provisional: number; pace: number }): number {
+  if (info.time > 0) return info.time;
+  if (info.provisional > 0) return info.provisional;
+  const pace = info.pace > 0 ? info.pace : botPaceFor(rid);
+  return Math.max(1000, botLapReferenceMs() * (map.laps ?? 4) * pace);
+}
+
+/** A bot's race distance along the path at an elapsed race time (map pixels, all laps).
+ *  Negative is the grid behind the start line; total path * laps is the finish line. */
+function botRaceDistance(path: BotPath, info: { time: number; provisional: number; pace: number }, rid: number, elapsed: number): number {
+  const totalTime = botTotalTime(rid, info);
+  const totalRace = path.total * (map.laps ?? 4);
+  const t = Math.max(0, elapsed);
+  if (!(totalTime > 0) || !(totalRace > 0)) return -path.gridLead;
+  return -path.gridLead + (t / totalTime) * (totalRace + path.gridLead);
+}
+
+/**
+ * The track centreline for ghost bots and live positions: each floor piece's own line,
+ * joined where consecutive pieces meet (the corner vertex, not the extended piece ends),
+ * split at the start/finish line and oriented in the race direction. The result starts
+ * at distance 0 on the line and runs one full lap around the circuit with no jumps.
+ */
 function botTrackPath(): BotPath | null {
   if (botPathCache && botPathCache.mapRef === map) return botPathCache.total > 0 ? botPathCache : null;
   const pieces = (map.floorPieces ?? []).filter((p) => p.right > p.left && p.bottom > p.top);
-  // Follow each floor piece along its own centreline (start -> end) instead of
-  // just its centre. Connecting centres cuts across the inside of corners and
-  // sends the ghost bots over the kerbs; walking each piece keeps them on track.
-  const pts: { h: number; v: number }[] = [];
-  for (const p of pieces) {
-    const cx = (p.left + p.right) / 2;
-    const cy = (p.top + p.bottom) / 2;
+  const lines = pieces.map((p) => {
     const len = p.right - p.left;
     const ang = ((p.rotation || 0) * Math.PI) / 180;
-    const dx = Math.cos(ang);
-    const dy = Math.sin(ang);
-    const half = len / 2;
-    const s = { h: cx - dx * half, v: cy - dy * half };
-    const e = { h: cx + dx * half, v: cy + dy * half };
-    // Avoid duplicate consecutive points.
-    if (!pts.length || Math.hypot(pts[pts.length - 1].h - s.h, pts[pts.length - 1].v - s.v) > 0.5) pts.push(s);
-    if (Math.hypot(pts[pts.length - 1].h - e.h, pts[pts.length - 1].v - e.v) > 0.5) pts.push(e);
+    return {
+      cx: (p.left + p.right) / 2,
+      cy: (p.top + p.bottom) / 2,
+      dx: Math.cos(ang),
+      dy: Math.sin(ang),
+      half: len / 2,
+      width: p.bottom - p.top,
+    };
+  });
+  // The vertex entering each piece i is where piece i-1's centreline meets piece i's.
+  // Built-in tracks stretch each piece out to its mitered kerb corner, so consecutive
+  // piece ends overlap / backtrack; their lines still meet at the true track vertex.
+  const verts: { h: number; v: number }[] = [];
+  const n = lines.length;
+  for (let i = 0; i < n; i++) {
+    const prev = lines[(i - 1 + n) % n];
+    const cur = lines[i];
+    const pe = { h: prev.cx + prev.dx * prev.half, v: prev.cy + prev.dy * prev.half };
+    const cs = { h: cur.cx - cur.dx * cur.half, v: cur.cy - cur.dy * cur.half };
+    let vx = (pe.h + cs.h) / 2;
+    let vy = (pe.v + cs.v) / 2;
+    const cross = prev.dx * cur.dy - prev.dy * cur.dx;
+    if (Math.abs(cross) > 1e-4) {
+      const pa = { h: prev.cx - prev.dx * prev.half, v: prev.cy - prev.dy * prev.half };
+      const pb = { h: cur.cx - cur.dx * cur.half, v: cur.cy - cur.dy * cur.half };
+      const t = ((pb.h - pa.h) * cur.dy - (pb.v - pa.v) * cur.dx) / cross;
+      const ix = pa.h + prev.dx * t;
+      const iy = pa.v + prev.dy * t;
+      const limit = Math.max(260, Math.max(prev.width, cur.width) * 2.2);
+      if (Math.hypot(ix - pe.h, iy - pe.v) <= limit && Math.hypot(ix - cs.h, iy - cs.v) <= limit) {
+        vx = ix;
+        vy = iy;
+      }
+    }
+    if (!verts.length || Math.hypot(vx - verts[verts.length - 1].h, vy - verts[verts.length - 1].v) > 0.5) {
+      verts.push({ h: vx, v: vy });
+    }
   }
-  if (pts.length < 3) {
-    botPathCache = { mapRef: map, pts: [], cum: [], total: 0 };
+  if (verts.length > 3 && Math.hypot(verts[0].h - verts[verts.length - 1].h, verts[0].v - verts[verts.length - 1].v) < 0.5) verts.pop();
+  if (verts.length < 3) {
+    botPathCache = { mapRef: map, pts: [], cum: [], total: 0, gridLead: 0 };
     return null;
   }
+
   const line = map.lapLine;
+  let ordered: { h: number; v: number }[];
   if (line) {
     let bestI = 0;
+    let bestT = 0;
     let bestD = Infinity;
-    for (let i = 0; i < pts.length; i++) {
-      const d = Math.hypot(pts[i].h - line.h, pts[i].v - line.v);
-      if (d < bestD) { bestD = d; bestI = i; }
+    for (let i = 0; i < verts.length; i++) {
+      const a = verts[i];
+      const b = verts[(i + 1) % verts.length];
+      const dx = b.h - a.h;
+      const dy = b.v - a.v;
+      const len2 = dx * dx + dy * dy;
+      let t = len2 > 0 ? ((line.h - a.h) * dx + (line.v - a.v) * dy) / len2 : 0;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+      const d = Math.hypot(line.h - (a.h + dx * t), line.v - (a.v + dy * t));
+      if (d < bestD) { bestD = d; bestI = i; bestT = t; }
     }
-    pts.push(...pts.splice(0, bestI));
+    const a = verts[bestI];
+    const b = verts[(bestI + 1) % verts.length];
+    const start = { h: a.h + (b.h - a.h) * bestT, v: a.v + (b.v - a.v) * bestT };
+    // The forward direction across the line, as used by the lap crossing test.
+    const ang = ((line.rotation || 0) * Math.PI) / 180;
+    const fx = Math.sin(ang);
+    const fy = -Math.cos(ang);
+    const forward = (b.h - a.h) * fx + (b.v - a.v) * fy >= 0;
+    ordered = [start];
+    for (let k = 1; k <= verts.length; k++) {
+      const idx = forward ? (bestI + k) % verts.length : (bestI - k + 1 + verts.length * 4) % verts.length;
+      ordered.push(verts[idx]);
+    }
+  } else {
+    ordered = verts.slice();
+  }
+
+  // Round the corners (leaving the line point fixed) so the ghosts steer through bends.
+  // The cut stays well inside the 150 px lane (at most ~12 px from the centreline) and
+  // the curve is sampled finely so the heading turns smoothly through every bend.
+  const CORNER_R = 48;
+  const CORNER_STEPS = 24;
+  const pts: { h: number; v: number }[] = [ordered[0]];
+  for (let i = 1; i < ordered.length; i++) {
+    const cur = ordered[i];
+    const prev = ordered[i - 1];
+    const next = i + 1 < ordered.length ? ordered[i + 1] : ordered[0];
+    const v1x = prev.h - cur.h;
+    const v1y = prev.v - cur.v;
+    const v2x = next.h - cur.h;
+    const v2y = next.v - cur.v;
+    const l1 = Math.hypot(v1x, v1y);
+    const l2 = Math.hypot(v2x, v2y);
+    if (l1 < 0.5 || l2 < 0.5) { pts.push(cur); continue; }
+    // Turn away from straight: 0 on a straight, pi on a full reversal.
+    const turn = Math.PI - Math.atan2(Math.abs(v1x * v2y - v1y * v2x), v1x * v2x + v1y * v2y);
+    const r = Math.min(CORNER_R, l1 / 3, l2 / 3);
+    if (r < 2 || turn < 0.06) { pts.push(cur); continue; }
+    const p0 = { h: cur.h + (v1x / l1) * r, v: cur.v + (v1y / l1) * r };
+    const p2 = { h: cur.h + (v2x / l2) * r, v: cur.v + (v2y / l2) * r };
+    const bez = (t: number) => ({
+      h: (1 - t) * (1 - t) * p0.h + 2 * (1 - t) * t * cur.h + t * t * p2.h,
+      v: (1 - t) * (1 - t) * p0.v + 2 * (1 - t) * t * cur.v + t * t * p2.v,
+    });
+    for (let k = 0; k <= CORNER_STEPS; k++) {
+      const p = k === 0 ? p0 : k === CORNER_STEPS ? p2 : bez(k / CORNER_STEPS);
+      const last = pts[pts.length - 1];
+      if (!last || Math.hypot(p.h - last.h, p.v - last.v) > 0.05) pts.push(p);
+    }
+  }
+  if (pts.length > 3 && Math.hypot(pts[0].h - pts[pts.length - 1].h, pts[0].v - pts[pts.length - 1].v) < 0.05) pts.pop();
+  if (pts.length < 3) {
+    botPathCache = { mapRef: map, pts: [], cum: [], total: 0, gridLead: 0 };
+    return null;
   }
   const cum = [0];
   let total = 0;
@@ -958,7 +1115,16 @@ function botTrackPath(): BotPath | null {
     total += Math.hypot(b.h - a.h, b.v - a.v);
     cum.push(total);
   }
-  botPathCache = { mapRef: map, pts, cum, total };
+  // The start grid sits a little behind the line: race distance starts there so bots
+  // line up on the grid with the player instead of on the line ahead of them.
+  let gridLead = 0;
+  const start = map.starts?.[0];
+  if (start && total > 0) {
+    const s = pathDistanceNear(pts, cum, start.h, start.v);
+    const lead = total - s;
+    if (lead > 0.5 && lead < Math.min(400, total * 0.1)) gridLead = lead;
+  }
+  botPathCache = { mapRef: map, pts, cum, total, gridLead };
   return botPathCache;
 }
 
@@ -966,7 +1132,12 @@ function botTrackPath(): BotPath | null {
 function botPathPose(path: BotPath, dist: number): { h: number; v: number; r: number } {
   const d = Math.max(0, Math.min(path.total, dist));
   let i = 0;
-  while (i < path.pts.length - 1 && path.cum[i + 1] <= d) i++;
+  let lo = 0;
+  let hi = path.pts.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (path.cum[mid] <= d) { i = mid; lo = mid + 1; } else hi = mid - 1;
+  }
   const a = path.pts[i];
   const b = path.pts[(i + 1) % path.pts.length];
   const segLen = path.cum[i + 1] - path.cum[i];
@@ -981,45 +1152,18 @@ function botPathPose(path: BotPath, dist: number): { h: number; v: number; r: nu
 function botProvisionalTime(rid: number): number {
   const laps = map.laps ?? 4;
   let lapMs = 0;
-  try {
-    const raw = localStorage.getItem(bestLapKey(map.name, currentLeague(), raceIdentity().robotid));
-    if (raw) {
-      const n = Number(raw);
-      if (Number.isFinite(n) && n > 1000) lapMs = n;
-    }
-  } catch { /* ignore */ }
-  if (!lapMs && lapTop.length) {
-    const t0 = lapTop[0].time;
-    if (Number.isFinite(t0) && t0 > 1000) lapMs = t0;
+  if (lapTop.length && Number(lapTop[0].time) > 1000) lapMs = Number(lapTop[0].time);
+  if (!lapMs) {
+    try {
+      const raw = localStorage.getItem(bestLapKey(map.name, currentLeague(), raceIdentity().robotid));
+      if (raw) {
+        const n = Number(raw);
+        if (Number.isFinite(n) && n > 1000) lapMs = n;
+      }
+    } catch { /* ignore */ }
   }
-  const path = botTrackPath();
-  if (!lapMs) lapMs = path && path.total > 0 ? Math.max(12000, (path.total / 110) * 1000) : 45000;
-  // Different steady pace per bot, so they spread out along the track.
-  const league = currentLeague();
-  const list = league === 'Advanced' ? [0.84, 0.9, 0.96, 1.02, 1.08, 1.14, 1.2, 1.26, 1.32]
-    : league === 'Intermediate' ? [0.98, 1.04, 1.1, 1.16, 1.22, 1.28, 1.34, 1.4, 1.46]
-    : [1.12, 1.18, 1.24, 1.3, 1.36, 1.42, 1.48, 1.54, 1.6];
-  const pace = list[(Math.abs(rid) - 1) % list.length];
-  return Math.round(lapMs * laps * pace);
-}
-
-/** Feed each ghost bot a position on the track centreline every frame while it races. */
-/** How far the player has driven along the race, in map pixels (all laps). */
-function humanRaceDistance(): number {
-  const path = botTrackPath();
-  if (!path || path.total <= 0) return 0;
-  const laps = map.laps ?? 4;
-  const totalRace = path.total * laps;
-  const rs = raceServer;
-  if (!rs || !(rs.startAt > 0)) return 0;
-  const now = Date.now();
-  const elapsed = now + (rs.offset || 0) - rs.startAt;
-  if (elapsed < 0) return 0;
-  const lapRef = (lapTop.length && Number(lapTop[0].time) > 1000) ? Number(lapTop[0].time) : (path.total > 0 ? Math.max(12000, (path.total / 110) * 1000) : 45000);
-  let dist = (elapsed / lapRef) * path.total;
-  if (dist < 0) dist = 0;
-  if (dist > totalRace) dist = totalRace;
-  return dist;
+  if (!lapMs) lapMs = botLapReferenceMs();
+  return Math.round(lapMs * laps * botPaceFor(rid));
 }
 
 function updateBotGhosts(now: number) {
@@ -1028,30 +1172,27 @@ function updateBotGhosts(now: number) {
   if (!rs || !(rs.startAt > 0)) return;
   const path = botTrackPath();
   if (!path) return;
-  const elapsed = now + rs.offset - rs.startAt;
-  if (elapsed < 0) return; // countdown: bots wait on the grid
-  const laps = map.laps ?? 4;
-  const totalRace = path.total * laps;
+  // Before the start (during the countdown) the elapsed race time stays 0, so the bots
+  // wait on the starting grid.
+  const elapsed = Math.max(0, now + rs.offset - rs.startAt);
+  const totalRace = path.total * (map.laps ?? 4);
   const roomId = ghostRoomId;
   if (!roomId) return;
-  const lapRef = (lapTop.length && Number(lapTop[0].time) > 1000) ? Number(lapTop[0].time) : (path.total > 0 ? Math.max(12000, (path.total / 110) * 1000) : 45000);
   for (const [rid, info] of ghostBots) {
-    const leaguePaceList = currentLeague() === 'Advanced' ? [0.84, 0.9, 0.96, 1.02, 1.08, 1.14, 1.2, 1.26, 1.32] : currentLeague() === 'Intermediate' ? [0.98, 1.04, 1.1, 1.16, 1.22, 1.28, 1.34, 1.4, 1.46] : [1.12, 1.18, 1.24, 1.3, 1.36, 1.42, 1.48, 1.54, 1.6];
-    const pace = info.pace && info.pace > 0 ? info.pace : leaguePaceList[(Math.abs(rid) - 1) % leaguePaceList.length];
-    const totalTime = (info.time && info.time > 0) ? info.time : (info.provisional && info.provisional > 0 ? info.provisional : Math.max(1000, lapRef * laps * pace));
-    let botDist = elapsed > 0 ? (elapsed / totalTime) * totalRace : 0;
-    if (botDist < 0) botDist = 0;
+    const botDist = botRaceDistance(path, info, rid, elapsed);
     if (botDist >= totalRace) {
       if (!info.finished) {
         info.finished = true;
         const finishPose = botPathPose(path, path.total - 0.001);
         const hist = ghostHistory.get(rid) ?? [];
-        hist.push({ h: finishPose.h, v: finishPose.v, r: finishPose.r, t: now });
+        const last = hist.length ? hist[hist.length - 1] : null;
+        if (!last || now > last.t) hist.push({ h: finishPose.h, v: finishPose.v, r: finishPose.r, t: now });
         ghostHistory.set(rid, hist);
       }
-      continue; // finished: stop samples, the ghost stays at the finish
+      continue; // finished: stop samples, the ghost stays at the finish line
     }
-    const pose = botPathPose(path, botDist % path.total);
+    const wrapped = ((botDist % path.total) + path.total) % path.total;
+    const pose = botPathPose(path, wrapped);
     const hist = ghostHistory.get(rid) ?? [];
     const last = hist.length ? hist[hist.length - 1] : null;
     if (last && now <= last.t) continue;
@@ -1130,7 +1271,9 @@ function ghostFrame() {
   ghostRaf = undefined;
   updateBotGhosts(Date.now());
   updateGhosts();
-  if (ghostRoomId && !(lapRace && lapRace.finished) && typeof requestAnimationFrame !== 'undefined') {
+  // Keep redrawing after the player finishes until the ghost bots have crossed the line.
+  const botsRunning = [...ghostBots.values()].some((b) => !b.finished);
+  if (ghostRoomId && (!(lapRace && lapRace.finished) || botsRunning) && typeof requestAnimationFrame !== 'undefined') {
     ghostRaf = requestAnimationFrame(ghostFrame);
   }
 }
@@ -1236,14 +1379,20 @@ function connectGhostSocket(roomId: string) {
         const pace = Number(p.pace) || 0;
         const prev = ghostBots.get(rid);
         if (prev && prev.time === time && prev.pace === pace) continue;
-        ghostBots.set(rid, { time, provisional: prev?.provisional ?? botProvisionalTime(rid), pace: pace || prev?.pace || 0, finished: prev?.finished ?? false });
-        if (prev) ghostHistory.delete(rid); // time changed: restart from the new pace
+        // Keep the existing motion history: the bot position is derived from the clock
+        // and its total time, so a state update moves it without a pop or restart.
+        ghostBots.set(rid, { time, provisional: prev?.provisional ?? botProvisionalTime(rid), pace: pace || prev?.pace || 0, finished: false });
         ensureGhostCar(roomId, rid);
       }
+      // Keep the established clock alignment across state updates: network jitter
+      // on each message must not shift the bots back and forth along the track.
+      const measuredOffset = (Number(msg.now) || now) - now;
+      const prevOffset = raceServer?.offset;
+      const offset = prevOffset !== undefined && Math.abs(measuredOffset - prevOffset) < 250 ? prevOffset : measuredOffset;
       raceServer = {
         status,
         startAt: Number(msg.startAt) || 0,
-        offset: (Number(msg.now) || now) - now,
+        offset,
         at: now,
         present: !id.robotid || players.some((p: { robotid?: number }) => p?.robotid === id.robotid),
       };
@@ -1498,6 +1647,7 @@ export function updateLapRace() {
       best,
       prevH: Number.isFinite(h) ? h : null,
       prevV: Number.isFinite(v) ? v : null,
+      crossedStart: false,
       finished: false,
       shown: 0,
       checkpointReached: !map.checkpoint,
@@ -1591,6 +1741,7 @@ export function updateLapRace() {
         const cv = st.prevV + (v - st.prevV) * t;
         const lat = (ch - line.h) * dx + (cv - line.v) * dy;
         if (Math.abs(lat) <= line.length / 2 + 8) {
+          st.crossedStart = true;
           if (st.checkpointReached) {
             const lapTime = now - st.lapStart;
             if (lapTime > 1000) {
@@ -1718,43 +1869,23 @@ export function updateLapRace() {
         const rs = raceServer;
         const nowMs = Date.now();
         const elapsed = rs && rs.startAt > 0 ? nowMs + rs.offset - rs.startAt : 0;
-        const lapRef = (lapTop.length && Number(lapTop[0].time) > 1000) ? Number(lapTop[0].time) : (path && path.total > 0 ? Math.max(12000, (path.total / 110) * 1000) : 45000);
-        // Human progress along the track from the car's actual position.
+        // Human progress along the same centreline the ghost bots drive on, measured
+        // from the start/finish line. Before the first line crossing the car is on the
+        // grid behind the line (negative distance, matching the bots' grid offset).
         let hd = 0;
         if (st.finished) {
           hd = totalRace;
         } else if (st.started && path && path.total > 0) {
-          let segDist = 0;
-          if (Number.isFinite(h) && Number.isFinite(v)) {
-            // nearest point on the centreline
-            let bestD = Infinity;
-            for (let i = 0; i < path.pts.length; i++) {
-              const a = path.pts[i];
-              const b = path.pts[(i + 1) % path.pts.length];
-              const dx = b.h - a.h, dy = b.v - a.v;
-              const len2 = dx * dx + dy * dy;
-              let t = 0;
-              if (len2 > 0) t = ((h - a.h) * dx + (v - a.v) * dy) / len2;
-              if (t < 0) t = 0; if (t > 1) t = 1;
-              const px = a.h + dx * t, py = a.v + dy * t;
-              const d = Math.hypot(h - px, v - py);
-              if (d < bestD) {
-                bestD = d;
-                segDist = path.cum[i] + t * (path.cum[i + 1] - path.cum[i]);
-              }
-            }
-          }
-          hd = st.done * (path.total) + segDist;
-          if (hd < 0) hd = 0;
-          if (totalRace > 0 && hd > totalRace) hd = totalRace;
+          let s = Number.isFinite(h) && Number.isFinite(v) ? pathDistanceNear(path.pts, path.cum, h, v) : 0;
+          if (!st.crossedStart && s > path.total * 0.5) s -= path.total;
+          hd = st.done * path.total + s;
+          if (hd > totalRace) hd = totalRace;
         }
         let rank = 1;
-        for (const info of ghostBots.values()) {
-          const _pl = currentLeague() === 'Advanced' ? [0.84, 0.9, 0.96, 1.02, 1.08, 1.14, 1.2, 1.26, 1.32] : currentLeague() === 'Intermediate' ? [0.98, 1.04, 1.1, 1.16, 1.22, 1.28, 1.34, 1.4, 1.46] : [1.12, 1.18, 1.24, 1.3, 1.36, 1.42, 1.48, 1.54, 1.6];
-          const botPace = info.pace && info.pace > 0 ? info.pace : _pl[0];
-          const totalTime = (info.time && info.time > 0) ? info.time : (info.provisional && info.provisional > 0 ? info.provisional : Math.max(1000, lapRef * laps * botPace));
-          const botDist = elapsed > 0 && totalTime > 0 ? (elapsed / totalTime) * (path && path.total > 0 ? path.total * laps : 0) : 0;
-          if (botDist > hd) rank++;
+        if (path && totalRace > 0) {
+          for (const [rid, info] of ghostBots) {
+            if (botRaceDistance(path, info, rid, elapsed) > hd) rank++;
+          }
         }
         const total = lastLobbyRoom?.players?.length ?? (ghostBots.size + 1);
         posSub = sub('Pos', `${rank}/${total}`);

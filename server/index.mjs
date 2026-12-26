@@ -454,12 +454,17 @@ function referenceRaceMs(track, league) {
       if (league) list = entry[String(league).trim()] || [];
       else list = Object.values(entry).flat();
     }
-    const top = topLaps(list);
+    let top = topLaps(list);
+    // No lap time in this league yet: use the track's fastest lap from any league.
+    if ((!top || !top.length) && entry && typeof entry === "object" && !Array.isArray(entry)) {
+      top = topLaps(Object.values(entry).flat());
+    }
     if (Array.isArray(top) && top.length && Number(top[0].time) > 1000) {
       return Math.round(Number(top[0].time) * 4);
     }
   } catch { /* ignore */ }
-  return 60000;
+  // No recorded lap for the track yet: a 60 s lap baseline for the 4-lap race.
+  return 240000;
 }
 const raceLobby = new RaceLobby({ store, log, referenceRaceMs });
 

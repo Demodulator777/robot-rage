@@ -21,7 +21,8 @@ const RACE_LOBBY_TTL_MS = 30 * 60_000;
 const RACE_LOBBY_POINTS = 10;
 // Public races fill every open spot with ghost bots up to this many racers.
 const RACE_LOBBY_BOT_TARGET = 10;
-// Each bot sets its total time as a pace factor of the first human finisher's time.
+// Each bot gets a fixed total race time: a per-league pace factor of the track's
+// reference race time, so driving faster beats some bots and slower loses to them.
 const BOT_NAMES = ["Rusty", "Vulture", "Rivet", "Torch", "Bulldozer", "Sprocket", "Nitro", "Wrecker", "Blitz"];
 // Pace factors per league: Beginner bots are slower, Advanced bots are faster.
 const BOT_PACE_BY_LEAGUE = {
@@ -86,7 +87,7 @@ export class RaceLobby {
   constructor({ store, log, referenceRaceMs }) {
     this.store = store;
     this.log = log;
-    this.referenceRaceMs = typeof referenceRaceMs === 'function' ? referenceRaceMs : () => 60000;
+    this.referenceRaceMs = typeof referenceRaceMs === 'function' ? referenceRaceMs : () => 240000;
     this.rooms = new Map();
     this.timer = setInterval(() => this.cleanup(), 60_000);
     this.timer.unref?.();
@@ -273,7 +274,7 @@ export class RaceLobby {
     if (![...room.players.values()].some((p) => !p.bot)) return;
     const need = Math.max(0, RACE_LOBBY_BOT_TARGET - room.players.size);
     if (!need) return;
-    const reference = Math.max(1000, Number(this.referenceRaceMs(room.track, room.league)) || 60000);
+    const reference = Math.max(1000, Number(this.referenceRaceMs(room.track, room.league)) || 240000);
     let seed = 0;
     for (const ch of room.id) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
     const paceList = BOT_PACE_BY_LEAGUE[room.league] || BOT_PACE_BY_LEAGUE.Beginner;
