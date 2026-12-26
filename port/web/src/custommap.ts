@@ -762,7 +762,7 @@ function ghostSampleTime(recv: number, at: number | undefined): number {
   // Align the server's send time to this client's clock using the offset learned from
   // the room state. Fall back to the receive time when no offset is known yet.
   const offset = raceServer?.offset ?? 0;
-  if (Number.isFinite(at)) return (at as number) + offset;
+  if (Number.isFinite(at)) return (at as number) - offset;
   return recv;
 }
 
