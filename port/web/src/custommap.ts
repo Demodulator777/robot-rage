@@ -262,6 +262,7 @@ let lapRace: LapRaceState | null = null;
 let lapHud: HTMLDivElement | null = null;
 let batteryHud: HTMLDivElement | null = null;
 let boostButton: HTMLDivElement | null = null;
+let speedHud: HTMLDivElement | null = null;
 let lapBoard: HTMLDivElement | null = null;
 let wrongWayEl: HTMLDivElement | null = null;
 let countdownEl: HTMLDivElement | null = null;
@@ -303,10 +304,14 @@ const HUD_CSS = `
   background: linear-gradient(145deg, rgba(5,10,20,0.9), rgba(8,20,35,0.9)); border:1px solid rgba(0,255,255,0.55); color:#d8f6ff; font:700 15px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; text-transform:uppercase;
   clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
   box-shadow: 0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); text-shadow: 0 0 8px rgba(0,255,255,0.45); }
+#rr-speed-hud { position:fixed; bottom:6px; left:148px; z-index:9999; min-width:90px; padding:9px 18px; color:#d8f6ff; font:700 15px/1.2 ui-monospace,Consolas,monospace; letter-spacing:0.04em; white-space:nowrap; pointer-events:none; text-align:center;
+  background: linear-gradient(145deg, rgba(5,10,20,0.9), rgba(8,20,35,0.9)); border:1px solid rgba(0,255,255,0.55);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  box-shadow: 0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); text-shadow: 0 0 8px rgba(0,255,255,0.45); }
 #rr-boost-btn.down { background: linear-gradient(145deg, rgba(40,25,5,0.9), rgba(60,35,8,0.9)); border-color:rgba(255,220,60,0.85); color:#fff3a0; box-shadow:0 0 24px rgba(255,220,60,0.85), inset 0 0 20px rgba(255,180,40,0.25); }
 #lap-race-battery.boosting { animation: rr-batt-flash 0.22s ease-in-out infinite; transform: scale(1.06); }
 @keyframes rr-batt-flash { 0%,100% { box-shadow:0 0 20px rgba(0,220,255,0.35), inset 0 0 30px rgba(0,180,255,0.08); color:#d8f6ff; border-color:rgba(0,255,255,0.55); background: linear-gradient(145deg, rgba(5,10,20,0.9), rgba(8,20,35,0.9)); } 50% { box-shadow:0 0 40px rgba(255,200,60,1), inset 0 0 30px rgba(255,180,40,0.45); color:#fff3a0; border-color:#fff3a0; background: linear-gradient(145deg, rgba(60,35,8,0.95), rgba(90,50,10,0.95)); text-shadow:0 0 14px rgba(255,220,60,0.9); } }
-@media (pointer: coarse) { #rr-boost-btn { padding:12px 18px; font-size:17px; bottom:max(4px, env(safe-area-inset-bottom)); } #lap-race-battery { bottom:56px; } }
+@media (pointer: coarse) { #rr-boost-btn { padding:12px 18px; font-size:17px; bottom:max(4px, env(safe-area-inset-bottom)); } #rr-speed-hud { bottom:max(4px, env(safe-area-inset-bottom)); } #lap-race-battery { bottom:56px; } }
 .rr-boost-particle { position:fixed; border-radius:50%; pointer-events:none; z-index:9998; background:radial-gradient(circle, #fff7a0 0%, #ff9a00 70%); box-shadow:0 0 10px rgba(255,200,60,0.9); opacity:1; transition:transform 0.6s ease-out, opacity 0.6s ease-out; }
 #lap-race-top10 { position:fixed; top:12px; right:12px; z-index:9999; padding:10px 14px 12px; min-width:190px; color:#d8f6ff; font:600 12px/1.55 ui-monospace,Consolas,monospace; white-space:nowrap; pointer-events:none;
   background: linear-gradient(160deg, rgba(4,26,40,0.9), rgba(4,12,22,0.94)); border:1px solid rgba(0,255,255,0.35);
@@ -375,6 +380,7 @@ export function resetLapRace() {
   if (lapHud) lapHud.style.display = 'none';
   if (batteryHud) batteryHud.style.display = 'none';
   if (boostButton) boostButton.style.display = 'none';
+  if (speedHud) speedHud.style.display = 'none';
   if (lapBoard) lapBoard.style.display = 'none';
   if (wrongWayEl) wrongWayEl.style.display = 'none';
 }
@@ -398,6 +404,7 @@ export function cleanupLapRace() {
   lapHud?.remove(); lapHud = null;
   batteryHud?.remove(); batteryHud = null;
   boostButton?.remove(); boostButton = null;
+  speedHud?.remove(); speedHud = null;
   lapBoard?.remove(); lapBoard = null;
   countdownEl?.remove(); countdownEl = null;
   wrongWayEl?.remove(); wrongWayEl = null;
@@ -1118,6 +1125,7 @@ function showCountdownText(text: string, small = false) {
   if (lapHud) lapHud.style.display = 'none';
   if (batteryHud) batteryHud.style.display = 'none';
   if (boostButton) boostButton.style.display = 'none';
+  if (speedHud) speedHud.style.display = 'none';
 }
 
 let boostParticleCooldown = 0;
@@ -1156,6 +1164,7 @@ export function updateLapRace() {
     if (lapHud) lapHud.style.display = 'none';
     if (batteryHud) batteryHud.style.display = 'none';
     if (boostButton) boostButton.style.display = 'none';
+    if (speedHud) speedHud.style.display = 'none';
     if (wrongWayEl) wrongWayEl.style.display = 'none';
     return;
   }
@@ -1185,9 +1194,17 @@ export function updateLapRace() {
     boostButton.addEventListener('pointercancel', end);
     document.body.append(boostButton);
   }
+  if (!speedHud) {
+    ensureHudStyle();
+    speedHud = document.createElement('div');
+    speedHud.id = 'rr-speed-hud';
+    speedHud.textContent = 'SPD 0.0';
+    document.body.append(speedHud);
+  }
   lapHud.style.display = '';
   batteryHud.style.display = '';
   if (boostButton) boostButton.style.display = '';
+  if (speedHud) speedHud.style.display = '';
   if (!lapBoard) renderLapBoard();
   if (lapBoard) lapBoard.style.display = (lapRace?.finished) ? '' : 'none';
   const sp = sprite(10);
@@ -1457,6 +1474,21 @@ export function updateLapRace() {
       batteryHud.classList.toggle('boosting', boostDown);
       if (boostButton && batteryHud) boostButton.style.width = batteryHud.offsetWidth + 'px';
       if (boostDown) spawnBoostParticles(batteryHud);
+      // Speed indicator to the right of the boost button (HUD style).
+      if (speedHud) {
+        let speedVal = 0;
+        try {
+          const sp = sprite(10);
+          const list = sp?.scriptInstanceList ?? [];
+          const rb = list.find((inst: any) => inst?.constructor?.name === 'RobotBehavior' && Number.isFinite(inst.speed));
+          if (rb) speedVal = Number((rb as any).speed);
+        } catch { /* ignore */ }
+        speedHud.textContent = `SPD ${Math.abs(speedVal).toFixed(1)}`;
+        if (boostButton) {
+          const r = boostButton.getBoundingClientRect();
+          speedHud.style.left = `${Math.round(r.right + 8)}px`;
+        }
+      }
     }
   }
 }
