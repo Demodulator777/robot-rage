@@ -461,6 +461,7 @@ export class RobotBehavior {
   lastx = 0;
   lasty = 0;
   lastangle = 0;
+  wasTouching: boolean[] = [false, false, false, false];
   acceleration = 0.6;
   slip = 0.9;
   friction = 0.95;
@@ -561,6 +562,7 @@ export class RobotBehavior {
 
   private bounce(axis: 'x' | 'y', sign: number, k: number, speedK: number, other: number) {
     // Back to the last position, bounce off, and pick up a spin from the speed.
+    console.log('bounce', axis, this.wasTouching, this.dx, this.dy);
     if (axis === 'x') this.dx = sign * 0.8 * Math.abs(this.dx);
     else this.dy = sign * 0.8 * Math.abs(this.dy);
     this.x = this.lastx;
@@ -584,10 +586,10 @@ export class RobotBehavior {
     const [f25, f26] = this.sprites.fences;
     if (krock === 0 && intersects(sp, f25) && this.dx < 0) krock = this.bounce('x', 1, 2, -0.5, +(this.dy > 0));
     if (krock === 0 && intersects(sp, f26) && this.dx > 0) krock = this.bounce('x', -1, 2, -0.5, +(this.dy < 0));
-    if (krock === 0 && intersects(sp, w15) && this.dx < 0) krock = this.bounce('x', 1, 1, -0.6, +(this.dy > 0));
-    if (krock === 0 && intersects(sp, w16) && this.dx > 0) krock = this.bounce('x', -1, 1, -0.6, +(this.dy < 0));
-    if (krock === 0 && intersects(sp, w17) && this.dy < 0) krock = this.bounce('y', 1, 1, -0.6, +(this.dx < 0));
-    if (krock === 0 && intersects(sp, w18) && this.dy > 0) krock = this.bounce('y', -1, 1, -0.6, +(this.dx > 0));
+    if (krock === 0 && !this.wasTouching[0] && intersects(sp, w15) && this.dx < 0) krock = this.bounce('x', 1, 1, -0.6, +(this.dy > 0));
+    if (krock === 0 && !this.wasTouching[1] && intersects(sp, w16) && this.dx > 0) krock = this.bounce('x', -1, 1, -0.6, +(this.dy < 0));
+    if (krock === 0 && !this.wasTouching[2] && intersects(sp, w17) && this.dy < 0) krock = this.bounce('y', 1, 1, -0.6, +(this.dx < 0));
+    if (krock === 0 && !this.wasTouching[3] && intersects(sp, w18) && this.dy > 0) krock = this.bounce('y', -1, 1, -0.6, +(this.dx > 0));
 
     // Rotated fences are not represented by the vertical fence bitmaps, so test them
     // directly here. Non-rotated fences keep using the bitmaps above.
@@ -768,6 +770,9 @@ export class RobotBehavior {
     this.lastx = this.x;
     this.lasty = this.y;
     this.lastangle = this.angle;
+    const sp = this.sprites.robot;
+    const [w15, w16, w17, w18] = this.sprites.walls;
+    this.wasTouching = [w15, w16, w17, w18].map((w) => intersects(sp, w));
     switch (this.state) {
       case 'init':
         this.initRobot();
