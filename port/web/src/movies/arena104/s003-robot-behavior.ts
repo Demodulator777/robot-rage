@@ -17,6 +17,7 @@ import {
 } from '../../lingo';
 import { getFallBounds, isOnMapFloor } from '../../robot';
 import { currentMap } from '../../custommap';
+import { boostEnergySpend, boostEngineDrainMultiplier } from '../../boost';
 import { calculateMaxSpeed } from '../robotwars/s013-robot-descriptions';
 import { playsound } from '../robotwars/s030-soundscript';
 import { updateRobotTexture } from '../robotwars/s006-3d-scripts';
@@ -69,6 +70,8 @@ export class RobotBehavior extends Behavior {
   friction: number = undefined as unknown as number;
   battkonst: number = undefined as unknown as number;
   motorkonst: number = undefined as unknown as number;
+  /** Battery-drain multiplier for boost, from the equipped engine size (10/6/3). */
+  boostEnergyMult: number = 1;
   keymap: string = undefined as unknown as string;
   lastKeymap: string | undefined = undefined;
   pRobot: Group3D = undefined as unknown as Group3D;
@@ -224,7 +227,9 @@ export class RobotBehavior extends Behavior {
     this.maxPansar = n(pansar);
     this.vikt = n(this.calculateUsedWeight2(this.robotRD, pansar));
     const motor = pget(this.robotRD, 'motor') as LList;
-    const kw = n(calculateMaxSpeed(this.vikt, motor.getAt(1)));
+    const motorPart = motor.getAt(1);
+    this.boostEnergyMult = boostEngineDrainMultiplier(motorPart);
+    const kw = n(calculateMaxSpeed(this.vikt, motorPart));
     this.friction = (0.935 + 0.09 * kw) * this.friction;
     let battpart = 0;
     const batteri = pget(this.robotRD, 'batteri') as LList;
@@ -240,7 +245,7 @@ export class RobotBehavior extends Behavior {
     if (ram === s('r1')) this.battkonst = 0.7 * this.battkonst;
     else if (ram === s('r2')) this.battkonst = 1.2 * this.battkonst;
     else if (ram === s('r3')) this.battkonst = 1.7 * this.battkonst;
-    this.motorkonst = 0.001 * n(pget((G.gPartDescription as LPropList).getProp(motor.getAt(1)), 'kwh'));
+    this.motorkonst = 0.001 * n(pget((G.gPartDescription as LPropList).getProp(motorPart), 'kwh'));
     updateRobotTexture(world(), this.pRobot, 'map' + this.robotNumber + 'A', this.robotRD, 1, this.texNum, this.mapA);
     if ((pget(this.robotRD, 'torn') as LList).count > 0) {
       updateRobotTexture(world(), this.pRobot, 'map' + this.robotNumber + 'B', this.robotRD, 2, this.texNum, this.mapB);
@@ -714,7 +719,8 @@ export class RobotBehavior extends Behavior {
           const cap = this.topSpeed(dt) * 1.2;
           if (this.speed > cap) this.speed = cap;
           if (this.speed < -cap) this.speed = -cap;
-          this.spendEnergy(this.motorkonst * this.battkonst * 15 + 0.5);
+          // Higher general drain scaled by engine size: small 10x, medium 6x, large 3x.
+          this.spendEnergy(boostEnergySpend(this.motorkonst, this.battkonst, this.boostEnergyMult));
         }
       }
     }
