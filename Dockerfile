@@ -8,6 +8,7 @@ FROM node:22-slim AS web
 WORKDIR /src/port/web
 COPY port/web/package.json port/web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
+COPY port/shared/ /src/port/shared/
 COPY port/web/ ./
 RUN npm run build
 
@@ -23,6 +24,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY server/ server/
+COPY port/shared/ port/shared/
 COPY scripts/backup-db.sh scripts/moderate.mjs scripts/grant-credits.mjs scripts/
 COPY --from=web /src/port/web/dist/ web/
 RUN mkdir -p /data /backups && chown node:node /data /backups

@@ -8,6 +8,7 @@
 !scripts/backup-db.sh
 !scripts/moderate.mjs
 !scripts/grant-credits.mjs
+!port/shared/
 !port/web/
 port/web/node_modules/
 port/web/dist/

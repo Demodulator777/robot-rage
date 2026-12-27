@@ -11,6 +11,7 @@
 import { randomBytes } from "node:crypto";
 import { queueCredit, parseRobot } from "./economy.mjs";
 import { setupOf } from "./garages.mjs";
+import { BOT_PACE_BY_LEAGUE, botFallbackRaceTimeMs, botRaceTimeMs, buildBotSpeedProfile } from "../port/shared/racebot.mjs";
 
 export const RACE_LOBBY_WAIT_MS = 60_000;
 export const RACE_LOBBY_MAX_PLAYERS = 16;
@@ -21,15 +22,9 @@ const RACE_LOBBY_TTL_MS = 30 * 60_000;
 const RACE_LOBBY_POINTS = 10;
 // Public races fill every open spot with ghost bots up to this many racers.
 const RACE_LOBBY_BOT_TARGET = 10;
-// Each bot gets a fixed total race time: a per-league pace factor of the track's
-// reference race time, so driving faster beats some bots and slower loses to them.
+// Each bot gets a fixed total race time from the shared track/league speed profile:
+// capped top speed, slowed through corners, and scaled by its pace factor.
 const BOT_NAMES = ["Rusty", "Vulture", "Rivet", "Torch", "Bulldozer", "Sprocket", "Nitro", "Wrecker", "Blitz"];
-// Pace factors per league: Beginner bots are slower, Advanced bots are faster.
-const BOT_PACE_BY_LEAGUE = {
-  Beginner: [1.12, 1.18, 1.24, 1.3, 1.36, 1.42, 1.48, 1.54, 1.6],
-  Intermediate: [0.98, 1.04, 1.1, 1.16, 1.22, 1.28, 1.34, 1.4, 1.46],
-  Advanced: [0.84, 0.9, 0.96, 1.02, 1.08, 1.14, 1.2, 1.26, 1.32],
-};
 // Bots use simple robot builds (ram, wheels, motor, batteries); no weapon slot.
 const BOT_LOOKS_BY_LEAGUE = {
   Beginner: [
@@ -84,10 +79,10 @@ export function roomSnapshot(room, now = Date.now()) {
 }
 
 export class RaceLobby {
-  constructor({ store, log, referenceRaceMs }) {
+  constructor({ store, log, trackMap }) {
     this.store = store;
     this.log = log;
-    this.referenceRaceMs = typeof referenceRaceMs === 'function' ? referenceRaceMs : () => 240000;
+    this.trackMap = typeof trackMap === 'function' ? trackMap : () => null;
     this.rooms = new Map();
     this.timer = setInterval(() => this.cleanup(), 60_000);
     this.timer.unref?.();
@@ -171,7 +166,7 @@ export class RaceLobby {
   /** Compact room state pushed over the ghost socket (clients no longer poll the HTTP state). */
   stateMessage(room, now = Date.now()) {
     const snap = roomSnapshot(room, now);
-    return { t: "state", status: snap.status, startAt: snap.startAt, now, players: snap.players, results: snap.results };
+    return { t: "state", status: snap.status, track: snap.track, league: snap.league, startAt: snap.startAt, now, players: snap.players, results: snap.results };
   }
 
   /** Public rooms still waiting for players. */
@@ -274,7 +269,9 @@ export class RaceLobby {
     if (![...room.players.values()].some((p) => !p.bot)) return;
     const need = Math.max(0, RACE_LOBBY_BOT_TARGET - room.players.size);
     if (!need) return;
-    const reference = Math.max(1000, Number(this.referenceRaceMs(room.track, room.league)) || 240000);
+    const map = this.trackMap(room.track);
+    const profile = map ? buildBotSpeedProfile(map, room.league) : null;
+    const raceTimeFor = (pace) => (profile ? botRaceTimeMs(profile, pace) : botFallbackRaceTimeMs(room.league, pace));
     let seed = 0;
     for (const ch of room.id) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
     const paceList = BOT_PACE_BY_LEAGUE[room.league] || BOT_PACE_BY_LEAGUE.Beginner;
@@ -293,7 +290,7 @@ export class RaceLobby {
         robotname: BOT_NAMES[(seed + i) % BOT_NAMES.length],
         bot: true,
         pace: paces[i % paces.length],
-        time: Math.max(1000, Math.round(reference * paces[i % paces.length])),
+        time: raceTimeFor(paces[i % paces.length]),
         finishedAt: null,
         prize: 0,
         awarded: false,

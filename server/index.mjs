@@ -36,6 +36,7 @@ import { RACE_LEAGUES, RACE_SLOTS, RACE_SHOP, RACE_EQUIP_SLOTS, shopItem, regula
 import { IrcServer, robotNameOfNick } from "./irc.mjs";
 import { Relay } from "./relay.mjs";
 import { RaceLobby } from "./racelobby.mjs";
+import { builtInTrackGeometry } from "../port/shared/racebot.mjs";
 import { LIMITS, SocketGuard, clientAddress } from "./limits.mjs";
 import { createLog, redact } from "./logs.mjs";
 import { createClientErrors } from "./clienterrors.mjs";
@@ -443,30 +444,27 @@ function iceServers(value = "stun:stun.l.google.com:19302") {
   return [{ urls: v.split(",").map((u) => u.trim()).filter(Boolean) }];
 }
 const relay = new Relay({ log, iceServers: iceServers(process.env.ICE_SERVERS), onLeave: handleMainAsp.playerLeft });
-function referenceRaceMs(track, league) {
+/** The map geometry of a race track: a saved map with that name, else a built-in track. */
+function raceTrackMap(track) {
+  const key = String(track || "").trim().toLowerCase();
+  if (!key) return null;
   try {
-    const s = readLapsStore();
-    const key = String(track || "").trim().toLowerCase();
-    const entry = s[key];
-    let list = [];
-    if (Array.isArray(entry)) list = entry;
-    else if (entry && typeof entry === "object") {
-      if (league) list = entry[String(league).trim()] || [];
-      else list = Object.values(entry).flat();
-    }
-    let top = topLaps(list);
-    // No lap time in this league yet: use the track's fastest lap from any league.
-    if ((!top || !top.length) && entry && typeof entry === "object" && !Array.isArray(entry)) {
-      top = topLaps(Object.values(entry).flat());
-    }
-    if (Array.isArray(top) && top.length && Number(top[0].time) > 1000) {
-      return Math.round(Number(top[0].time) * 4);
+    const ms = readMapsStore();
+    const maps = ms.maps && typeof ms.maps === "object" ? ms.maps : {};
+    const exact = maps[key];
+    const candidates = exact ? [exact, ...Object.values(maps).filter((rec) => rec !== exact)] : Object.values(maps);
+    for (const rec of candidates) {
+      if (!rec || !rec.map || typeof rec.map !== "object") continue;
+      if (rec !== exact) {
+        const names = [rec.name, rec.map.name].map((n) => String(n || "").trim().toLowerCase());
+        if (!names.includes(key)) continue;
+      }
+      if (Array.isArray(rec.map.floorPieces)) return rec.map;
     }
   } catch { /* ignore */ }
-  // No recorded lap for the track yet: a 60 s lap baseline for the 4-lap race.
-  return 240000;
+  return builtInTrackGeometry(key);
 }
-const raceLobby = new RaceLobby({ store, log, referenceRaceMs });
+const raceLobby = new RaceLobby({ store, log, trackMap: raceTrackMap });
 
 /** The logged-in member and one of their robots for a race lobby request. */
 function lobbyMemberRobot(sessionid, robotid) {
