@@ -593,8 +593,7 @@ export function trackMap(): GameMap {
 }
 
 /** Build a race circuit from a centreline, in the same 45-degree frame as trackMap. */
-function buildTrack(name: string, uv: [number, number][]): GameMap {
-  const W = 150; // track width in map pixels
+function buildTrack(name: string, uv: [number, number][], W: number = 150): GameMap {
   const KERB = 12; // race kerb width, inside the track edge
   const LINE = 5; // white edge line width, just inside the kerb
   const A = { h: 700, v: -300 };
@@ -769,24 +768,27 @@ const TRACK_LAYOUTS: Record<string, [number, number][]> = {
   ],
   monza: [
     [0, 0],
-    [1800, 0],
-    [2000, -250],
-    [1800, -420],
-    [2000, -560],
-    [2500, -760],
-    [3000, -520],
-    [3000, -150],
-    [2750, 50],
-    [3000, 250],
-    [2750, 450],
-    [2300, 620],
-    [1700, 480],
-    [1300, 680],
-    [900, 500],
-    [500, 680],
-    [100, 480],
-    [-250, 250],
-    [-150, -250],
+    [2400, 0],
+    [2520, -200],
+    [2360, -320],
+    [2560, -440],
+    [2740, -360],
+    [2920, -80],
+    [2960, 180],
+    [2780, 360],
+    [2620, 490],
+    [2780, 610],
+    [2580, 690],
+    [2340, 830],
+    [2040, 920],
+    [1740, 800],
+    [1500, 910],
+    [1280, 780],
+    [1040, 880],
+    [800, 740],
+    [560, 620],
+    [320, 420],
+    [120, 220],
   ],
 };
 
@@ -1149,7 +1151,10 @@ export function findMap(name: string): GameMap | undefined {
   if (saved) return saved;
   if (lower === 'test') return defaultMap();
   if (lower === 'track') return trackMap();
-  if (Object.prototype.hasOwnProperty.call(TRACK_LAYOUTS, lower)) return buildTrack(lower, TRACK_LAYOUTS[lower]);
+  if (Object.prototype.hasOwnProperty.call(TRACK_LAYOUTS, lower)) {
+    const W = lower === 'monza' ? 180 : 150;
+    return buildTrack(lower, TRACK_LAYOUTS[lower], W);
+  }
   return undefined;
 }
 
