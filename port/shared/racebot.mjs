@@ -118,6 +118,23 @@ const TRACK_CENTRELINES = {
     [1100, 2350], [750, 2150], [700, 1800], [950, 1600], [800, 1300],
     [450, 1250], [200, 1000], [150, 650], [300, 450], [200, 250],
   ],
+  // Real Autodromo Nazionale di Monza centreline (OpenStreetMap relation 284565),
+  // scaled to 1.35 map pixels per metre; origin at the Parabolica exit. Keep identical
+  // to TRACK_LAYOUTS.monza in port/web/src/mapdata.ts.
+  monza: [
+    [0, 0], [1242.03, 0.15], [1280.14, 56.84], [1470.51, -1.58],
+    [1691.62, -8.66], [1881.71, 45.51], [1998.18, 148.87], [2076.15, 286.96],
+    [2192.37, 904.33], [2256.31, 942.71], [2410.35, 1322.51], [2401.38, 1400.51],
+    [2335.75, 1448.24], [1984.3, 1500.88], [1655.45, 1043.2], [1021.45, 445.3],
+    [888.58, 451.04], [759.93, 375.09], [-533.25, 358.22], [-618, 295.2],
+    [-605.22, 166.09], [-492.62, 64.93], [-365.71, 29.64],
+  ],
+};
+
+/** Start/finish offset along the first straight, where it differs from the default. */
+const TRACK_FINISH_D = {
+  // 309.488 m from the Parabolica exit, scaled with the Monza layout above.
+  monza: 309.488 * 1.35,
 };
 
 export const BUILT_IN_TRACK_NAMES = Object.freeze(Object.keys(TRACK_CENTRELINES));
@@ -172,7 +189,7 @@ export function builtInTrackGeometry(name) {
       ],
     };
   }
-  const finishD = Math.min(500 * Math.SQRT2, seg[0].len - 180);
+  const finishD = Math.min(TRACK_FINISH_D[key] ?? 500 * Math.SQRT2, seg[0].len - 180);
   const finish = { h: seg[0].a.h + seg[0].dx * finishD, v: seg[0].a.v + seg[0].dy * finishD };
   return {
     version: 1,

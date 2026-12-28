@@ -452,6 +452,7 @@ const TRACK_SCENERY: Record<string, TrackScenery> = {
   metro: { background: 'metro', below: 'city' },
   industrial: { background: 'industrial', below: 'industrial' },
   zenith: { background: 'zenith', below: 'space' },
+  monza: { background: 'alpine', below: 'plain' },
 };
 
 /** Add themed sky to a built-in track. Its surface, kerbs, outside floor and scenery are
@@ -593,7 +594,8 @@ export function trackMap(): GameMap {
 }
 
 /** Build a race circuit from a centreline, in the same 45-degree frame as trackMap. */
-function buildTrack(name: string, uv: [number, number][], W: number = 150): GameMap {
+function buildTrack(name: string, uv: [number, number][], finishDOverride?: number): GameMap {
+  const W = 150;
   const KERB = 12; // race kerb width, inside the track edge
   const LINE = 5; // white edge line width, just inside the kerb
   const A = { h: 700, v: -300 };
@@ -662,8 +664,9 @@ function buildTrack(name: string, uv: [number, number][], W: number = 150): Game
       decals.push(bar(l0, l1, LINE, '#f5f5f5'));
     }
   }
-  // Finish line: 500*sqrt(2) along the start straight (same spot as trackMap's (1200, 200)).
-  const finishD = Math.min(500 * Math.SQRT2, seg[0].len - 180);
+  // Finish line: 500*sqrt(2) along the start straight (same spot as trackMap's (1200, 200)),
+  // unless a layout overrides it with a distance measured along the straight.
+  const finishD = Math.min(finishDOverride ?? 500 * Math.SQRT2, seg[0].len - 180);
   const finish = { h: seg[0].a.h + seg[0].dx * finishD, v: seg[0].a.v + seg[0].dy * finishD };
   // Mid-track checkpoint: half way around the lap.
   const total = seg.reduce((sum, s) => sum + s.len, 0);
@@ -766,30 +769,24 @@ const TRACK_LAYOUTS: Record<string, [number, number][]> = {
     [1100, 2350], [750, 2150], [700, 1800], [950, 1600], [800, 1300],
     [450, 1250], [200, 1000], [150, 650], [300, 450], [200, 250],
   ],
+  // Real Autodromo Nazionale di Monza centreline (OpenStreetMap relation 284565),
+  // scaled to 1.35 map pixels per metre. The origin is the Parabolica exit on the main
+  // straight; the pit straight, Rettifilo, Curva Grande, Roggia, Lesmo 1/2, Ascari and
+  // Parabolica follow the real corner order and proportions.
   monza: [
-    [0, 0],
-    [2400, 0],
-    [2520, -200],
-    [2360, -320],
-    [2560, -440],
-    [2740, -360],
-    [2920, -80],
-    [2960, 180],
-    [2780, 360],
-    [2620, 490],
-    [2780, 610],
-    [2580, 690],
-    [2340, 830],
-    [2040, 920],
-    [1740, 800],
-    [1500, 910],
-    [1280, 780],
-    [1040, 880],
-    [800, 740],
-    [560, 620],
-    [320, 420],
-    [120, 220],
+    [0, 0], [1242.03, 0.15], [1280.14, 56.84], [1470.51, -1.58],
+    [1691.62, -8.66], [1881.71, 45.51], [1998.18, 148.87], [2076.15, 286.96],
+    [2192.37, 904.33], [2256.31, 942.71], [2410.35, 1322.51], [2401.38, 1400.51],
+    [2335.75, 1448.24], [1984.3, 1500.88], [1655.45, 1043.2], [1021.45, 445.3],
+    [888.58, 451.04], [759.93, 375.09], [-533.25, 358.22], [-618, 295.2],
+    [-605.22, 166.09], [-492.62, 64.93], [-365.71, 29.64],
   ],
+};
+
+/** Start/finish offset along the first straight, in map pixels, where it is not the default. */
+const TRACK_FINISH_D: Record<string, number> = {
+  // 309.488 m from the Parabolica exit, scaled with the Monza layout above.
+  monza: 309.488 * 1.35,
 };
 
 /** Every built-in race track name, in rotation order. */
@@ -1003,8 +1000,17 @@ export async function refreshMaps(sessionId?: string | null): Promise<void> {
     const server = await res.json();
     if (!server || typeof server !== 'object') return;
     const merged = { ...mapsCache };
+    const fromServer = new Set<string>();
     for (const [k, v] of Object.entries(server as Record<string, unknown>)) {
-      if (isMap(v)) merged[k] = v as GameMap;
+      if (isMap(v)) {
+        merged[k] = v as GameMap;
+        fromServer.add(k.toLowerCase());
+      }
+    }
+    // A cached saved override of a built-in track must not shadow it once the server
+    // no longer has that override (for example an old locally stored "monza" map).
+    for (const key of Object.keys(merged)) {
+      if (BUILT_IN_TRACKS.includes(key) && !fromServer.has(key)) delete merged[key];
     }
     mapsCache = merged;
     writeLocalMaps(merged);
@@ -1152,8 +1158,7 @@ export function findMap(name: string): GameMap | undefined {
   if (lower === 'test') return defaultMap();
   if (lower === 'track') return trackMap();
   if (Object.prototype.hasOwnProperty.call(TRACK_LAYOUTS, lower)) {
-    const W = lower === 'monza' ? 180 : 150;
-    return buildTrack(lower, TRACK_LAYOUTS[lower], W);
+    return buildTrack(lower, TRACK_LAYOUTS[lower], TRACK_FINISH_D[lower]);
   }
   return undefined;
 }

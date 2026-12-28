@@ -844,7 +844,7 @@ export function buildRaceEnvironment(map: GameMap, env: RaceEnvironment): THREE.
   return group;
 }
 
-// ------------------------------------------------------------------ configs for all 12 tracks
+// ------------------------------------------------------------------ configs for all built-in tracks
 
 function envForTrack(_name: string, env: RaceEnvironment) {
   return env;
@@ -1240,6 +1240,54 @@ export const TRACK_ENVIRONMENTS: Record<string, RaceEnvironment> = {
       ctx.scatter([tree, pine, palm, shrub], { count: 36, zone: 'drivable', scale: [0.8, 1.2] });
       ctx.scatter([cat('monument', { radius: 26 }), cat('statue', { radius: 22 })], { count: 4, zone: 'drivable', padRoad: 12 });
       ctx.ring([tower(1500, 4600), tower(1300, 3600)], { count: 8, margin: 1080, scale: [0.85, 1.15], jitter: 130 });
+    },
+  }),
+
+  monza: envForTrack('monza', {
+    surface: { kind: 'asphalt', color: 0xc2c7cc, tile: 900 },
+    surfaceSide: 0x343a42,
+    near: { kind: 'grass', color: 0x8fbc7c, tile: 680 },
+    far: { kind: 'grass', color: 0x6d9565, tile: 1000 },
+    accent: { kind: 'gravel', color: 0xcec2ae, tile: 640 },
+    accent2: { kind: 'dirt', color: 0xa9855f, tile: 760 },
+    nearWidth: 260,
+    drivableMargin: 420,
+    outerMargin: 1350,
+    edgeColor: 0x48515a,
+    kerb: { pattern: 'photo', a: '#c0392b', b: '#f2f2f2', glow: '#ffd23f', dark: '#1c2027' },
+    layout: (ctx) => {
+      const gs = mk('grandstand', () => RP.grandstand({ length: 2800, seatColor: 0xc0392b, accent: 0xf2f2f2, color: 0xd9dde2, roof: 0x2e3540 }), 86, 1350);
+      const gs2 = mk('grandstand-2', () => RP.grandstand({ length: 2100, seatColor: 0x1f6b45, accent: 0xf2f2f2, color: 0xcfd5db, roof: 0x37404b }), 64, 1200);
+      const pit = mk('pit', () => RP.pitBuilding({ length: 2800, accent: 0xc0392b, color: 0xe4e7ea, roof: 0x303843 }), 86, 950);
+      const barrier = cat('barrier', { radius: 10 });
+      const billboard = cat('billboard', { radius: 34 });
+      const flood = cat('floodlight', { radius: 20 });
+      const tire = cat('tire-stack', { radius: 18 });
+      const cone = cat('traffic-cones', { radius: 14 });
+      const tree = mk('tree', () => RP.tree(0x3f8a3d, 0x6b4a2f, 5), 26, 900);
+      const tree2 = mk('park-tree', () => RP.tree(0x2f6f3a, 0x5a3b27, 7), 28, 1000);
+      const pine = cat('pine-tree', { radius: 20 });
+      const shrub = cat('shrub', { radius: 16 });
+      // Pit building on the inside of the main straight and the main grandstand opposite,
+      // as at the real Monza start/finish.
+      const line = ctx.map.lapLine;
+      if (line) {
+        const ang = ((line.rotation - 90) * Math.PI) / 180;
+        const dx = Math.cos(ang);
+        const dy = Math.sin(ang);
+        const rot = (ang * 180) / Math.PI;
+        ctx.add(pit, line.h + dx * 90 - dy * 190, line.v + dy * 90 + dx * 190, { yaw: 180 - rot });
+        ctx.add(gs, line.h + dx * 20 + dy * 205, line.v + dy * 20 - dx * 205, { yaw: -rot });
+      }
+      ctx.sides([gs, gs2], { spacing: 1550, offset: 150, chance: 0.4, minLen: 500, face: 'road' });
+      ctx.sides([pit], { spacing: 2600, offset: 170, chance: 0.25, minLen: 700, face: 'road' });
+      ctx.sides([barrier], { spacing: 360, offset: 22, chance: 0.7, face: 'along' });
+      ctx.sides([billboard, flood], { spacing: 1050, offset: 64, chance: 0.38, face: 'road' });
+      ctx.sides([tire, cone], { spacing: 820, offset: 42, chance: 0.38, face: 'road' });
+      ctx.sides([tree, tree2, pine], { spacing: 620, offset: 62, chance: 0.46, face: 'road', scale: [0.85, 1.25] });
+      ctx.scatter([tree, tree2, pine, shrub], { count: 54, zone: 'drivable', scale: [0.8, 1.3] });
+      ctx.scatter([tree, tree2, pine, shrub], { count: 18, zone: 'outer', margin: [540, 880], scale: [0.9, 1.4] });
+      ctx.ring([flood], { count: 12, margin: 900, scale: [0.9, 1.1] });
     },
   }),
 

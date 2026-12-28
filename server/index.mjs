@@ -36,7 +36,7 @@ import { RACE_LEAGUES, RACE_SLOTS, RACE_SHOP, RACE_EQUIP_SLOTS, shopItem, regula
 import { IrcServer, robotNameOfNick } from "./irc.mjs";
 import { Relay } from "./relay.mjs";
 import { RaceLobby } from "./racelobby.mjs";
-import { builtInTrackGeometry } from "../port/shared/racebot.mjs";
+import { builtInTrackGeometry, BUILT_IN_TRACK_NAMES } from "../port/shared/racebot.mjs";
 import { LIMITS, SocketGuard, clientAddress } from "./limits.mjs";
 import { createLog, redact } from "./logs.mjs";
 import { createClientErrors } from "./clienterrors.mjs";
@@ -79,8 +79,8 @@ const HOURLY_FILE = join(DATA_DIR, "racehourly.json");
 const FREE_RACES_PER_DAY = 20;
 const HOURLY_PRIZE = 100;
 const HOUR_MS = 60 * 60 * 1000;
-// Built-in tracks in the hourly rotation. Add more names here as new built-in tracks ship.
-const BUILTIN_RACE_TRACKS = ["track", "speedway", "neon", "canyon", "harbor", "alpine", "desert", "volcano", "arctic", "metro", "industrial", "zenith"];
+// Built-in tracks in the hourly rotation, kept in the same order as the shared racebot list.
+const BUILTIN_RACE_TRACKS = [...BUILT_IN_TRACK_NAMES];
 
 /** Read the all-time lap times store: { [map]: { [league]: [{ time, at, name?, league? }] } }. */
 function readLapsStore() {
