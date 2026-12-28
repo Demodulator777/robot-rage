@@ -593,9 +593,15 @@ export function trackMap(): GameMap {
   }, 'track');
 }
 
+/** Road width per built-in track, in map pixels; the rest use the default 150. */
+const TRACK_WIDTHS: Record<string, number> = {
+  // Monza is narrower so its tight chicanes are real corners and not wide lanes.
+  monza: 120,
+};
+
 /** Build a race circuit from a centreline, in the same 45-degree frame as trackMap. */
-function buildTrack(name: string, uv: [number, number][], finishDOverride?: number): GameMap {
-  const W = 150;
+function buildTrack(name: string, uv: [number, number][], finishDOverride?: number, width?: number): GameMap {
+  const W = TRACK_WIDTHS[name] ?? width ?? 150;
   const KERB = 12; // race kerb width, inside the track edge
   const LINE = 5; // white edge line width, just inside the kerb
   const A = { h: 700, v: -300 };
@@ -668,6 +674,7 @@ function buildTrack(name: string, uv: [number, number][], finishDOverride?: numb
   // unless a layout overrides it with a distance measured along the straight.
   const finishD = Math.min(finishDOverride ?? 500 * Math.SQRT2, seg[0].len - 180);
   const finish = { h: seg[0].a.h + seg[0].dx * finishD, v: seg[0].a.v + seg[0].dy * finishD };
+  const lane = Math.min(30, W / 2 - 43);
   // Mid-track checkpoint: half way around the lap.
   const total = seg.reduce((sum, s) => sum + s.len, 0);
   let acc = 0;
@@ -699,9 +706,10 @@ function buildTrack(name: string, uv: [number, number][], finishDOverride?: numb
     racetrack: true,
     lapLine: { h: finish.h, v: finish.v, rotation: seg[0].ang + 90, length: W },
     checkpoint: { h: cp.h, v: cp.v, rotation: cp.ang + 90, length: W },
+    // Keep the two grid slots clear of the kerbs on narrower tracks.
     starts: [
-      { h: finish.h - seg[0].dx * 55 + seg[0].nx * 30, v: finish.v - seg[0].dy * 55 + seg[0].ny * 30, angle: seg[0].ang },
-      { h: finish.h - seg[0].dx * 115 - seg[0].nx * 30, v: finish.v - seg[0].dy * 115 - seg[0].ny * 30, angle: seg[0].ang },
+      { h: finish.h - seg[0].dx * 55 + seg[0].nx * lane, v: finish.v - seg[0].dy * 55 + seg[0].ny * lane, angle: seg[0].ang },
+      { h: finish.h - seg[0].dx * 115 - seg[0].nx * lane, v: finish.v - seg[0].dy * 115 - seg[0].ny * lane, angle: seg[0].ang },
     ],
   }, name);
 }
@@ -770,24 +778,43 @@ const TRACK_LAYOUTS: Record<string, [number, number][]> = {
     [450, 1250], [200, 1000], [150, 650], [300, 450], [200, 250],
   ],
   // Real Autodromo Nazionale di Monza centreline (OpenStreetMap relation 284565),
-  // scaled to 1.35 map pixels per metre. The origin is the Parabolica exit on the main
-  // straight; the pit straight, Rettifilo, Curva Grande, Roggia, Lesmo 1/2, Ascari and
-  // Parabolica follow the real corner order and proportions.
+  // simplified with a 2 m tolerance and scaled to 3.75 map pixels per metre. The origin
+  // is the Parabolica exit on the main straight; the pit straight, Rettifilo, Curva
+  // Grande, Roggia, Lesmo 1/2, Ascari and Parabolica follow the real corner order and
+  // proportions. The ~21,700 px lap is driven at 2.5 times the normal robot speed
+  // (TRACK_SPEED_SCALES), so the bigger circuit keeps the pace of the other tracks.
   monza: [
-    [0, 0], [1242.03, 0.15], [1280.14, 56.84], [1470.51, -1.58],
-    [1691.62, -8.66], [1881.71, 45.51], [1998.18, 148.87], [2076.15, 286.96],
-    [2192.37, 904.33], [2256.31, 942.71], [2410.35, 1322.51], [2401.38, 1400.51],
-    [2335.75, 1448.24], [1984.3, 1500.88], [1655.45, 1043.2], [1021.45, 445.3],
-    [888.58, 451.04], [759.93, 375.09], [-533.25, 358.22], [-618, 295.2],
-    [-605.22, 166.09], [-492.62, 64.93], [-365.71, 29.64],
+    [-0.0, 0.0], [1416.81, 4.91], [3468.43, -22.49], [3493.92, -15.07], [3509.63, 12.83],
+    [3502.87, 108.17], [3521.66, 128.1], [3553.33, 136.54], [3959.23, -3.25], [4094.32, -32.87],
+    [4186.04, -43.86], [4719.51, -54.73], [4883.63, -36.68], [5059.94, 12.46], [5236.54, 94.93],
+    [5356.12, 177.14], [5458.86, 268.54], [5597.74, 430.05], [5713.11, 615.87], [5787.89, 791.97],
+    [5871.44, 1096.98], [6031.85, 1982.45], [6108.3, 2473.33], [6133.28, 2504.94], [6255.34, 2534.27],
+    [6282.23, 2557.89], [6363.02, 2811.59], [6709.41, 3589.31], [6732.7, 3678.49], [6726.18, 3759.27],
+    [6692.02, 3844.07], [6636.76, 3908.09], [6547.67, 3959.65], [5650.76, 4139.08], [5575.32, 4139.14],
+    [5526.18, 4112.22], [4796.47, 3076.33], [4612.27, 2853.48], [2897.11, 1248.05], [2848.37, 1213.52],
+    [2798.65, 1208.53], [2588.67, 1245.67], [2473.22, 1232.69], [2363.82, 1185.32], [2221.18, 1053.16],
+    [2148.09, 1026.57], [1358.32, 1008.53], [-1462.17, 1003.04], [-1537.02, 989.91], [-1617.66, 946.79],
+    [-1688.06, 872.41], [-1735.12, 769.68], [-1743.51, 683.21], [-1725.12, 584.36], [-1687.65, 486.41],
+    [-1627.43, 391.72], [-1549.45, 308.79], [-1418.39, 214.53], [-1244.71, 138.73], [-1062.65, 95.42],
+    [-392.9, 16.84],
   ],
 };
 
 /** Start/finish offset along the first straight, in map pixels, where it is not the default. */
 const TRACK_FINISH_D: Record<string, number> = {
-  // 309.488 m from the Parabolica exit, scaled with the Monza layout above.
-  monza: 309.488 * 1.35,
+  // 309.488 m from the Parabolica exit, at 3.75 map pixels per metre.
+  monza: 309.488 * 3.75,
 };
+
+/** Robot driving speed multiplier per built-in track (the map scale of a bigger circuit). */
+const TRACK_SPEED_SCALES: Record<string, number> = {
+  monza: 2.5,
+};
+
+/** How much faster robots drive on this track than on the default-scale tracks. */
+export function trackSpeedScale(name: string | undefined | null): number {
+  return TRACK_SPEED_SCALES[String(name || '').trim().toLowerCase()] ?? 1;
+}
 
 /** Every built-in race track name, in rotation order. */
 export const BUILT_IN_TRACKS: readonly string[] = ['track', ...Object.keys(TRACK_LAYOUTS)];

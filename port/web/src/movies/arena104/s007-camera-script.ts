@@ -144,7 +144,7 @@ export class CameraScript {
     if (eq(nv, G.pNowCam)) {
       nv = G.pLastcam;
     } else {
-      if (eq(nv, 1) || eq(nv, 2) || eq(nv, 3)) {
+      if (eq(nv, 1) || eq(nv, 2) || eq(nv, 3) || eq(nv, 4) || eq(nv, '4')) {
         G.pLastcam = nv;
       }
     }
@@ -174,11 +174,19 @@ export class CameraScript {
       this.pointheight = 200;
       this.prevTrgPos = undefined;
       this.state = s('follow');
-    } else if (eq(nv, 4)) {
+    } else if (eq(nv, 4) || eq(nv, '4')) {
+      // A camera rigidly attached to the robot: no spring, so the robot never drives
+      // out of view at high speed, and the view looks forward along the track.
       this.fow = 60.0;
       this.camera.fieldOfView = this.fow;
+      this.camheight = 100;
+      this.camdist = 150;
+      this.pointheight = 450;
       this.prevTrgPos = undefined;
-      this.state = s('still');
+      this.state = s('attached');
+      this.camera.transform.rotation = vector(0, 0, 0);
+      this.camera.overlay(theOVerlay('spycam')!).blend = 0;
+      this.camera.overlay(theOVerlay('back')!).blend = 0;
     } else if (eq(nv, 'v')) {
       this.fow = 60.0;
       this.camera.fieldOfView = this.fow;
@@ -385,6 +393,21 @@ export class CameraScript {
     }
     if (this.state === s('follow')) {
       this.follow();
+    } else if (this.state === s('attached')) {
+      // Rigidly attached to the robot: no spring lag, so the robot stays in view.
+      // The camera sits just behind the robot and looks forward along the track.
+      const group = this.watchGroup();
+      if (group) {
+        const alpha = ((180 + n(sp(this.watchSprite(), 'angle'))) * PI) / 180;
+        const cos = Math.cos(alpha);
+        const sin = Math.sin(alpha);
+        this.trgPos = add(group.worldPosition, vector(this.camdist * cos, this.z + this.camheight, this.camdist * sin)) as Vector;
+        if (this.trgPos.y < this.z) this.trgPos.y = this.z;
+        this.camgrp.worldPosition = this.trgPos;
+        const look = add(group.worldPosition, vector(-cos * 100, this.z + this.pointheight, -sin * 100)) as Vector;
+        this.camgrp.pointAt(look, vector(0, 1, 0));
+        this.prevTrgPos = duplicate(this.trgPos);
+      }
     } else if (this.state === s('top')) {
       // A position held in a variable is a copy in Adobe's player; the port's is bound, and
       // writing to it put the robot itself in the sky (docs/port-issues.md #95).

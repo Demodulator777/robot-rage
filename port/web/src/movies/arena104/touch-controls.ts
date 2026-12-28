@@ -143,10 +143,7 @@ class TouchControls {
       this.fires.push(b);
       this.root.append(b);
     }
-    this.cam.className = 'cam';
-    this.cam.innerHTML = '<svg viewBox="0 0 24 24" width="55%" height="55%"><path fill="currentColor" d="M9 4 7.2 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4H9zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg>';
-    this.hold(this.cam, () => {}, () => this.nextCamera());
-    this.root.append(this.cam);
+
     this.spyCam.className = 'cam';
     this.spyCam.textContent = 'V';
     this.hold(this.spyCam, () => {}, () => this.toggleSpy());
@@ -176,6 +173,10 @@ class TouchControls {
     }
     this.bindStick();
     }
+    this.cam.className = 'cam';
+    this.cam.innerHTML = '<svg viewBox="0 0 24 24" width="55%" height="55%"><path fill="currentColor" d="M9 4 7.2 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.2L15 4H9zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg>';
+    this.hold(this.cam, () => {}, () => this.nextCamera());
+    this.root.append(this.cam);
     this.boostBtn.className = 'boost';
     this.boostBtn.textContent = 'BOOST';
     const boostKey = () => String(setting('boostKey') || 'Space');
@@ -443,7 +444,7 @@ class TouchControls {
   /** The camera key after the current view's (1, 2, 3, then 1 again), pressed and released. */
   private nextCamera() {
     const now = Number(this.p.globals.pNowCam) || 0;
-    const key = `Digit${(now % 3) + 1}`;
+    const key = `Digit${(now % 4) + 1}`;
     this.p.virtualKey(key, true);
     this.p.virtualKey(key, false);
   }
@@ -567,6 +568,9 @@ class TouchControls {
       const box = (el: HTMLElement, xx: number, yy: number, d: number) =>
         Object.assign(el.style, { left: `${xx}px`, top: `${yy}px`, width: `${d}px`, height: `${d}px`, fontSize: `${Math.round(d * 0.28)}px` });
       box(this.boostBtn, x, y, size);
+      // Camera toggle in race mode (phones): step through views 1-4.
+      const camSize = Math.round(size * 0.7);
+      box(this.cam, safe.left + 12, safe.top + 12, camSize);
       return;
     }
     const p = this.p;

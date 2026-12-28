@@ -17,6 +17,7 @@ import {
 } from '../../lingo';
 import { getFallBounds, isOnMapFloor } from '../../robot';
 import { currentMap } from '../../custommap';
+import { trackSpeedScale } from '../../mapdata';
 import { boostEnergySpend, boostEngineDrainMultiplier } from '../../boost';
 import { calculateMaxSpeed } from '../robotwars/s013-robot-descriptions';
 import { playsound } from '../robotwars/s030-soundscript';
@@ -65,6 +66,8 @@ export class RobotBehavior extends Behavior {
   damageStatus: LPropList | undefined = undefined;
   suffix: string = undefined as unknown as string;
   acceleration: number = undefined as unknown as number;
+  /** Speed multiplier of the current track (Monza is built at a larger scale). */
+  speedScale: number = 1;
   slip: number = undefined as unknown as number;
   turnRadius: number = undefined as unknown as number;
   friction: number = undefined as unknown as number;
@@ -146,6 +149,10 @@ export class RobotBehavior extends Behavior {
     // The port's Floaters (h6) say how hard they accelerate and that they hover.
     const accel = spProp(this.sp + 1, 'acceleration');
     this.acceleration = accel === undefined ? 0.6 : n(accel);
+    // A bigger track (Monza) drives faster: scaling acceleration raises the top speed
+    // by the same factor, so the lap pace matches the default-scale circuits.
+    this.speedScale = trackSpeedScale(currentMap()?.name);
+    this.acceleration = this.acceleration * this.speedScale;
     this.floater = n(spProp(this.sp + 1, 'floater') ?? 0);
     this.dangle = 0.0;
     this.torque = 0.0;
@@ -263,7 +270,7 @@ export class RobotBehavior extends Behavior {
    * multiplies the speed by the robot's friction, so that is where it stops growing.
    */
   topSpeed(dt: number): number {
-    return (0.6 * dt * this.friction) / (1 - this.friction);
+    return ((0.6 * dt * this.friction) / (1 - this.friction)) * this.speedScale;
   }
 
   calculateUsedWeight2(rd: LPropList, pa: LValue): LValue {

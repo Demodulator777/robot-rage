@@ -277,7 +277,7 @@ export class BackyardFramescript {
 
   keyUp() {
     const key = the.key;
-    if (['0', '1', '2', '3', 'v', 'b'].some((k) => eq(key, k))) {
+    if (['0', '1', '2', '3', '4', 'v', 'b'].some((k) => eq(key, k))) {
       const vapen = dot(G.gUserData, 'propertyList', 'robotDescription', 'vapen') as LList;
       if (eq(key, 'v')) {
         if (vapen.getOne(s('v37')) > 0) {

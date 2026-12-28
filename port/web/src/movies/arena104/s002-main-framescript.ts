@@ -939,7 +939,7 @@ export class MainFramescript {
   keyUp() {
     if (sp(211, 'state') === s('hidden') && sp(this.playerSp, 'state') !== s('mini')) {
       const key = the.key;
-      if (['0', '1', '2', '3', 'v', 'b'].some((k) => eq(key, k))) {
+      if (['0', '1', '2', '3', '4', 'v', 'b'].some((k) => eq(key, k))) {
         if (eq(key, 'v')) {
           if (vapen().getOne(s('v37')) > 0) {
             (G.gCamera as CameraScript).SetView(key);

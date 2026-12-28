@@ -93,10 +93,17 @@ export function floorHoleAt(spriteNumber: number): { h: number; v: number } | nu
 
 /**
  * The area one set of collision bitmaps covers. The arena's own maps are 488 x 487 pixels
- * for its 760 x 758 map rect; a map that extends its floor keeps about that pixel density
- * (so a huge track does not allocate huge bitmaps) but stretches the sprite over the whole
- * extended rect, which is what makes the extension driveable.
+ * for its 760 x 758 map rect. A larger track must keep a fine enough collision pixel:
+ * kerbs are only 12 map pixels wide, and a collision pixel much bigger than that turns
+ * the kerb collision band into a coarse staircase that stops the robot well before the
+ * visual kerb (Monza, at 17 map pixels per collision pixel in the old size, hit about
+ * half a robot width early). Larger tracks use up to MAX_SIDE pixels on the longer side
+ * and at least one collision pixel per TARGET_PX map pixels, and the sprite is stretched
+ * over the whole extended rect, which is what makes the extension driveable.
  */
+const COLLISION_MAX_SIDE = 2048;
+const COLLISION_TARGET_PX = 3;
+
 interface CollisionBounds {
   left: number;
   top: number;
@@ -110,7 +117,9 @@ interface CollisionBounds {
 function collisionBounds(rect: Rect): CollisionBounds {
   const width = Math.max(1, rect.right - rect.left);
   const height = Math.max(1, rect.bottom - rect.top);
-  const scale = Math.min(1, MAP.width / width, MAP.height / height);
+  const fit = Math.min(1, MAP.width / width, MAP.height / height);
+  const fine = Math.min(1, Math.max(fit, 1 / COLLISION_TARGET_PX), COLLISION_MAX_SIDE / width, COLLISION_MAX_SIDE / height);
+  const scale = Math.max(fit, fine);
   return {
     left: rect.left,
     top: rect.top,
