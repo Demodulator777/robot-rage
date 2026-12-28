@@ -1243,7 +1243,7 @@ export const TRACK_ENVIRONMENTS: Record<string, RaceEnvironment> = {
     },
   }),
 
-  monza: envForTrack('monza', {
+  'temple of speed': envForTrack('temple of speed', {
     surface: { kind: 'asphalt', color: 0xc2c7cc, tile: 900 },
     surfaceSide: 0x343a42,
     near: { kind: 'grass', color: 0x8fbc7c, tile: 680 },

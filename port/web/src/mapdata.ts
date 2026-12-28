@@ -452,7 +452,7 @@ const TRACK_SCENERY: Record<string, TrackScenery> = {
   metro: { background: 'metro', below: 'city' },
   industrial: { background: 'industrial', below: 'industrial' },
   zenith: { background: 'zenith', below: 'space' },
-  monza: { background: 'alpine', below: 'plain' },
+  'temple of speed': { background: 'alpine', below: 'plain' },
 };
 
 /** Add themed sky to a built-in track. Its surface, kerbs, outside floor and scenery are
@@ -546,8 +546,8 @@ export function trackMap(): GameMap {
     const cy = (s.a.v + s.b.v) / 2 + s.dy * shift;
     floorPieces.push({ left: cx - L / 2, right: cx + L / 2, top: cy - W / 2, bottom: cy + W / 2, rotation: s.ang });
     for (const side of [-1, 1]) {
-      const k0 = miter(i, side, W / 2 - KERB / 2);
-      const k1 = miter((i + 1) % n, side, W / 2 - KERB / 2);
+      const k0 = miter(i, side, W / 2 + KERB + 40);
+      const k1 = miter((i + 1) % n, side, W / 2 + KERB + 40);
       const kerb = bar(k0, k1, KERB, (i + (side > 0 ? 1 : 0)) % 2 === 0 ? '#e8e8e8' : '#c0392b');
       walls.push({ ...kerb, height: KERB_HEIGHT, color: kerb.color });
       const l0 = miter(i, side, W / 2 - KERB - 3 - LINE / 2);
@@ -596,7 +596,7 @@ export function trackMap(): GameMap {
 /** Road width per built-in track, in map pixels; the rest use the default 150. */
 const TRACK_WIDTHS: Record<string, number> = {
   // Monza is narrower so its tight chicanes are real corners and not wide lanes.
-  monza: 120,
+  'temple of speed': 120,
 };
 
 /** Build a race circuit from a centreline, in the same 45-degree frame as trackMap. */
@@ -661,8 +661,8 @@ function buildTrack(name: string, uv: [number, number][], finishDOverride?: numb
     const cy = (s.a.v + s.b.v) / 2 + s.dy * shift;
     floorPieces.push({ left: cx - L / 2, right: cx + L / 2, top: cy - W / 2, bottom: cy + W / 2, rotation: s.ang });
     for (const side of [-1, 1]) {
-      const k0 = miter(i, side, W / 2 - KERB / 2);
-      const k1 = miter((i + 1) % n, side, W / 2 - KERB / 2);
+      const k0 = miter(i, side, W / 2 + KERB + 40);
+      const k1 = miter((i + 1) % n, side, W / 2 + KERB + 40);
       const kerb = bar(k0, k1, KERB, (i + (side > 0 ? 1 : 0)) % 2 === 0 ? '#e8e8e8' : '#c0392b');
       walls.push({ ...kerb, height: KERB_HEIGHT, color: kerb.color });
       const l0 = miter(i, side, W / 2 - KERB - 3 - LINE / 2);
@@ -783,7 +783,7 @@ const TRACK_LAYOUTS: Record<string, [number, number][]> = {
   // Grande, Roggia, Lesmo 1/2, Ascari and Parabolica follow the real corner order and
   // proportions. The ~21,700 px lap is driven at 2.5 times the normal robot speed
   // (TRACK_SPEED_SCALES), so the bigger circuit keeps the pace of the other tracks.
-  monza: [
+  'temple of speed': [
     [-0.0, 0.0], [1416.81, 4.91], [3468.43, -22.49], [3493.92, -15.07], [3509.63, 12.83],
     [3502.87, 108.17], [3521.66, 128.1], [3553.33, 136.54], [3959.23, -3.25], [4094.32, -32.87],
     [4186.04, -43.86], [4719.51, -54.73], [4883.63, -36.68], [5059.94, 12.46], [5236.54, 94.93],
@@ -803,12 +803,12 @@ const TRACK_LAYOUTS: Record<string, [number, number][]> = {
 /** Start/finish offset along the first straight, in map pixels, where it is not the default. */
 const TRACK_FINISH_D: Record<string, number> = {
   // 309.488 m from the Parabolica exit, at 3.75 map pixels per metre.
-  monza: 309.488 * 3.75,
+  'temple of speed': 309.488 * 3.75,
 };
 
 /** Robot driving speed multiplier per built-in track (the map scale of a bigger circuit). */
 const TRACK_SPEED_SCALES: Record<string, number> = {
-  monza: 2.5,
+  'temple of speed': 2.5,
 };
 
 /** How much faster robots drive on this track than on the default-scale tracks. */
@@ -1027,17 +1027,16 @@ export async function refreshMaps(sessionId?: string | null): Promise<void> {
     const server = await res.json();
     if (!server || typeof server !== 'object') return;
     const merged = { ...mapsCache };
+    // Drop any stale saved override of a built-in race track so the code definition wins.
+    for (const key of Object.keys(merged)) {
+      if (BUILT_IN_TRACKS.includes(key.toLowerCase())) delete merged[key];
+    }
     const fromServer = new Set<string>();
     for (const [k, v] of Object.entries(server as Record<string, unknown>)) {
-      if (isMap(v)) {
+      if (isMap(v) && !BUILT_IN_TRACKS.includes(k.toLowerCase())) {
         merged[k] = v as GameMap;
         fromServer.add(k.toLowerCase());
       }
-    }
-    // A cached saved override of a built-in track must not shadow it once the server
-    // no longer has that override (for example an old locally stored "monza" map).
-    for (const key of Object.keys(merged)) {
-      if (BUILT_IN_TRACKS.includes(key) && !fromServer.has(key)) delete merged[key];
     }
     mapsCache = merged;
     writeLocalMaps(merged);
@@ -1052,7 +1051,12 @@ function readLocalMaps(): Record<string, GameMap> {
     if (!all || typeof all !== 'object') return {};
     const out: Record<string, GameMap> = {};
     for (const m of Object.values(all as Record<string, unknown>)) {
-      if (isMap(m)) out[(m as GameMap).name.toLowerCase()] = m as GameMap;
+      if (!isMap(m)) continue;
+      const nm = (m as GameMap).name.toLowerCase();
+      // Built-in race tracks are never overridden from local storage: their definition
+      // comes from code, so a stale saved copy cannot shadow a rebuilt track.
+      if (BUILT_IN_TRACKS.includes(nm)) continue;
+      out[nm] = m as GameMap;
     }
     return out;
   } catch {
@@ -1180,6 +1184,12 @@ export function savedMaps(): GameMap[] {
 export function findMap(name: string): GameMap | undefined {
   const lower = name.toLowerCase();
   if (lower === 'arena') return arenaMap();
+  // Built-in race tracks always use their freshly built definition so code changes
+  // (kerb positions, layout) take effect; a stale saved override must not shadow them.
+  if (BUILT_IN_TRACKS.includes(lower)) {
+    if (lower === 'track') return trackMap();
+    return buildTrack(lower, TRACK_LAYOUTS[lower], TRACK_FINISH_D[lower]);
+  }
   const saved = savedMaps().find((m) => m.name.toLowerCase() === lower);
   if (saved) return saved;
   if (lower === 'test') return defaultMap();

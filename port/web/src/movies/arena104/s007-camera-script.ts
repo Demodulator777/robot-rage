@@ -179,8 +179,8 @@ export class CameraScript {
       // out of view at high speed, and the view looks forward along the track.
       this.fow = 60.0;
       this.camera.fieldOfView = this.fow;
-      this.camheight = 100;
-      this.camdist = 150;
+      this.camheight = -100;
+      this.camdist = 50;
       this.pointheight = 450;
       this.prevTrgPos = undefined;
       this.state = s('attached');

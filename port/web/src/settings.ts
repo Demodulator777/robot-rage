@@ -42,6 +42,11 @@ const DEFS = {
   },
   /** Race tracks: floating guide arrows above the road show the direction of travel. */
   raceArrows: { default: true, address: () => (query.has('arrows') ? query.get('arrows') !== '0' : undefined) },
+  /** How much the robot turns per key press in races. */
+  turnSensitivity: {
+    default: 'medium' as 'low' | 'medium' | 'high',
+    address: () => (query.has('turn') ? (query.get('turn') === 'low' ? ('low' as const) : query.get('turn') === 'high' ? ('high' as const) : ('medium' as const)) : undefined),
+  },
   /** Game mode: battle (normal matches, PvP map rotation) or racing (time attack on a chosen track). */
   gameMode: { default: 'battle' as 'battle' | 'race', address: () => (query.get('mode') === 'race' ? ('race' as const) : undefined) },
   /** The race track chosen for racing mode (empty: the first racetrack). */

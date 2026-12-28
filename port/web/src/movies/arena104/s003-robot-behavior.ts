@@ -17,7 +17,8 @@ import {
 } from '../../lingo';
 import { getFallBounds, isOnMapFloor } from '../../robot';
 import { currentMap } from '../../custommap';
-import { trackSpeedScale } from '../../mapdata';
+import { insideRotatedRect, trackSpeedScale } from '../../mapdata';
+import { setting } from '../../settings';
 import { boostEnergySpend, boostEngineDrainMultiplier } from '../../boost';
 import { calculateMaxSpeed } from '../robotwars/s013-robot-descriptions';
 import { playsound } from '../robotwars/s030-soundscript';
@@ -71,6 +72,7 @@ export class RobotBehavior extends Behavior {
   slip: number = undefined as unknown as number;
   turnRadius: number = undefined as unknown as number;
   friction: number = undefined as unknown as number;
+  baseFriction: number = undefined as unknown as number;
   battkonst: number = undefined as unknown as number;
   motorkonst: number = undefined as unknown as number;
   /** Battery-drain multiplier for boost, from the equipped engine size (10/6/3). */
@@ -149,10 +151,10 @@ export class RobotBehavior extends Behavior {
     // The port's Floaters (h6) say how hard they accelerate and that they hover.
     const accel = spProp(this.sp + 1, 'acceleration');
     this.acceleration = accel === undefined ? 0.6 : n(accel);
-    // A bigger track (Monza) drives faster: scaling acceleration raises the top speed
-    // by the same factor, so the lap pace matches the default-scale circuits.
+    // A bigger track (Monza) drives faster: top speed is scaled separately (topSpeed),
+    // but acceleration stays at the robot's own rate so the car does not snap to
+    // speed or stop dead.
     this.speedScale = trackSpeedScale(currentMap()?.name);
-    this.acceleration = this.acceleration * this.speedScale;
     this.floater = n(spProp(this.sp + 1, 'floater') ?? 0);
     this.dangle = 0.0;
     this.torque = 0.0;
@@ -238,6 +240,12 @@ export class RobotBehavior extends Behavior {
     this.boostEnergyMult = boostEngineDrainMultiplier(motorPart);
     const kw = n(calculateMaxSpeed(this.vikt, motorPart));
     this.friction = (0.935 + 0.09 * kw) * this.friction;
+    // On a scaled track (Monza) the top speed is higher: lower the per-frame
+    // friction so the car reaches that speed and coasts longer instead of snapping.
+    if (this.speedScale !== 1) {
+      this.friction = 1 - (1 - this.friction) / this.speedScale;
+    }
+    this.baseFriction = this.friction;
     let battpart = 0;
     const batteri = pget(this.robotRD, 'batteri') as LList;
     for (let b = 1; b <= batteri.count; b++) {
@@ -270,7 +278,7 @@ export class RobotBehavior extends Behavior {
    * multiplies the speed by the robot's friction, so that is where it stops growing.
    */
   topSpeed(dt: number): number {
-    return ((0.6 * dt * this.friction) / (1 - this.friction)) * this.speedScale;
+    return (0.6 * dt * this.friction) / (1 - this.friction);
   }
 
   calculateUsedWeight2(rd: LPropList, pa: LValue): LValue {
@@ -586,6 +594,23 @@ export class RobotBehavior extends Behavior {
     const dt = n(G.dt);
     const ht = 1;
     const spr = sprite(this.sp);
+    // Off-track: lower grip (1/3) so the car slides; one side off spins it.
+    const rh = 1200 + this.x / 4;
+    const rv = 200 + this.y / 4;
+    const cm = currentMap();
+    const roadPieces = (cm as any)?.floorPieces ?? [];
+    const racetrack = !!(cm as any)?.racetrack;
+    const onRoad = !racetrack || roadPieces.length === 0 || roadPieces.some((p: any) => insideRotatedRect(p, rh, rv));
+    this.friction = (this.baseFriction ?? this.friction) * (onRoad ? 1 : 1 / 3);
+    if (racetrack && roadPieces.length) {
+      const off = 30;
+      const s = Math.sin(rad(this.angle));
+      const c = Math.cos(rad(this.angle));
+      const leftOn = roadPieces.some((p: any) => insideRotatedRect(p, 1200 + (this.x - s * off) / 4, 200 + (this.y + c * off) / 4));
+      const rightOn = roadPieces.some((p: any) => insideRotatedRect(p, 1200 + (this.x + s * off) / 4, 200 + (this.y - c * off) / 4));
+      if (!leftOn && rightOn) this.torque -= 1.0;
+      if (leftOn && !rightOn) this.torque += 1.0;
+    }
     if (this.bounceCooldown > 0) this.bounceCooldown--;
     if (this.floater === 1 && this.bounceCooldown > 0) this.slip = 0.9;
     let krock = 0;
@@ -691,7 +716,8 @@ export class RobotBehavior extends Behavior {
           if (this.dangle < -this.turnRadius * dt) {
             this.dangle = -this.turnRadius * dt;
           }
-          this.angle = this.angle + ht * this.dangle * (1.0 + Math.abs(this.speed) / 20);
+          const turnSens = ({ low: 0.5, medium: 1.0, high: 1.5 } as Record<string, number>)[setting('turnSensitivity')] ?? 1.0;
+          this.angle = this.angle + ht * this.dangle * (1.0 + Math.abs(this.speed) / 40) * turnSens;
           this.speed = 0.96 * (this.speed + 0.2);
         }
         if (k.charAt(1) === '1') {
@@ -699,7 +725,8 @@ export class RobotBehavior extends Behavior {
           if (this.dangle > this.turnRadius * dt) {
             this.dangle = this.turnRadius * dt;
           }
-          this.angle = this.angle + ht * this.dangle * (1.0 + Math.abs(this.speed) / 20);
+          const turnSens = ({ low: 0.5, medium: 1.0, high: 1.5 } as Record<string, number>)[setting('turnSensitivity')] ?? 1.0;
+          this.angle = this.angle + ht * this.dangle * (1.0 + Math.abs(this.speed) / 40) * turnSens;
           this.speed = 0.96 * (this.speed + 0.2);
         }
         this.dangle = this.dangle * 0.7;
@@ -744,6 +771,13 @@ export class RobotBehavior extends Behavior {
     this.dx = this.slip * this.dx + (1 - this.slip) * this.speed * Math.cos(rad(this.angle));
     this.dy = this.slip * this.dy + (1 - this.slip) * this.speed * Math.sin(rad(this.angle));
     this.fart = Math.sqrt(this.dx * this.dx + this.dy * this.dy);
+    // On a scaled track (Monza) the top speed is higher, but acceleration stays at
+    // the robot's own rate: clamp so the car cannot exceed the scaled top speed.
+    if (this.keymap.charAt(7) !== '1') {
+      const cap = this.topSpeed(dt);
+      if (this.speed > cap) this.speed = cap;
+      if (this.speed < -cap) this.speed = -cap;
+    }
     this.speed = this.speed * this.friction;
     spr.loc = VectorToPoint(vector(this.x, 0, this.y));
     spr.rotation = this.angle;

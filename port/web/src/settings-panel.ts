@@ -60,6 +60,16 @@ const SECTIONS: [string, Row[]][] = [
         label: 'Track direction arrows',
         hint: 'Floating arrows above the road show the race direction.',
       },
+      {
+        key: 'turnSensitivity',
+        label: 'Turn sensitivity',
+        hint: 'How fast the robot turns on key press. Lower if one tap spins it.',
+        options: [
+          ['low', 'Low'],
+          ['medium', 'Medium'],
+          ['high', 'High'],
+        ],
+      },
     ],
   ],
   [

@@ -122,7 +122,7 @@ const TRACK_CENTRELINES = {
   // simplified with a 2 m tolerance and scaled to 3.75 map pixels per metre; origin at
   // the Parabolica exit. Keep identical to TRACK_LAYOUTS.monza in
   // port/web/src/mapdata.ts.
-  monza: [
+  'temple of speed': [
     [-0.0, 0.0], [1416.81, 4.91], [3468.43, -22.49], [3493.92, -15.07], [3509.63, 12.83],
     [3502.87, 108.17], [3521.66, 128.1], [3553.33, 136.54], [3959.23, -3.25], [4094.32, -32.87],
     [4186.04, -43.86], [4719.51, -54.73], [4883.63, -36.68], [5059.94, 12.46], [5236.54, 94.93],
@@ -141,18 +141,18 @@ const TRACK_CENTRELINES = {
 
 /** Robot speed multiplier per track (matches TRACK_SPEED_SCALES in mapdata.ts). */
 const TRACK_SPEED_SCALES = {
-  monza: 2.5,
+  'temple of speed': 2.5,
 };
 
 /** Road width per track, in map pixels; the rest use the default 150. */
 const TRACK_WIDTHS = {
-  monza: 120,
+  'temple of speed': 120,
 };
 
 /** Start/finish offset along the first straight, where it differs from the default. */
 const TRACK_FINISH_D = {
   // 309.488 m from the Parabolica exit, at 3.75 map pixels per metre.
-  monza: 309.488 * 3.75,
+  'temple of speed': 309.488 * 3.75,
 };
 
 export const BUILT_IN_TRACK_NAMES = Object.freeze(Object.keys(TRACK_CENTRELINES));
@@ -455,12 +455,12 @@ export function buildBotSpeedProfile(map, league) {
   for (let pass = 0; pass < 4; pass++) {
     for (let i = N - 1; i >= 0; i--) {
       const j = (i + 1) % N;
-      const cap = Math.sqrt(speeds[j] * speeds[j] + 2 * BOT_DECEL_PX * speedScale * stepPx);
+      const cap = Math.sqrt(speeds[j] * speeds[j] + 2 * BOT_DECEL_PX * stepPx);
       if (speeds[i] > cap) speeds[i] = cap;
     }
     for (let i = 0; i < N; i++) {
       const j = (i - 1 + N) % N;
-      const cap = Math.sqrt(speeds[j] * speeds[j] + 2 * BOT_ACCEL_PX * speedScale * stepPx);
+      const cap = Math.sqrt(speeds[j] * speeds[j] + 2 * BOT_ACCEL_PX * stepPx);
       if (speeds[i] > cap) speeds[i] = cap;
     }
   }
