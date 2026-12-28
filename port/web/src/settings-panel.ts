@@ -47,6 +47,15 @@ const SECTIONS: [string, Row[]][] = [
     'Racing',
     [
       {
+        key: 'speedUnit',
+        label: 'Speed units',
+        hint: 'Show the speedometer in km/h or mph.',
+        options: [
+          ['kmh', 'km/h'],
+          ['mph', 'mph'],
+        ],
+      },
+      {
         key: 'raceArrows',
         label: 'Track direction arrows',
         hint: 'Floating arrows above the road show the race direction.',

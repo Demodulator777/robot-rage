@@ -32,6 +32,14 @@ const DEFS = {
     default: 'high' as 'high' | 'medium' | 'low',
     address: () => (query.has('graphics') ? (query.get('graphics') === 'low' ? ('low' as const) : query.get('graphics') === 'medium' ? ('medium' as const) : ('high' as const)) : undefined),
   },
+  /** Race speedometer units: km/h or mph. */
+  speedUnit: {
+    default: 'kmh' as 'kmh' | 'mph',
+    address: () => {
+      const u = (query.get('units') ?? '').toLowerCase();
+      return u === 'mph' ? ('mph' as const) : u === 'kmh' || u === 'km/h' ? ('kmh' as const) : undefined;
+    },
+  },
   /** Race tracks: floating guide arrows above the road show the direction of travel. */
   raceArrows: { default: true, address: () => (query.has('arrows') ? query.get('arrows') !== '0' : undefined) },
   /** Game mode: battle (normal matches, PvP map rotation) or racing (time attack on a chosen track). */

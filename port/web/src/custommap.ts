@@ -268,6 +268,9 @@ let batteryPct: HTMLSpanElement | null = null;
 let batteryFill: HTMLDivElement | null = null;
 let boostButton: HTMLDivElement | null = null;
 let speedHud: HTMLDivElement | null = null;
+let speedValEl: HTMLSpanElement | null = null;
+let speedUnitEl: HTMLSpanElement | null = null;
+let speedUnitShown: string | null = null;
 let lapBoard: HTMLDivElement | null = null;
 let wrongWayEl: HTMLDivElement | null = null;
 let countdownEl: HTMLDivElement | null = null;
@@ -336,14 +339,15 @@ const HUD_CSS = `
   text-shadow: 0 1px 4px rgba(0,0,0,0.85), 0 0 10px rgba(0,240,255,0.45); transition: transform 0.07s ease, box-shadow 0.15s ease, border-color 0.15s ease, color 0.15s ease, background 0.15s ease; }
 #rr-boost-btn:hover { box-shadow: 0 0 26px rgba(0,230,255,0.4), inset 0 1px 0 rgba(255,255,255,0.18); }
 #rr-boost-btn.down { transform:translateY(1px) scale(0.985); background:linear-gradient(90deg, rgba(255,180,40,0.5), rgba(255,140,0,0.3)); border-color:rgba(255,225,90,0.9); border-left-color:#ffe66d; color:#fff6b0; box-shadow:0 0 26px rgba(255,210,70,0.75); text-shadow:0 0 12px rgba(255,230,120,0.9); }
-#rr-speed-hud { position:fixed; bottom:8px; left:176px; z-index:9999; min-width:84px; box-sizing:border-box; padding:5px 14px 6px 11px; color:#fff; font:900 26px/1 ui-monospace,Consolas,monospace; letter-spacing:0.02em; font-variant-numeric:tabular-nums; white-space:nowrap; pointer-events:none; text-align:left;
+#rr-speed-hud { position:fixed; bottom:8px; left:176px; z-index:9999; min-width:118px; box-sizing:border-box; display:flex; align-items:baseline; gap:5px; padding:5px 14px 6px 11px; color:#fff; font:900 26px/1 ui-monospace,Consolas,monospace; letter-spacing:0.02em; font-variant-numeric:tabular-nums; white-space:nowrap; pointer-events:none; text-align:left;
   background: linear-gradient(90deg, rgba(2,8,16,0.62), rgba(2,8,16,0.16)); border-left:2px solid rgba(255,220,90,0.8);
   text-shadow: 0 1px 4px rgba(0,0,0,0.85), 0 0 14px rgba(0,240,255,0.55); }
+#rr-speed-hud .hud-speed-unit { font:800 11px/1 ui-monospace,Consolas,monospace; letter-spacing:0.08em; color:#bfe6f2; text-transform:uppercase; }
 #lap-race-battery.boosting { animation: rr-batt-flash 0.22s ease-in-out infinite; }
 #lap-race-battery.boosting .hud-batt-fill { background:linear-gradient(90deg, #ffb300, #fff07a); box-shadow:0 0 14px rgba(255,210,70,0.95); }
 @keyframes rr-batt-flash { 0%,100% { border-left-color:rgba(0,229,255,0.75); background:linear-gradient(90deg, rgba(2,8,16,0.62), rgba(2,8,16,0.16)); } 50% { border-left-color:#ffe66d; background:linear-gradient(90deg, rgba(255,180,40,0.5), rgba(255,140,0,0.28)); } }
 @media (max-width: 760px) { #lap-race-hud { padding:4px 10px 14px; column-gap:8px; } #lap-race-hud .hud-zone { gap:6px; } #lap-race-hud .hud-lapnum, #lap-race-hud .hud-timeval { font-size:19px; } #lap-race-hud .hud-laptot { font-size:11px; } #lap-race-hud .hud-sub { font-size:9px; gap:4px; } #lap-race-hud .hud-msg { font-size:10px; } #lap-race-hud .hud-label { font-size:8px; } #lap-race-hud .hud-league { padding:1px 5px; font-size:8px; } }
-@media (pointer: coarse) { #rr-boost-btn { padding:11px 16px; font-size:15px; bottom:max(6px, env(safe-area-inset-bottom)); } #rr-speed-hud { bottom:max(6px, env(safe-area-inset-bottom)); font-size:24px; } #lap-race-battery { bottom:56px; } }
+@media (pointer: coarse) { #rr-boost-btn { padding:11px 16px; font-size:15px; bottom:max(6px, env(safe-area-inset-bottom)); } #rr-speed-hud { bottom:max(6px, env(safe-area-inset-bottom)); font-size:24px; } #rr-speed-hud .hud-speed-unit { font-size:10px; } #lap-race-battery { bottom:56px; } }
 .rr-boost-particle { position:fixed; border-radius:50%; pointer-events:none; z-index:9998; background:radial-gradient(circle, #fffbe0 0%, #ffb300 70%); box-shadow:0 0 12px rgba(255,200,60,0.95); opacity:1; transition:transform 0.6s ease-out, opacity 0.6s ease-out; }
 #lap-race-top10 { position:fixed; top:72px; right:14px; z-index:9999; padding:10px 14px 12px; min-width:200px; color:#dcf7ff; font:600 12px/1.6 ui-monospace,Consolas,monospace; white-space:nowrap; pointer-events:none;
   background:linear-gradient(160deg, rgba(8,30,46,0.6), rgba(3,10,20,0.72)); border:1px solid rgba(0,240,255,0.3); border-top-color:rgba(0,240,255,0.55);
@@ -450,7 +454,7 @@ export function cleanupLapRace() {
   lapHud?.remove(); lapHud = null;
   batteryHud?.remove(); batteryHud = null; batteryPct = null; batteryFill = null;
   boostButton?.remove(); boostButton = null;
-  speedHud?.remove(); speedHud = null;
+  speedHud?.remove(); speedHud = null; speedValEl = null; speedUnitEl = null; speedUnitShown = null;
   lapBoard?.remove(); lapBoard = null;
   countdownEl?.remove(); countdownEl = null;
   wrongWayEl?.remove(); wrongWayEl = null;
@@ -1415,7 +1419,13 @@ export function updateLapRace() {
     ensureHudStyle();
     speedHud = document.createElement('div');
     speedHud.id = 'rr-speed-hud';
-    speedHud.textContent = '0';
+    speedValEl = document.createElement('span');
+    speedValEl.className = 'hud-speed-val';
+    speedValEl.textContent = '0';
+    speedUnitEl = document.createElement('span');
+    speedUnitEl.className = 'hud-speed-unit';
+    speedUnitShown = null;
+    speedHud.append(speedValEl, speedUnitEl);
     document.body.append(speedHud);
   }
   lapHud.style.display = '';
@@ -1741,7 +1751,16 @@ export function updateLapRace() {
           const v = Number(sprite(10).getProp('speed'));
           if (Number.isFinite(v)) speedVal = v;
         } catch { /* ignore */ }
-        speedHud.textContent = String(Math.round(Math.abs(speedVal)));
+        // Game speed units are metres per second (1 unit = 5 map pixels/s at 20 fps):
+        // show them as km/h or mph instead of the raw 0-60 units.
+        const unit = setting('speedUnit');
+        const scale = unit === 'mph' ? 2.2369362920544 : 3.6;
+        const label = unit === 'mph' ? 'mph' : 'km/h';
+        if (speedValEl) speedValEl.textContent = String(Math.round(Math.abs(speedVal) * scale));
+        if (speedUnitEl && speedUnitShown !== label) {
+          speedUnitShown = label;
+          speedUnitEl.textContent = label;
+        }
         if (boostButton) {
           const r = boostButton.getBoundingClientRect();
           speedHud.style.left = `${Math.round(r.right + 8)}px`;
