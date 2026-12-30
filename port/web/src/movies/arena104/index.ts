@@ -47,6 +47,7 @@ import { YesAbuse } from './s231-yesabuse';
 import { AbuseFrame } from './s241-abuse';
 import './enhancements';
 import './touch-controls';
+import './gamepad-controls';
 
 const scripts: Record<number, ScriptClass> = {
   2: MainFramescript, 3: RobotBehavior, 4: BackyardFramescript, 5: CloseDoor, 7: CameraScript, 12: CheckConnection, 13: Script13, 14: Hold14,

@@ -97,6 +97,16 @@ const SECTIONS: [string, Row[]][] = [
           ['off', 'Never'],
         ],
       },
+      {
+        key: 'gamepad',
+        label: 'Gamepad / wheel',
+        hint: 'Use a connected gamepad or steering wheel for the arena controls.',
+        options: [
+          ['auto', 'Auto'],
+          ['on', 'Always'],
+          ['off', 'Never'],
+        ],
+      },
     ],
   ],
 ];

@@ -1,0 +1,131 @@
+// Wheel and gamepad support for the arena's controls. Polls connected controllers
+// (Gamepad API, which is how most steering wheels show up too) and presses the
+// game's keys through Player.virtualKey, so the arena reads them exactly as the
+// keyboard's. Active whenever a match or Training is being played, like the touch
+// controls; releases everything when the match ends or the controller disconnects.
+
+import { STAGE_H, bootHooks, type Player } from '../../director';
+import { sym, type LSymbol } from '../../lingo';
+import { onSettingChange, setting } from '../../settings';
+import { MainFramescript } from './s002-main-framescript';
+import { BackyardFramescript } from './s004-backyard-framescript';
+import { raceFinished } from '../../custommap';
+
+void STAGE_H;
+
+const MATCH_STATES = ['three', 'wait3', 'two', 'wait2', 'one', 'wait1', 'run', 'initfadeout', 'fadeOut', 'activate', 'idle'].map(sym);
+const TRAINING_STATES = ['init', 'init2', 'idle'].map(sym);
+
+function playing(p: Player): boolean {
+  if (p.movie?.name !== 'arena104') return false;
+  const fs = p.frameScript;
+  const states = fs instanceof MainFramescript ? MATCH_STATES : fs instanceof BackyardFramescript ? TRAINING_STATES : null;
+  if (!states || !states.includes((fs as { state: LSymbol }).state)) return false;
+  try { return p.sprite(211).getProp('state') === sym('hidden'); } catch { return true; }
+}
+
+class GamepadControls {
+  private readonly p: Player;
+  private readonly held = new Set<string>();
+  private rest: number[] | null = null;
+  private shown = false;
+  private raf = 0;
+  private readonly raceMode = new URLSearchParams(location.search).get('mode') === 'race';
+
+  constructor(p: Player) {
+    this.p = p;
+    const loop = () => { this.update(); this.raf = requestAnimationFrame(loop); };
+    this.raf = requestAnimationFrame(loop);
+    addEventListener('blur', () => this.releaseAll());
+    document.addEventListener('visibilitychange', () => this.releaseAll());
+    window.addEventListener('gamepaddisconnected', () => this.releaseAll());
+    window.addEventListener('gamepadconnected', () => { this.rest = null; });
+    onSettingChange('gamepad', () => { if (setting('gamepad') === 'off') this.releaseAll(); });
+  }
+
+  private set(key: string, down: boolean) {
+    if (down === this.held.has(key)) return;
+    if (down) this.held.add(key); else this.held.delete(key);
+    this.p.virtualKey(key, down);
+  }
+
+  private releaseAll() {
+    for (const k of [...this.held]) this.set(k, false);
+    this.rest = null;
+  }
+
+  private update() {
+    if (setting('gamepad') === 'off') { if (this.shown) { this.shown = false; this.releaseAll(); } return; }
+    if (this.raceMode && raceFinished()) {
+      if (this.shown) { this.shown = false; this.releaseAll(); }
+      return;
+    }
+    const show = playing(this.p);
+    if (show !== this.shown) {
+      this.shown = show;
+      if (!show) this.releaseAll();
+    }
+    if (!show) return;
+    const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) as Gamepad[] : [];
+    if (!pads.length) { this.releaseAll(); return; }
+    const gp = pads[0];
+    const axes = gp.axes;
+    const buttons = gp.buttons;
+    if (!this.rest || this.rest.length !== axes.length) this.rest = axes.map((a) => (typeof a === 'number' ? a : 0));
+    const dz = 0.22;
+    const rest = this.rest;
+
+    // Steering: axis 0 (wheel / left stick) + D-pad.
+    const steer = axes[0] ?? 0;
+    const steerLeft = steer < -dz || !!buttons[14]?.pressed;
+    const steerRight = steer > dz || !!buttons[15]?.pressed;
+    this.set('ArrowLeft', steerLeft);
+    this.set('ArrowRight', steerRight);
+
+    // Forward/back from left stick vertical + D-pad.
+    const vert = axes[1] ?? 0;
+    let throttle = vert < -dz || !!buttons[12]?.pressed;
+    let brake = vert > dz || !!buttons[13]?.pressed;
+
+    // Triggers.
+    if ((buttons[7]?.value ?? 0) > 0.35) throttle = true;
+    if ((buttons[6]?.value ?? 0) > 0.35) brake = true;
+
+    // Pedals (calibrated axes).
+    for (let i = 1; i < axes.length; i++) {
+      const v = axes[i] ?? 0;
+      const r = rest[i] ?? 0;
+      if (Math.abs(v - r) <= 0.35) continue;
+      if (i === 2 || i === 3 || i === 5) throttle = true;
+      else if (i === 1 || i === 4) brake = true;
+      else if (v - r < 0) throttle = true;
+      else brake = true;
+    }
+
+    // Race-mode face buttons.
+    if (this.raceMode) {
+      if (buttons[0]?.pressed) throttle = true;
+      if (buttons[1]?.pressed) brake = true;
+    }
+
+    this.set('ArrowUp', throttle);
+    this.set('ArrowDown', brake);
+
+    // Weapons (battle mode): face buttons.
+    if (!this.raceMode) {
+      this.set('KeyZ', !!buttons[0]?.pressed);
+      this.set('KeyX', !!buttons[1]?.pressed);
+      this.set('KeyC', !!buttons[2]?.pressed);
+    }
+
+    // Boost.
+    const boostKey = String(setting('boostKey') || 'Space');
+    const boost = !!(buttons[5]?.pressed || buttons[3]?.pressed || (buttons[7]?.value ?? 0) > 0.9);
+    this.set(boostKey, boost);
+  }
+}
+
+bootHooks.push((p) => {
+  if (setting('gamepad') === 'off') return;
+  try { new GamepadControls(p); } catch { /* ignore */ }
+});

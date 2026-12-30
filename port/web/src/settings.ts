@@ -53,6 +53,8 @@ const DEFS = {
   raceTrack: { default: '' as string, address: () => query.get('track') ?? undefined },
   /** mobile.ts: touch mode on a touch device (auto), always or never; from the next page load. */
   touch: { default: 'auto' as 'auto' | 'on' | 'off', address: () => ({ '1': 'on' as const, '0': 'off' as const })[query.get('touch') ?? ''] },
+  /** Input: gamepad / steering wheel controls (auto: when one is connected). */
+  gamepad: { default: 'auto' as 'auto' | 'on' | 'off', address: () => ({ '1': 'on' as const, '0': 'off' as const })[query.get('gamepad') ?? ''] },
   /** Key (KeyboardEvent.code) held for the speed boost. */
   boostKey: { default: 'Space' as string, address: () => query.get('boost') ?? undefined },
 };
