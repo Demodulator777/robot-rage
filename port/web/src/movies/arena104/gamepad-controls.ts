@@ -73,10 +73,6 @@ class GamepadControls {
     const gp = pads[0];
     const axes = gp.axes;
     const buttons = gp.buttons;
-    // Keep a slot per axis. Capture every axis while not playing (menus/training),
-    // where pedals are released. During play, capture an axis only when its value
-    // sits at a plausible released position (near -1, 0 or 1), so a pedal held
-    // during the race countdown is not mistaken for the rest position.
     if (!this.rest || this.rest.length !== axes.length) this.rest = axes.map(() => null);
     // Capture the resting position only while not playing (menus/training), where
     // pedals are released. During a race the player often holds a pedal through
