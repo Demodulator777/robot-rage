@@ -75,31 +75,76 @@ class GamepadControls {
     const dz = 0.22;
     const rest = this.rest;
 
-    // Steering: axis 0 (wheel / left stick) + D-pad.
-    const steer = axes[0] ?? 0;
-    const steerLeft = steer < -dz || !!buttons[14]?.pressed;
-    const steerRight = steer > dz || !!buttons[15]?.pressed;
+    const steerAxis = Math.max(0, Math.min(axes.length - 1, Number(setting('gamepadSteerAxis')) || 0));
+    const invertSteer = setting('gamepadInvertSteer');
+    const invertThrottle = setting('gamepadInvertThrottle');
+    const invertBrake = setting('gamepadInvertBrake');
+    const throttleAxisSetting = String(setting('gamepadThrottleAxis') ?? 'auto');
+    const brakeAxisSetting = String(setting('gamepadBrakeAxis') ?? 'auto');
+
+    // Steering + D-pad.
+    let steerVal = axes[steerAxis] ?? 0;
+    if (invertSteer) steerVal = -steerVal;
+    const steerLeft = steerVal < -dz || !!buttons[14]?.pressed;
+    const steerRight = steerVal > dz || !!buttons[15]?.pressed;
     this.set('ArrowLeft', steerLeft);
     this.set('ArrowRight', steerRight);
 
-    // Forward/back from left stick vertical + D-pad.
-    const vert = axes[1] ?? 0;
-    let throttle = vert < -dz || !!buttons[12]?.pressed;
-    let brake = vert > dz || !!buttons[13]?.pressed;
+    let throttle = false;
+    let brake = false;
 
-    // Triggers.
+    // D-pad up/down.
+    if (!!buttons[12]?.pressed) throttle = true;
+    if (!!buttons[13]?.pressed) brake = true;
+
+    // Triggers (common on gamepads).
     if ((buttons[7]?.value ?? 0) > 0.35) throttle = true;
     if ((buttons[6]?.value ?? 0) > 0.35) brake = true;
 
-    // Pedals (calibrated axes).
-    for (let i = 1; i < axes.length; i++) {
-      const v = axes[i] ?? 0;
-      const r = rest[i] ?? 0;
-      if (Math.abs(v - r) <= 0.35) continue;
-      if (i === 2 || i === 3 || i === 5) throttle = true;
-      else if (i === 1 || i === 4) brake = true;
-      else if (v - r < 0) throttle = true;
-      else brake = true;
+    // Helper to read a pedal axis as pressed.
+    const pedalPressed = (axis: number, invert: boolean): boolean => {
+      const v = axes[axis] ?? 0;
+      const r = rest?.[axis] ?? 0;
+      const delta = invert ? r - v : v - r;
+      return delta > 0.35;
+    };
+
+    // Resolve throttle axis.
+    if (throttleAxisSetting === 'auto') {
+      // Auto-detect: if steering isn't axis 1, treat axis 1 as a stick (up/down).
+      if (steerAxis !== 1 && axes.length > 1) {
+        const v = axes[1] ?? 0;
+        const r = rest?.[1] ?? 0;
+        // Only treat as stick if rest is near centre.
+        if (Math.abs(r) < 0.35) {
+          if (v < -dz) throttle = true;
+          if (v > dz) brake = true;
+        }
+      }
+      // Pedals: axes 2..n, classify by index heuristic, excluding steering.
+      for (let i = 2; i < axes.length; i++) {
+        if (i === steerAxis) continue;
+        const v = axes[i] ?? 0;
+        const r = rest?.[i] ?? 0;
+        if (Math.abs(v - r) <= 0.35) continue;
+        if (i === 2 || i === 3 || i === 5) throttle = true;
+        else if (i === 4) brake = true;
+        else if (v - r < 0) throttle = true;
+        else brake = true;
+      }
+    } else if (throttleAxisSetting !== 'none') {
+      const tAxis = Number(throttleAxisSetting);
+      if (!Number.isNaN(tAxis) && tAxis >= 0 && tAxis < axes.length && tAxis !== steerAxis) {
+        if (pedalPressed(tAxis, invertThrottle)) throttle = true;
+      }
+    }
+
+    // Resolve brake axis.
+    if (brakeAxisSetting !== 'auto' && brakeAxisSetting !== 'none') {
+      const bAxis = Number(brakeAxisSetting);
+      if (!Number.isNaN(bAxis) && bAxis >= 0 && bAxis < axes.length && bAxis !== steerAxis) {
+        if (pedalPressed(bAxis, invertBrake)) brake = true;
+      }
     }
 
     // Race-mode face buttons.

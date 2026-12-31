@@ -55,6 +55,18 @@ const DEFS = {
   touch: { default: 'auto' as 'auto' | 'on' | 'off', address: () => ({ '1': 'on' as const, '0': 'off' as const })[query.get('touch') ?? ''] },
   /** Input: gamepad / steering wheel controls (auto: when one is connected). */
   gamepad: { default: 'auto' as 'auto' | 'on' | 'off', address: () => ({ '1': 'on' as const, '0': 'off' as const })[query.get('gamepad') ?? ''] },
+  /** Gamepad mapping: steering axis index (number as string). */
+  gamepadSteerAxis: { default: '0' as string, address: () => undefined },
+  /** Gamepad mapping: throttle axis ('auto' = detect, 'none' = none). */
+  gamepadThrottleAxis: { default: 'auto' as string, address: () => undefined },
+  /** Gamepad mapping: brake axis ('auto' = detect, 'none' = none). */
+  gamepadBrakeAxis: { default: 'auto' as string, address: () => undefined },
+  /** Gamepad mapping: invert steering. */
+  gamepadInvertSteer: { default: false, address: () => undefined },
+  /** Gamepad mapping: invert throttle. */
+  gamepadInvertThrottle: { default: false, address: () => undefined },
+  /** Gamepad mapping: invert brake. */
+  gamepadInvertBrake: { default: false, address: () => undefined },
   /** Key (KeyboardEvent.code) held for the speed boost. */
   boostKey: { default: 'Space' as string, address: () => query.get('boost') ?? undefined },
 };

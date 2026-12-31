@@ -109,6 +109,32 @@ const SECTIONS: [string, Row[]][] = [
       },
     ],
   ],
+  [
+    'Gamepad mapping',
+    [
+      {
+        key: 'gamepadSteerAxis',
+        label: 'Steering axis',
+        hint: 'Axis used for left/right steering. Most wheels use 0.',
+        options: [['0','0'],['1','1'],['2','2'],['3','3'],['4','4'],['5','5'],['6','6'],['7','7']],
+      },
+      {
+        key: 'gamepadThrottleAxis',
+        label: 'Throttle (gas) axis',
+        hint: "Axis or 'auto' to detect. Press the pedal to see which axis moves (values below).",
+        options: [['auto','Auto (detect)'],['none','None'],['0','0'],['1','1'],['2','2'],['3','3'],['4','4'],['5','5'],['6','6'],['7','7']],
+      },
+      {
+        key: 'gamepadBrakeAxis',
+        label: 'Brake axis',
+        hint: "Axis or 'auto' to detect.",
+        options: [['auto','Auto (detect)'],['none','None'],['0','0'],['1','1'],['2','2'],['3','3'],['4','4'],['5','5'],['6','6'],['7','7']],
+      },
+      { key: 'gamepadInvertSteer', label: 'Invert steering', hint: 'Reverse the steering direction.' },
+      { key: 'gamepadInvertThrottle', label: 'Invert throttle', hint: 'Reverse the throttle direction.' },
+      { key: 'gamepadInvertBrake', label: 'Invert brake', hint: 'Reverse the brake direction.' },
+    ],
+  ],
 ];
 
 const CSS = `
@@ -327,6 +353,19 @@ export function installSettings(player: Player) {
     boostSection.append(boostHeading, boostRow, boostHint);
     dialog.append(boostSection);
 
+    // Live gamepad axis readout, to help calibrate mapping.
+    const gpSection = document.createElement('section');
+    gpSection.style.paddingTop = '10px';
+    const gpHeading = document.createElement('h3');
+    gpHeading.textContent = 'Gamepad readout';
+    gpHeading.style.cssText = 'margin: 0 0 2px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8a8a8a;';
+    const gpReadout = document.createElement('pre');
+    gpReadout.id = 'gp-readout';
+    gpReadout.style.cssText = 'margin: 4px 0 0; font: 11px/1.3 ui-monospace,Consolas,monospace; color: #aaa; white-space: pre-wrap;';
+    gpReadout.textContent = 'No gamepad connected.';
+    gpSection.append(gpHeading, gpReadout);
+    dialog.append(gpSection);
+
     // Free credits: queue 10,000 credits for the robot that is selected or loaded.
     const credits = document.createElement('section');
     credits.style.paddingTop = '10px';
@@ -443,13 +482,28 @@ export function installSettings(player: Player) {
       dialog.append(foot);
     }
   };
+  let gpRaf = 0;
   const open = () => {
     render();
     showModal(dialog);
     // Open at the top with no control picked out (Tab reaches them).
     dialog.scrollTop = 0;
     dialog.focus();
+    const update = () => {
+      const el = document.getElementById('gp-readout');
+      if (!el) return;
+      const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) as Gamepad[] : [];
+      if (!pads.length) { el.textContent = 'No gamepad connected.'; gpRaf = requestAnimationFrame(update); return; }
+      const gp = pads[0];
+      const lines = [`Gamepad: ${gp.id}`];
+      gp.axes.forEach((a, i) => lines.push(`  axis ${i}: ${Number(a).toFixed(3)}`));
+      gp.buttons.forEach((b, i) => { if (b.pressed || b.value > 0.1) lines.push(`  button ${i}: ${b.value.toFixed(2)}`); });
+      el.textContent = lines.join('\n');
+      gpRaf = requestAnimationFrame(update);
+    };
+    gpRaf = requestAnimationFrame(update);
   };
+  dialog.addEventListener('close', () => { if (gpRaf) cancelAnimationFrame(gpRaf); gpRaf = 0; }, { once: false });
   // A click on the backdrop closes it.
   dialog.addEventListener('click', (e) => {
     if (e.target === dialog) {
