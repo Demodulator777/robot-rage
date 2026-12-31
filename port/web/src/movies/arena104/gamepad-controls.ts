@@ -27,7 +27,7 @@ function playing(p: Player): boolean {
 class GamepadControls {
   private readonly p: Player;
   private readonly held = new Set<string>();
-  private rest: number[] | null = null;
+  private rest: (number | null)[] | null = null;
   private shown = false;
   private raf = 0;
   private readonly raceMode = new URLSearchParams(location.search).get('mode') === 'race';
@@ -73,10 +73,22 @@ class GamepadControls {
     const gp = pads[0];
     const axes = gp.axes;
     const buttons = gp.buttons;
-    // Only capture the resting position while not playing: during a race's countdown
-    // players often hold the throttle/brake, and capturing then would treat the
-    // pressed pedal as the rest and disable it for the whole race.
-    if ((!this.rest || this.rest.length !== axes.length) && !show) this.rest = axes.map((a) => (typeof a === 'number' ? a : 0));
+    // Keep a slot per axis. Capture every axis while not playing (menus/training),
+    // where pedals are released. During play, capture an axis only when its value
+    // sits at a plausible released position (near -1, 0 or 1), so a pedal held
+    // during the race countdown is not mistaken for the rest position.
+    if (!this.rest || this.rest.length !== axes.length) this.rest = axes.map(() => null);
+    if (!show) {
+      this.rest = axes.map((a) => (typeof a === 'number' ? a : null));
+    } else {
+      this.rest = this.rest.map((r, i) => {
+        if (r !== null) return r;
+        const v = axes[i];
+        if (typeof v !== 'number') return null;
+        if (Math.abs(v) < 0.1 || Math.abs(v - 1) < 0.1 || Math.abs(v + 1) < 0.1) return v;
+        return null;
+      });
+    }
     const dz = 0.22;
     const rest = this.rest;
 
@@ -116,7 +128,12 @@ class GamepadControls {
     // Helper to read a pedal axis as pressed.
     const pedalPressed = (axis: number, invert: boolean): boolean => {
       const v = axes[axis] ?? 0;
-      const r = rest?.[axis] ?? 0;
+      const r = rest?.[axis];
+      if (r === null || r === undefined) {
+        // Rest unknown (e.g. pedal held during capture): fall back to an
+        // absolute threshold, which works for pedals resting at 0 or -1.
+        return invert ? v < -0.35 : v > 0.35;
+      }
       const delta = invert ? r - v : v - r;
       return delta > 0.35;
     };
@@ -136,8 +153,9 @@ class GamepadControls {
       // Pedals: axes 2..n, classify by index heuristic, excluding steering.
       for (let i = 2; i < axes.length; i++) {
         if (i === steerAxis) continue;
+        const r = rest?.[i];
+        if (r === null || r === undefined) continue;
         const v = axes[i] ?? 0;
-        const r = rest?.[i] ?? 0;
         if (Math.abs(v - r) <= 0.35) continue;
         if (i === 2 || i === 3 || i === 5) throttle = true;
         else if (i === 4) brake = true;
