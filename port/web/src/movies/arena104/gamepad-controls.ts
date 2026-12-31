@@ -4,7 +4,7 @@
 // keyboard's. Active whenever a match or Training is being played, like the touch
 // controls; releases everything when the match ends or the controller disconnects.
 
-import { STAGE_H, bootHooks, type Player } from '../../director';
+import { STAGE_H, bootHooks, type Player, G } from '../../director';
 import { sym, type LSymbol } from '../../lingo';
 import { onSettingChange, setting } from '../../settings';
 import { MainFramescript } from './s002-main-framescript';
@@ -52,11 +52,13 @@ class GamepadControls {
   private releaseAll() {
     for (const k of [...this.held]) this.set(k, false);
     this.rest = null;
+    G.rrAnalogSteer = 0;
   }
 
   private update() {
-    if (setting('gamepad') === 'off') { if (this.shown) { this.shown = false; this.releaseAll(); } return; }
+    if (setting('gamepad') === 'off') { G.rrAnalogSteer = 0; if (this.shown) { this.shown = false; this.releaseAll(); } return; }
     if (this.raceMode && raceFinished()) {
+      G.rrAnalogSteer = 0;
       if (this.shown) { this.shown = false; this.releaseAll(); }
       return;
     }
@@ -65,7 +67,7 @@ class GamepadControls {
       this.shown = show;
       if (!show) this.releaseAll();
     }
-    if (!show) return;
+    if (!show) { G.rrAnalogSteer = 0; return; }
     const pads = navigator.getGamepads ? [...navigator.getGamepads()].filter(Boolean) as Gamepad[] : [];
     if (!pads.length) { this.releaseAll(); return; }
     const gp = pads[0];
@@ -89,6 +91,13 @@ class GamepadControls {
     const steerRight = steerVal > dz || !!buttons[15]?.pressed;
     this.set('ArrowLeft', steerLeft);
     this.set('ArrowRight', steerRight);
+    // Analog steering for the arena's turn logic (real wheel angle).
+    if (show && pads.length) {
+      const a = Math.abs(steerVal) > 0.05 ? steerVal : 0;
+      G.rrAnalogSteer = a;
+    } else {
+      G.rrAnalogSteer = 0;
+    }
 
     let throttle = false;
     let brake = false;

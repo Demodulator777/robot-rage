@@ -711,23 +711,28 @@ export class RobotBehavior extends Behavior {
     if (this.state !== s('battery')) {
       if (this.state !== s('mini')) {
         const k = this.keymap;
-        if (k.charAt(0) === '1') {
-          this.dangle = this.dangle - (this.turnRadius * dt) / 6;
-          if (this.dangle < -this.turnRadius * dt) {
-            this.dangle = -this.turnRadius * dt;
-          }
-          const turnSens = ({ low: 0.5, medium: 1.0, high: 1.5 } as Record<string, number>)[setting('turnSensitivity')] ?? 1.0;
-          this.angle = this.angle + ht * this.dangle * (1.0 + Math.abs(this.speed) / 40) * turnSens;
-          this.speed = 0.96 * (this.speed + 0.2);
+        // Analog steering from a connected wheel/gamepad (local player only), falling
+        // back to the keyboard's left/right keys.
+        let steerInput = 0;
+        const isLocal = this.robotNumber === 1 || (this.robotNumber === 2 && botMatch());
+        if (isLocal) {
+          const a = Number(G.rrAnalogSteer);
+          if (Number.isFinite(a) && a !== 0) steerInput = Math.max(-1, Math.min(1, a));
         }
-        if (k.charAt(1) === '1') {
-          this.dangle = this.dangle + (this.turnRadius * dt) / 6;
-          if (this.dangle > this.turnRadius * dt) {
-            this.dangle = this.turnRadius * dt;
-          }
+        if (steerInput === 0) {
+          if (k.charAt(0) === '1') steerInput -= 1;
+          if (k.charAt(1) === '1') steerInput += 1;
+        }
+        if (steerInput !== 0) {
+          const sign = steerInput > 0 ? 1 : -1;
+          const mag = Math.abs(steerInput);
+          this.dangle = this.dangle + sign * (this.turnRadius * dt) / 6 * mag;
+          const cap = this.turnRadius * dt * mag;
+          if (this.dangle > cap) this.dangle = cap;
+          if (this.dangle < -cap) this.dangle = -cap;
           const turnSens = ({ low: 0.5, medium: 1.0, high: 1.5 } as Record<string, number>)[setting('turnSensitivity')] ?? 1.0;
           this.angle = this.angle + ht * this.dangle * (1.0 + Math.abs(this.speed) / 40) * turnSens;
-          this.speed = 0.96 * (this.speed + 0.2);
+          this.speed = 0.96 * (this.speed + 0.2 * mag);
         }
         this.dangle = this.dangle * 0.7;
         this.angle = this.angle + this.torque;
