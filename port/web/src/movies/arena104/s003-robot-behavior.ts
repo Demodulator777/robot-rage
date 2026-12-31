@@ -732,7 +732,10 @@ export class RobotBehavior extends Behavior {
           if (this.dangle < -cap) this.dangle = -cap;
           const turnSens = ({ low: 0.5, medium: 1.0, high: 1.5 } as Record<string, number>)[setting('turnSensitivity')] ?? 1.0;
           this.angle = this.angle + ht * this.dangle * (1.0 + Math.abs(this.speed) / 40) * turnSens;
-          this.speed = 0.96 * (this.speed + 0.2 * mag);
+          // Slow down with the steering angle: a slight turn barely costs speed,
+          // a hard turn costs more. Full lock keeps the original ~0.96 factor.
+          const slowdown = 1 - 0.04 * mag;
+          this.speed = this.speed * slowdown + 0.2 * mag;
         }
         this.dangle = this.dangle * 0.7;
         this.angle = this.angle + this.torque;
