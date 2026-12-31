@@ -73,7 +73,10 @@ class GamepadControls {
     const gp = pads[0];
     const axes = gp.axes;
     const buttons = gp.buttons;
-    if (!this.rest || this.rest.length !== axes.length) this.rest = axes.map((a) => (typeof a === 'number' ? a : 0));
+    // Only capture the resting position while not playing: during a race's countdown
+    // players often hold the throttle/brake, and capturing then would treat the
+    // pressed pedal as the rest and disable it for the whole race.
+    if ((!this.rest || this.rest.length !== axes.length) && !show) this.rest = axes.map((a) => (typeof a === 'number' ? a : 0));
     const dz = 0.22;
     const rest = this.rest;
 
