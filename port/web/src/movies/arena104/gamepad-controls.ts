@@ -78,16 +78,11 @@ class GamepadControls {
     // sits at a plausible released position (near -1, 0 or 1), so a pedal held
     // during the race countdown is not mistaken for the rest position.
     if (!this.rest || this.rest.length !== axes.length) this.rest = axes.map(() => null);
+    // Capture the resting position only while not playing (menus/training), where
+    // pedals are released. During a race the player often holds a pedal through
+    // the countdown, so capturing there would record a pressed pedal as rest.
     if (!show) {
       this.rest = axes.map((a) => (typeof a === 'number' ? a : null));
-    } else {
-      this.rest = this.rest.map((r, i) => {
-        if (r !== null) return r;
-        const v = axes[i];
-        if (typeof v !== 'number') return null;
-        if (Math.abs(v) < 0.1 || Math.abs(v - 1) < 0.1 || Math.abs(v + 1) < 0.1) return v;
-        return null;
-      });
     }
     const dz = 0.22;
     const rest = this.rest;
